@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SymptoAid Admin</title>
+    <link rel="icon" type="image/png" href="logo.png?v=3">
+    <link rel="shortcut icon" type="image/png" href="logo.png?v=3">
+    <link rel="apple-touch-icon" href="logo.png?v=3">
+    <script>
+        // Immediate session guard — runs before page renders
+        (function() {
+            var token = localStorage.getItem('sympto_admin_token');
+            if (!token) {
+                window.location.replace('/admin/login.html');
+            }
+        })();
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="style.css?v=8">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <img src="logo.png" alt="Logo" class="sidebar-logo-img">
+                <h2>SymptoAid<span class="highlight">Admin</span></h2>
+            </div>
+            <ul class="nav-links">
+                <li id="nav-dashboard" class="active" onclick="showPage('dashboard')">
+                    <a href="#"><i class="fa-solid fa-chart-line"></i> Dashboard</a>
+                </li>
+                <li id="nav-users" onclick="showPage('users')">
+                    <a href="#"><i class="fa-solid fa-users"></i> Users</a>
+                </li>
+                <li id="nav-activity" onclick="showPage('activity')">
+                    <a href="#"><i class="fa-solid fa-clipboard-list"></i> Activity Log</a>
+                </li>                <li id="nav-bugs" onclick="showPage('bugs')">
+                    <a href="#"><i class="fa-solid fa-bug"></i> Bug Reports</a>
+                </li>
+                <li id="nav-announcements" onclick="showPage('announcements')">
+                    <a href="#"><i class="fa-solid fa-bullhorn"></i> Announcements</a>
+                </li>
+                <li id="nav-ai" onclick="showPage('ai')">
+                    <a href="#"><i class="fa-solid fa-brain"></i> AI Monitoring</a>
+                </li>
+                <li id="nav-account-requests" onclick="showPage('account-requests')">
+                    <a href="#"><i class="fa-solid fa-user-xmark"></i> Account Requests <span id="deleteRequestBadge" style="background:#ef4444;color:#fff;font-size:10px;padding:2px 7px;border-radius:10px;margin-left:6px;display:none;"></span></a>
+                </li>
+                <li class="logout" onclick="logout()">
+                    <a href="#"><i class="fa-solid fa-arrow-right-from-bracket"></i> Logout</a>
+                </li>
+            </ul>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <header class="topbar">
+                <div class="search-bar">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="searchInput" placeholder="Search users by name or email...">
+                </div>
+                <div class="admin-profile">
+                    <div class="admin-avatar">AD</div>
+                    <span>Super Admin</span>
+                </div>
+            </header>
+
+            <!-- ===== DASHBOARD PAGE ===== -->
+            <section class="content-area page-content" id="page-dashboard">
+                <div class="page-header">
+                    <div>
+                        <h1>Dashboard Overview</h1>
+                        <p>Real-time analytics and system health summary.</p>
+                    </div>
+                    <button class="btn-primary" onclick="initDashboard()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh Data
+                    </button>
+                </div>
+
+                <!-- Stats Cards -->
+                <div class="stats-grid">
+                    <!-- Total Users -->
+                    <div class="stat-card">
+                        <div class="stat-icon" style="background: #e0f2fe; color: #0284c7"><i class="fa-solid fa-users"></i></div>
+                        <div class="stat-info">
+                            <div class="stat-label">TOTAL USERS</div>
+                            <h3 id="statTotalUsers">--</h3>
+                        </div>
+                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +4.2%</div>
+                    </div>
+                    
+                    <!-- Total Assessments -->
+                    <div class="stat-card">
+                        <div class="stat-icon" style="background: #dcfce7; color: #16a34a"><i class="fa-solid fa-heart-pulse"></i></div>
+                        <div class="stat-info">
+                            <div class="stat-label">ASSESSMENTS</div>
+                            <h3 id="statTotalAssessments">--</h3>
+                        </div>
+                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +8.1%</div>
+                    </div>
+
+                    <!-- Red Cases -->
+                    <div class="stat-card">
+                        <div class="stat-icon" style="background: #fee2e2; color: #dc2626"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                        <div class="stat-info">
+                            <div class="stat-label">RED ALERTS</div>
+                            <h3 id="statRedCases">--</h3>
+                        </div>
+                        <div class="stat-trend trend-neg"><i class="fa-solid fa-arrow-trend-down"></i> -1.2%</div>
+                    </div>
+
+                    <!-- Yellow Cases -->
+                    <div class="stat-card">
+                        <div class="stat-icon" style="background: #fef3c7; color: #d97706"><i class="fa-solid fa-bell"></i></div>
+                        <div class="stat-info">
+                            <div class="stat-label">YELLOW ALERTS</div>
+                            <h3 id="statYellowCases">--</h3>
+                        </div>
+                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +2.4%</div>
+                    </div>
+
+                    <!-- Green Cases -->
+                    <div class="stat-card">
+                        <div class="stat-icon" style="background: #ecfdf5; color: #059669"><i class="fa-solid fa-check"></i></div>
+                        <div class="stat-info">
+                            <div class="stat-label">GREEN CASES</div>
+                            <h3 id="statGreenCases">--</h3>
+                        </div>
+                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +5.1%</div>
+                    </div>
+                </div>
+
+                <!-- Charts -->
+                <div class="charts-grid">
+                    <div class="chart-container">
+                        <h3><i class="fa-solid fa-chart-pie" style="color:#3b82f6;margin-right:8px"></i>Triage Breakdown</h3>
+                        <div class="chart-canvas-wrapper">
+                            <canvas id="triageChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <h3>Top Symptoms</h3>
+                        <p style="font-size: 12px; color: #64748b; margin-top: -8px; margin-bottom: 12px;">Last 30 days</p>
+                        <div class="chart-canvas-wrapper" style="height: 250px;">
+                            <canvas id="symptomsChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===== USERS PAGE ===== -->
+            <section class="content-area page-content" id="page-users" style="display:none;">
+                <div class="page-header">
+                    <div>
+                        <h1>Patient Directory</h1>
+                        <p id="userCountLabel">Loading patients...</p>
+                    </div>
+                    <button class="btn-primary" onclick="fetchUsers()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh
+                    </button>
+                </div>
+
+                <!-- Users White Card Table -->
+                <div class="users-card">
+                    <div id="usersBody">
+                        <div class="loading-row">
+                            <i class="fa-solid fa-spinner fa-spin"></i> Loading patients...
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===== ANNOUNCEMENTS PAGE ===== -->
+            <section class="content-area page-content" id="page-announcements" style="display:none;">
+                <div class="page-header">
+                    <div>
+                        <h1>Global Announcements</h1>
+                        <p>Post maintenance notices or feature updates to all users.</p>
+                    </div>
+                </div>
+
+                <div class="users-card" style="padding: 24px; max-width: 600px;">
+                    <h3>Post New Announcement</h3>
+                    <div style="margin-top: 16px;">
+                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Announcement Type</label>
+                        <select id="announcementType" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px;">
+                            <option value="maintenance">Maintenance / Alert</option>
+                            <option value="feature">Feature Update / Info</option>
+                        </select>
+
+                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Title</label>
+                        <input type="text" id="announcementTitle" placeholder="e.g. Scheduled Maintenance" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px;">
+
+                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Message</label>
+                        <textarea id="announcementMessage" rows="4" placeholder="Enter the full details here..." style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px; font-family: inherit; resize: vertical;"></textarea>
+
+                        <div style="display: flex; gap: 12px; margin-top: 8px;">
+                            <button class="btn-primary" onclick="postAnnouncement()" style="flex: 1;">
+                                <i class="fa-solid fa-paper-plane"></i> Publish Now
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="users-card" style="padding: 24px; margin-top: 24px;">
+                    <h3>Announcement History</h3>
+                    <p style="color: #64748b; font-size: 14px; margin-bottom: 16px;">Past announcements (only the most recent active one is shown to users).</p>
+                    
+                    <div id="announcementHistoryBody">
+                        <div class="loading-row">
+                            <i class="fa-solid fa-spinner fa-spin"></i> Loading history...
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===== AI MONITORING PAGE ===== -->
+            <section class="content-area page-content" id="page-ai" style="display: none;">
+                <div class="page-header">
+                    <div>
+                        <h1>AI Monitoring & Feedback</h1>
+                        <p>Review the AI's triage accuracy and user satisfaction ratings.</p>
+                    </div>
+                    <button class="btn-primary" onclick="fetchAiMonitoring()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh
+                    </button>
+                </div>
+
+                <div class="users-card" style="padding: 24px;">
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                            <thead>
+                                <tr style="border-bottom: 2px solid #e2e8f0;">
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DATE</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER EMAIL</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">SYMPTOMS</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">AI RESPONSE (Snippet)</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">TRIAGE</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">FEEDBACK</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER COMMENT</th>
+                                </tr>
+                            </thead>
+                            <tbody id="aiMonitoringBody">
+                                <tr><td colspan="7" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading data...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===== BUG REPORTS PAGE ===== -->
+            <section class="content-area page-content" id="page-bugs" style="display: none;">
+                <div class="page-header">
+                    <div>
+                        <h1>Bug Reports</h1>
+                        <p>View and resolve bugs reported by users.</p>
+                    </div>
+                    <button class="btn-primary" onclick="fetchBugs()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh
+                    </button>
+                </div>
+
+                <div class="users-card" style="padding: 24px;">
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                            <thead>
+                                <tr style="border-bottom: 2px solid #e2e8f0;">
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DATE</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER EMAIL</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DESCRIPTION</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">IMAGE</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">STATUS</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTION</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bugsBody">
+                                <tr><td colspan="6" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading data...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===== ACTIVITY LOG PAGE ===== -->
+            <section class="content-area page-content" id="page-activity" style="display: none;">
+                <div class="page-header">
+                    <div>
+                        <h1>User Activity Log</h1>
+                        <p>Important account and record changes only.</p>
+                    </div>
+                    <button class="btn-primary" onclick="fetchActivityLog()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh
+                    </button>
+                </div>
+
+                <div class="users-card" style="padding: 24px;">
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; min-width: 760px;">
+                            <thead>
+                                <tr style="border-bottom: 2px solid #e2e8f0;">
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DATE &amp; TIME</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">EMAIL</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTIVITY</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DETAILS</th>
+                                </tr>
+                            </thead>
+                            <tbody id="activityLogBody">
+                                <tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+            <!-- ===== ACCOUNT REQUESTS PAGE ===== -->
+            <section class="content-area page-content" id="page-account-requests" style="display: none;">
+                <div class="page-header">
+                    <div>
+                        <h1>Account Deletion Requests</h1>
+                        <p id="deleteRequestCount">Users who have requested their account to be deleted.</p>
+                    </div>
+                    <button class="btn-primary" onclick="fetchDeleteRequests()">
+                        <i class="fa-solid fa-rotate-right"></i> Refresh
+                    </button>
+                </div>
+
+                <div class="users-card" style="padding: 24px;">
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                            <thead>
+                                <tr style="border-bottom: 2px solid #e2e8f0;">
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">EMAIL</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">JOINED</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DELETION COUNTDOWN</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTION</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deleteRequestsBody">
+                                <tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading requests...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="app.js?v=22"></script>
+</body>
+</html>

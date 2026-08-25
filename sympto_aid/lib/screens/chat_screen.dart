@@ -1,0 +1,1215 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../constants.dart';
+import '../models/chat_message.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import '../services/offline_symptom_service.dart';
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({super.key});
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final TextEditingController _textController = TextEditingController();
+  final List<ChatMessage> _messages = []; 
+  bool _isLoading = false; 
+  bool _isCancelled = false;
+  http.Client? _activeStreamClient;
+  ChatMessage? _activeAiMessage;
+  int _activeRequestId = 0;
+  Map<int, dynamic> _quickReplyAnswers = {};
+  bool _quickReplyDismissed = false;
+
+  String _selectedLanguage = 'Auto Detect';
+  final List<String> _languages = ['Auto Detect', 'English', 'Tagalog', 'Bisaya', 'Taglish (Tagalog & English)', 'EngBis (English & Bisaya)'];
+
+  bool _isOffline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMessages();
+    _initConnectivity();
+  }
+
+  Future<void> _initConnectivity() async {
+    final online = await OfflineSymptomService.isOnline();
+    if (mounted) setState(() => _isOffline = !online);
+
+    // Listen for connectivity changes
+    OfflineSymptomService.onConnectivityChanged.listen((results) async {
+      final nowOnline = results.any((r) =>
+          r == ConnectivityResult.mobile ||
+          r == ConnectivityResult.wifi ||
+          r == ConnectivityResult.ethernet);
+      if (mounted) {
+        final wasOffline = _isOffline;
+        setState(() => _isOffline = !nowOnline);
+        // When coming back online, sync the offline queue
+        if (wasOffline && nowOnline) {
+          _syncOfflineQueue();
+        }
+      }
+    });
+  }
+
+  Future<void> _syncOfflineQueue() async {
+    final queue = await OfflineSymptomService.getPendingQueue();
+    if (queue.isEmpty) return;
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Row(
+            children: [
+              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+              SizedBox(width: 12),
+              Text('Syncing offline chats...'),
+            ],
+          ),
+          backgroundColor: Color(0xFF0052CC),
+          duration: Duration(seconds: 3),
+        ),
+      );
+    }
+
+    int synced = 0;
+    for (final item in queue) {
+      try {
+        final res = await http.post(
+          Uri.parse('$backendUrl/api/save-offline-log'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(item),
+        );
+        if (res.statusCode == 200) synced++;
+      } catch (_) {
+        // Will retry next time connectivity restores
+      }
+    }
+
+    if (synced == queue.length) {
+      await OfflineSymptomService.clearQueue();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$synced offline chat(s) synced to your history!'),
+            backgroundColor: const Color(0xFF00875A),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _saveMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0; 
+    final String encodedData = jsonEncode(_messages.map((message) => message.toJson()).toList());
+    await prefs.setString('chat_history_$userId', encodedData); 
+  }
+
+  void _resetChat() {
+    setState(() {
+      _messages.clear();
+      _messages.add(ChatMessage(
+        text: "Hello! I'm your SymptoAid AI assistant. How can I help you today? Please describe any symptoms you are experiencing.",
+        isUser: false,
+        timestamp: DateTime.now(),
+      ));
+    });
+  }
+
+  Future<void> _loadMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0; 
+    final String? savedData = prefs.getString('chat_history_$userId'); 
+    
+    if (savedData != null) {
+      final List<dynamic> decodedList = jsonDecode(savedData);
+      setState(() => _messages.addAll(decodedList.map((json) => ChatMessage.fromJson(json)).toList()));
+    }
+    
+    if (_messages.isEmpty) {
+      _resetChat();
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    await prefs.remove('chat_history_$userId'); 
+    _resetChat();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chat screen cleared.'), backgroundColor: Color(0xFF0052CC)));
+  }
+
+  Future<void> _permanentlyDeleteAllHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int? userId = prefs.getInt('user_id');
+
+    if (userId == null) return;
+
+    try {
+      final url = Uri.parse('$backendUrl/api/history/$userId');
+      final response = await http.delete(url);
+
+      if (response.statusCode == 200 && mounted) {
+        await prefs.remove('chat_history_$userId'); // Wipe local cache too
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('All consultation records permanently erased.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to delete records: $e')),
+        );
+      }
+    }
+  }
+
+  void _resendUserMessage(String text) {
+    if (_isLoading) return;
+    // If the top message is an empty or failed AI message, remove it so it gets cleanly replaced
+    if (_messages.isNotEmpty && !_messages.first.isUser) {
+      final firstText = _messages.first.text.toLowerCase();
+      if (firstText.trim().isEmpty ||
+          firstText.contains('unable to') ||
+          firstText.contains('connection error') ||
+          firstText.contains('temporarily busy') ||
+          firstText.contains('analysis stopped') ||
+          firstText.contains('empty or interrupted')) {
+        setState(() {
+          _messages.removeAt(0);
+        });
+      }
+    }
+    _handleSubmitted(text);
+  }
+
+  Future<void> _handleSubmitted(String text) async {
+    if (text.trim().isEmpty || _isLoading) return;
+    final requestId = ++_activeRequestId;
+    _isCancelled = false;
+    _textController.clear();
+    setState(() {
+      _quickReplyAnswers.clear();
+      _quickReplyDismissed = false;
+    });
+
+    List<String> pastSymptoms = _messages.where((m) => m.isUser).take(3).map((m) => m.text).toList().reversed.toList();
+
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+
+    // Insert user message
+    setState(() {
+      _messages.insert(0, ChatMessage(text: text, isUser: true, timestamp: DateTime.now()));
+      _isLoading = true;
+    });
+    _saveMessages();
+
+    // Insert an empty AI bubble immediately — we'll fill it as tokens arrive
+    final aiMessage = ChatMessage(text: '', isUser: false, timestamp: DateTime.now());
+    _activeAiMessage = aiMessage;
+    setState(() {
+      _messages.insert(0, aiMessage);
+    });
+
+    // ── OFFLINE INTERCEPT ────────────────────────────────────────────────────
+    if (_isOffline) {
+      final localResponse = OfflineSymptomService.matchSymptom(text)
+          ?? OfflineSymptomService.unknownOfflineResponse();
+
+      final aiOfflineMsg = ChatMessage(
+        text: localResponse['reply'] as String? ?? '',
+        isUser: false,
+        timestamp: DateTime.now(),
+        triageTier: localResponse['triageTier'] as String? ?? 'UNKNOWN',
+        severityScore: (localResponse['severityScore'] as num?)?.toInt() ?? 0,
+        otcMeds: List<String>.from(localResponse['otcMeds'] ?? []),
+        foodsToEat: List<String>.from(localResponse['foodsToEat'] ?? []),
+        foodsToAvoid: List<String>.from(localResponse['foodsToAvoid'] ?? []),
+        lifestyleChanges: List<String>.from(localResponse['lifestyleChanges'] ?? []),
+        clarifyingQuestions: List<dynamic>.from(localResponse['clarifyingQuestions'] ?? []),
+        isOfflineGenerated: true,
+      );
+
+      setState(() {
+        // Remove the empty placeholder bubble
+        _messages.remove(aiMessage);
+        _messages.insert(0, aiOfflineMsg);
+        _isLoading = false;
+      });
+      _saveMessages();
+
+      // Queue for sync when internet returns
+      await OfflineSymptomService.enqueue(
+        userId: userId,
+        symptomsText: text,
+        replyText: aiOfflineMsg.text,
+        timestamp: aiOfflineMsg.timestamp,
+      );
+      return;
+    }
+    // ── END OFFLINE INTERCEPT ────────────────────────────────────────────────
+
+    try {
+      final response = await http.post(
+        Uri.parse('$backendUrl/api/check-symptoms'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'user_id': userId,
+          'symptoms_text': text,
+          'history': pastSymptoms,
+          'language_preference': _selectedLanguage,
+        }),
+      ).timeout(const Duration(seconds: 60));
+
+      if (_isCancelled || requestId != _activeRequestId) return;
+
+      if (response.statusCode == 200) {
+        final dynamic rawData = jsonDecode(response.body);
+        final Map<String, dynamic> data = (rawData is Map<String, dynamic>)
+            ? rawData
+            : (rawData is Map ? Map<String, dynamic>.from(rawData) : {});
+
+        final dynamic rawRecs = data['recommendations'];
+        final Map<String, dynamic> recs = (rawRecs is Map<String, dynamic>)
+            ? rawRecs
+            : (rawRecs is Map ? Map<String, dynamic>.from(rawRecs) : {});
+
+        final fullReply = data['reply']?.toString() ?? '';
+        final triage = data['triage_tier']?.toString() ?? 'UNKNOWN';
+        final severity = (data['severity_score'] as num?)?.toInt() ?? 0;
+        final rawOtc = recs['otc_medications'];
+        final otc = (rawOtc is List) ? rawOtc.map((e) => e.toString()).toList() : <String>[];
+        final rawFoodsEat = recs['foods_to_eat'];
+        final foodsEat = (rawFoodsEat is List) ? rawFoodsEat.map((e) => e.toString()).toList() : <String>[];
+        final rawFoodsAvoid = recs['foods_to_avoid'];
+        final foodsAvoid = (rawFoodsAvoid is List) ? rawFoodsAvoid.map((e) => e.toString()).toList() : <String>[];
+        final rawLifestyle = recs['lifestyle_changes'];
+        final lifestyle = (rawLifestyle is List) ? rawLifestyle.map((e) => e.toString()).toList() : <String>[];
+        final rawQuestions = data['clarifying_questions'];
+        final questions = (rawQuestions is List) ? List<dynamic>.from(rawQuestions) : <dynamic>[];
+        final logId = (data['log_id'] as num?)?.toInt();
+
+        // ── CLIENT-SIDE TYPEWRITER STREAMING ANIMATION ──
+        final words = fullReply.split(' ');
+        String currentText = '';
+        for (int i = 0; i < words.length; i++) {
+          if (_isCancelled || requestId != _activeRequestId || !mounted) break;
+          currentText += (i == 0 ? words[i] : ' ${words[i]}');
+          setState(() {
+            aiMessage.text = currentText;
+          });
+          await Future.delayed(const Duration(milliseconds: 22));
+        }
+
+        if (mounted && !_isCancelled && requestId == _activeRequestId) {
+          setState(() {
+            aiMessage.text = fullReply;
+            aiMessage.triageTier = triage;
+            aiMessage.severityScore = severity;
+            aiMessage.otcMeds = otc;
+            aiMessage.foodsToEat = foodsEat;
+            aiMessage.foodsToAvoid = foodsAvoid;
+            aiMessage.lifestyleChanges = lifestyle;
+            aiMessage.clarifyingQuestions = questions;
+            aiMessage.logId = logId;
+          });
+        }
+      } else {
+        _showErrorBubble();
+      }
+
+      _saveMessages();
+    } catch (e) {
+      if (requestId == _activeRequestId && !_isCancelled && mounted) {
+        setState(() {
+          aiMessage.text = 'Connection error. Ensure your backend is running.';
+        });
+      }
+    } finally {
+      if (requestId == _activeRequestId) {
+        _activeStreamClient = null;
+        _activeAiMessage = null;
+        if (mounted) setState(() => _isLoading = false);
+      }
+    }
+  }
+
+
+
+  Future<void> _stopAnalysis() async {
+    if (!_isLoading) return;
+
+    final activeMessage = _activeAiMessage;
+    _activeRequestId++;
+    _isCancelled = true;
+    _activeStreamClient?.close();
+    _activeStreamClient = null;
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        if (activeMessage != null) {
+          activeMessage.text = 'Analysis stopped. You can describe your symptoms again whenever you are ready.';
+          activeMessage.triageTier = 'UNKNOWN';
+          activeMessage.severityScore = 0;
+          activeMessage.otcMeds = [];
+          activeMessage.foodsToEat = [];
+          activeMessage.foodsToAvoid = [];
+          activeMessage.lifestyleChanges = [];
+          activeMessage.clarifyingQuestions = [];
+        }
+      });
+    }
+    _activeAiMessage = null;
+    await _saveMessages();
+  }
+  String _formatTimestamp(DateTime timestamp) {
+    final month = timestamp.month.toString().padLeft(2, '0');
+    final day = timestamp.day.toString().padLeft(2, '0');
+    final year = timestamp.year;
+    final hour = timestamp.hour.toString().padLeft(2, '0');
+    final minute = timestamp.minute.toString().padLeft(2, '0');
+    return '$month/$day/$year $hour:$minute';
+  }
+
+  void _showErrorBubble() {
+    if (!mounted) return;
+    setState(() => _messages.insert(0, ChatMessage(text: "Connection error. Ensure your backend is running.", isUser: false, timestamp: DateTime.now())));
+  }
+
+  Future<void> _submitFeedback(ChatMessage message, int rating, {String comment = ''}) async {
+    if (message.logId == null) return;
+    
+    setState(() {
+      message.userFeedback = rating;
+    });
+    _saveMessages(); // Save locally so the thumb stays highlighted on reload
+
+    try {
+      await http.post(
+        Uri.parse('$backendUrl/api/chat/feedback'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'log_id': message.logId,
+          'feedback': rating,
+          'comment': comment,
+        }),
+      );
+    } catch (e) {
+      // Ignore network errors for feedback silently
+    }
+  }
+
+  Future<void> _showBadFeedbackDialog(ChatMessage message) async {
+    final TextEditingController commentController = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.feedback_outlined, color: Color(0xFF0052CC), size: 24),
+            SizedBox(width: 12),
+            Text('Provide Feedback', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0A2540))),
+          ],
+        ),
+        content: TextField(
+          controller: commentController,
+          maxLines: 3,
+          decoration: InputDecoration(
+            hintText: 'Tell us how we can improve...',
+            hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: Colors.grey.shade300),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xFF0052CC), width: 2),
+            ),
+            filled: true,
+            fillColor: Colors.grey.shade50,
+            contentPadding: const EdgeInsets.all(16),
+          ),
+        ),
+        actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: Text('Cancel', style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0052CC),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () => Navigator.pop(ctx, commentController.text.trim()),
+            child: const Text('Submit', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    // result is null if dismissed, empty string if skipped, text if typed
+    if (result != null) {
+      await _submitFeedback(message, -1, comment: result);
+      
+      if (result.isNotEmpty && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text("Thank you for your feedback!"),
+            backgroundColor: Colors.green.shade600,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  // --- NEW: MATCHING DASHBOARD COLORS ---
+  Color _getTriageColor(String tier) {
+    switch (tier.toUpperCase()) {
+      case 'RED': return Colors.red.shade600;
+      case 'YELLOW': return Colors.amber.shade600;
+      case 'GREEN': return const Color(0xFF00875A); // Dashboard Medical Green
+      default: return Colors.grey.shade600;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F8FC), // Matching Dashboard Background
+      appBar: AppBar(
+        title: const Text('Symptom Checker', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0A2540))),
+        backgroundColor: const Color(0xFFF5F8FC),
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Color(0xFF0A2540)),
+        actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.language, color: Color(0xFF0052CC)),
+            tooltip: 'Select Language',
+            onSelected: (String newValue) {
+              setState(() {
+                _selectedLanguage = newValue;
+              });
+            },
+            itemBuilder: (BuildContext context) {
+              return _languages.map((String choice) {
+                return PopupMenuItem<String>(
+                  value: choice,
+                  child: Text(
+                    choice,
+                    style: TextStyle(
+                      fontWeight: _selectedLanguage == choice ? FontWeight.bold : FontWeight.normal,
+                      color: _selectedLanguage == choice ? const Color(0xFF0052CC) : const Color(0xFF0A2540),
+                    ),
+                  ),
+                );
+              }).toList();
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () {
+              showDialog(
+                context: context,
+                builder: (BuildContext context) {
+                  return AlertDialog(
+                    backgroundColor: Colors.white,
+                    surfaceTintColor: Colors.transparent,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    title: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text("Clear Chat", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Color(0xFF0A2540))),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.grey),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                    content: const Text("How would you like to clear your data?", style: TextStyle(fontSize: 14, color: Colors.black54)),
+                    actionsPadding: const EdgeInsets.only(right: 16, bottom: 16, left: 16),
+                    actions: [
+                      TextButton(
+                        onPressed: () async {
+                          Navigator.pop(context);
+                          // Show confirmation for Clear Screen Only
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: Colors.white,
+                              surfaceTintColor: Colors.transparent,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                              title: const Text("Clear This Conversation?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
+                              content: const Text(
+                                "Are you sure? Only this conversation will be cleared from your screen. Your medical history and past consultation records will stay saved in your account.",
+                                style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
+                              ),
+                              actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0052CC),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  child: const Text("Yes, Clear Screen", style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            final prefs = await SharedPreferences.getInstance();
+                            final int userId = prefs.getInt('user_id') ?? 0;
+                            await prefs.remove('chat_history_$userId');
+                            _resetChat();
+                          }
+                        },
+                        child: Text("Clear Screen Only", style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold)),
+                      ),
+                      ElevatedButton(
+                        onPressed: () async {
+                          Navigator.pop(context);
+                          // Show confirmation for Full Delete
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: Colors.white,
+                              surfaceTintColor: Colors.transparent,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                              title: const Text("Permanently Delete Everything?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
+                              content: const Text(
+                                "Are you sure? This will permanently delete all your consultation history and diagnosis records from your account. This action cannot be undone.",
+                                style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
+                              ),
+                              actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.red.shade600,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  child: const Text("Yes, Delete All", style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            await _permanentlyDeleteAllHistory();
+                            setState(() {
+                              _messages.clear();
+                            });
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red.shade600,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: const Text("Full Delete", style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          )
+        ],
+      ),
+      body: Column(
+        children: [
+          // ── Offline Banner ────────────────────────────────────────────────
+          if (_isOffline)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: const Color(0xFFFFF3CD),
+              child: Row(
+                children: [
+                  const Icon(Icons.wifi_off_rounded, color: Color(0xFF856404), size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'You\'re offline. ${OfflineSymptomService.availableSymptomCount} symptom(s) available: ${OfflineSymptomService.availableSymptomNames.join(", ")}.',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF856404), fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          // ─────────────────────────────────────────────────────────────────
+          Expanded(
+            child: ListView.builder(
+              reverse: true,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              itemCount: _messages.length,
+              itemBuilder: (context, index) => _buildMessageBubble(_messages[index]),
+            ),
+          ),
+          if (_isLoading) 
+            Padding(
+              padding: const EdgeInsets.all(12.0), 
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0052CC))),
+                  const SizedBox(width: 12),
+                  Text('Analyzing your symptoms…', style: TextStyle(color: Colors.grey.shade600, fontSize: 13, fontStyle: FontStyle.italic))
+                ],
+              )
+            ),
+          
+          if (_messages.isNotEmpty && !_messages.first.isUser && _messages.first.clarifyingQuestions.isNotEmpty) ...[
+            if (_quickReplyDismissed)
+              GestureDetector(
+                onTap: () => setState(() => _quickReplyDismissed = false),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: Colors.grey.shade200)),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.quiz_outlined, size: 14, color: Color(0xFF0052CC)),
+                      SizedBox(width: 6),
+                      Text("Tap to show Quick Reply", style: TextStyle(fontSize: 12, color: Color(0xFF0052CC), fontWeight: FontWeight.w500)),
+                    ],
+                  ),
+                ),
+              )
+            else
+              _buildQuickReplyPanel(_messages.first.clarifyingQuestions),
+          ],
+
+          // --- MODERN INPUT AREA ---
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, -5))]
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+            child: SafeArea(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F8FC),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: Colors.grey.shade200)
+                      ),
+                      child: TextField(
+                        controller: _textController, 
+                        onSubmitted: _handleSubmitted, 
+                        decoration: const InputDecoration(
+                          hintText: 'Describe your symptoms...',
+                          border: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                        )
+                      ),
+                    )
+                  ),
+                  const SizedBox(width: 8),
+                  // Stop button while loading, send button otherwise
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: _isLoading
+                        ? Container(
+                            key: const ValueKey('stop'),
+                            decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle),
+                            child: IconButton(
+                              icon: const Icon(Icons.stop_rounded),
+                              color: Colors.white,
+                              onPressed: _stopAnalysis,
+                              tooltip: 'Stop analysis',
+                            ),
+                          )
+                        : Container(
+                            key: const ValueKey('send'),
+                            decoration: const BoxDecoration(color: Color(0xFF0052CC), shape: BoxShape.circle),
+                            child: IconButton(
+                              icon: const Icon(Icons.send_rounded),
+                              color: Colors.white,
+                              onPressed: () => _handleSubmitted(_textController.text),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickReplyPanel(List<dynamic> questions) {
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 200),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header with dismiss
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(
+              children: [
+                const Icon(Icons.quiz_outlined, size: 15, color: Color(0xFF0052CC)),
+                const SizedBox(width: 6),
+                const Expanded(child: Text("Quick Reply", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 12))),
+                GestureDetector(
+                  onTap: () => setState(() => _quickReplyDismissed = true),
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(Icons.close, size: 16, color: Colors.grey),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Scrollable content
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...questions.asMap().entries.map((entry) {
+                    final int fallbackId = entry.key;
+                    final q = entry.value;
+                    final int qId = (q['id'] as num?)?.toInt() ?? fallbackId;
+                    final String type = q['type'] as String? ?? 'multiple_choice';
+                    final String text = q['question_text'] as String? ?? q['question'] as String? ?? '';
+                    final currentAnswer = _quickReplyAnswers[qId];
+                    final bool isOther = type == 'yes_no' && currentAnswer is String && currentAnswer != "Yes" && currentAnswer != "No";
+
+                    Widget inputWidget = const SizedBox.shrink();
+                    
+                    if (type == 'slider') {
+                      double currentVal = (currentAnswer ?? q['min'] ?? 1).toDouble();
+                      inputWidget = Row(
+                        children: [
+                          Expanded(
+                            child: SliderTheme(
+                              data: SliderThemeData(overlayShape: SliderComponentShape.noOverlay),
+                              child: Slider(
+                                value: currentVal,
+                                min: (q['min'] ?? 1).toDouble(),
+                                max: (q['max'] ?? 10).toDouble(),
+                                divisions: ((q['max'] ?? 10) - (q['min'] ?? 1)).toInt(),
+                                label: currentVal.round().toString(),
+                                activeColor: const Color(0xFF0052CC),
+                                onChanged: (val) => setState(() => _quickReplyAnswers[qId] = val.round()),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(color: const Color(0xFF0052CC), borderRadius: BorderRadius.circular(6)),
+                            child: Text("${currentVal.round()}", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                          ),
+                        ],
+                      );
+                    } else if (type == 'yes_no') {
+                      inputWidget = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              _quickChip("Yes", currentAnswer == "Yes", () => setState(() => _quickReplyAnswers[qId] = currentAnswer == "Yes" ? null : "Yes")),
+                              _quickChip("No", currentAnswer == "No", () => setState(() => _quickReplyAnswers[qId] = currentAnswer == "No" ? null : "No")),
+                              _quickChip("Other", isOther, () => setState(() => _quickReplyAnswers[qId] = isOther ? null : "")),
+                            ],
+                          ),
+                          if (isOther) ...[
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              height: 36,
+                              child: TextField(
+                                onChanged: (val) => _quickReplyAnswers[qId] = val,
+                                decoration: InputDecoration(
+                                  hintText: "e.g. only vomiting",
+                                  hintStyle: TextStyle(fontSize: 11, color: Colors.grey.shade400),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                ),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    } else if (type == 'multiple_choice') {
+                      List<String> options = List<String>.from(q['options'] ?? []);
+                      inputWidget = Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: options.map((opt) => _quickChip(opt, currentAnswer == opt, () => setState(() => _quickReplyAnswers[qId] = currentAnswer == opt ? null : opt))).toList(),
+                      );
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(text, style: const TextStyle(fontSize: 12, color: Color(0xFF0A2540), fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 4),
+                          inputWidget,
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    width: double.infinity, height: 38,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0052CC), foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () {
+                        List<String> answers = [];
+                        for (int i = 0; i < questions.length; i++) {
+                          final q = questions[i];
+                          final qId = (q['id'] as num?)?.toInt() ?? i;
+                          final qText = q['question_text'] as String? ?? q['question'] as String? ?? 'Q${i + 1}';
+                          final ans = _quickReplyAnswers[qId];
+                          if (ans != null && ans.toString().isNotEmpty) {
+                            answers.add("$qText: $ans");
+                          }
+                        }
+                        if (answers.isNotEmpty) _handleSubmitted(answers.join("\n"));
+                      },
+                      child: const Text("Submit Answers", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickChip(String label, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF0052CC) : const Color(0xFFF5F8FC),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: selected ? const Color(0xFF0052CC) : Colors.grey.shade300),
+        ),
+        child: Text(label, style: TextStyle(fontSize: 12, color: selected ? Colors.white : const Color(0xFF0A2540), fontWeight: selected ? FontWeight.bold : FontWeight.normal)),
+      ),
+    );
+  }
+
+  void _showMessageOptions(ChatMessage message) {
+    if (message.text.trim().isEmpty) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              if (message.isUser)
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEBF3FE),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.replay_rounded, color: Color(0xFF0052CC), size: 20),
+                  ),
+                  title: const Text('Resend Message', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0A2540))),
+                  subtitle: const Text('Send this message again to the AI assistant', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    if (!_isLoading) {
+                      _resendUserMessage(message.text);
+                    }
+                  },
+                ),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.copy_rounded, color: Color(0xFF475569), size: 20),
+                ),
+                title: const Text('Copy Text', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0A2540))),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Clipboard.setData(ClipboardData(text: message.text));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Message copied to clipboard'),
+                      duration: Duration(seconds: 2),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- UPDATED BUBBLE STYLING ---
+  Widget _buildMessageBubble(ChatMessage message) {
+    if (!message.isUser && message.text.trim().isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    bool isRed = message.triageTier.toUpperCase() == 'RED';
+    
+    return GestureDetector(
+      onLongPress: () => _showMessageOptions(message),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8.0),
+        alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          padding: EdgeInsets.all(message.isUser ? 14.0 : 20.0),
+          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
+          decoration: BoxDecoration(
+            color: message.isUser ? const Color(0xFF0052CC) : Colors.white, // User: Blue, AI: White Card
+            boxShadow: message.isUser ? [] : [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(20), topRight: const Radius.circular(20),
+              bottomLeft: message.isUser ? const Radius.circular(20) : Radius.zero,
+              bottomRight: message.isUser ? Radius.zero : const Radius.circular(20),
+            ),
+            // Emergency Red Border highlighting
+            border: isRed ? Border.all(color: Colors.red.shade400, width: 1.5) : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Offline Badge
+              if (!message.isUser && message.isOfflineGenerated) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF3CD),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.wifi_off_rounded, size: 13, color: Color(0xFF856404)),
+                      SizedBox(width: 4),
+                      Text('Offline Response', style: TextStyle(color: Color(0xFF856404), fontSize: 11, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              // AI Triage Badge
+              if (!message.isUser && message.triageTier != 'UNKNOWN') ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _getTriageColor(message.triageTier).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(12)
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(isRed ? Icons.warning_rounded : Icons.health_and_safety, size: 14, color: _getTriageColor(message.triageTier)),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${message.triageTier} TIER', 
+                        style: TextStyle(color: _getTriageColor(message.triageTier), fontSize: 11, fontWeight: FontWeight.bold)
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              
+              // Main Text
+              if (message.text.isNotEmpty)
+                Text(
+                  message.text, 
+                  style: TextStyle(
+                    color: message.isUser ? Colors.white : const Color(0xFF0A2540), 
+                    fontSize: 15,
+                    height: 1.4
+                  )
+                ),
+
+              // User message footer (Timestamp)
+              if (message.isUser) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Text(
+                    _formatTimestamp(message.timestamp),
+                    style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 11),
+                  ),
+                ),
+              ],
+
+              // AI message footer (Feedback buttons + Timestamp)
+              if (!message.isUser) ...[
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (message.logId != null)
+                      Row(
+                        children: [
+                          Tooltip(
+                            message: "Good response",
+                            child: IconButton(
+                              icon: Icon(message.userFeedback == 1 ? Icons.thumb_up : Icons.thumb_up_outlined),
+                              iconSize: 18,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              color: message.userFeedback == 1 ? const Color(0xFF0052CC) : Colors.grey.shade500,
+                              onPressed: () => _submitFeedback(message, 1),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Tooltip(
+                            message: "Bad response",
+                            child: IconButton(
+                              icon: Icon(message.userFeedback == -1 ? Icons.thumb_down : Icons.thumb_down_outlined),
+                              iconSize: 18,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              color: message.userFeedback == -1 ? Colors.red.shade600 : Colors.grey.shade500,
+                              onPressed: () => _showBadFeedbackDialog(message),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      const SizedBox(),
+                    Text(
+                      _formatTimestamp(message.timestamp),
+                      style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ],
+
+              // Recommendation Sub-cards
+              if (!message.isUser && message.otcMeds.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                const Divider(height: 1, color: Color(0xFFF5F8FC)),
+                const SizedBox(height: 12),
+                _buildRecommendationCard(title: "OTC Medications", icon: Icons.medication_outlined, items: message.otcMeds, color: Colors.blue.shade700),
+                _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
+                _buildRecommendationCard(title: "Lifestyle Advice", icon: Icons.self_improvement, items: message.lifestyleChanges, color: Colors.amber.shade700),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- MODERN NESTED CARDS ---
+  Widget _buildRecommendationCard({required String title, required IconData icon, required List<String> items, required Color color}) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF5F8FC), // Soft inner background
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200)
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: color, size: 18), 
+              const SizedBox(width: 8), 
+              Text(title, style: TextStyle(fontWeight: FontWeight.w900, color: const Color(0xFF0A2540), fontSize: 13))
+            ]
+          ),
+          const SizedBox(height: 8),
+          ...items.map((item) => Padding(
+            padding: const EdgeInsets.only(left: 26, top: 4), 
+            child: Text(item, style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.3))
+          )),
+        ],
+      ),
+    );
+  }
+}

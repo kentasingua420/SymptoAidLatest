@@ -1,0 +1,120 @@
+-- ============================================================
+-- SymptoAid Database Schema Reference (READ-ONLY DOCUMENTATION)
+-- This file is NOT executable. It exists purely as a reference
+-- for the full database schema. Use ALTER TABLE for changes.
+-- ============================================================
+
+-- TABLE: users
+CREATE TABLE users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    pin_hash VARCHAR(255) NULL DEFAULT NULL,
+    delete_requested BOOLEAN DEFAULT FALSE,
+    account_status VARCHAR(50) DEFAULT 'ACTIVE',
+    deletion_scheduled_at DATETIME NULL DEFAULT NULL,
+    last_active DATETIME DEFAULT CURRENT_TIMESTAMP,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- TABLE: user_profiles
+CREATE TABLE user_profiles (
+    profile_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    full_name VARCHAR(255) NOT NULL,
+    phone_number VARCHAR(50) NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: medical_profiles
+CREATE TABLE medical_profiles (
+    medical_profile_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    gender VARCHAR(50) DEFAULT 'Not specified',
+    age VARCHAR(50) DEFAULT 'Not specified',
+    height VARCHAR(50) DEFAULT 'Not specified',
+    weight VARCHAR(50) DEFAULT 'Not specified',
+    bmi VARCHAR(50) DEFAULT 'Not specified',
+    allergies TEXT,
+    chronic_condition TEXT,
+    current_medications TEXT,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: symptom_logs
+CREATE TABLE symptom_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    symptoms TEXT NOT NULL,
+    ai_response TEXT NOT NULL,
+    triage_tier VARCHAR(10) NOT NULL DEFAULT 'GREEN',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    severity_score INT DEFAULT 0,
+    user_feedback INT DEFAULT NULL,
+    admin_comment TEXT DEFAULT NULL,
+    otc_medications TEXT DEFAULT NULL,
+    foods_to_eat TEXT DEFAULT NULL,
+    foods_to_avoid TEXT DEFAULT NULL,
+    lifestyle_changes TEXT DEFAULT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: doctor_prescriptions
+CREATE TABLE doctor_prescriptions (
+    prescription_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    diagnosis VARCHAR(255),
+    prescribed_medicine TEXT,
+    dosage_instruction TEXT,
+    notes TEXT,
+    prescription_image VARCHAR(255),
+    issued_date DATE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: announcements
+CREATE TABLE announcements (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    type VARCHAR(50) DEFAULT 'info',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- TABLE: bug_reports
+CREATE TABLE bug_reports (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    description TEXT NOT NULL,
+    image_path VARCHAR(255) NULL,
+    status VARCHAR(50) DEFAULT 'UNSOLVED',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: user_trusted_devices (Device-Based 2FA)
+CREATE TABLE user_trusted_devices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    device_id VARCHAR(255) NOT NULL,
+    device_name VARCHAR(255) NULL DEFAULT 'Mobile Device',
+    last_login DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_user_device (user_id, device_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- TABLE: admins (Admin Authentication & Roles)
+CREATE TABLE admins (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(100) UNIQUE NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    pin_hash VARCHAR(255) NULL,
+    role VARCHAR(50) DEFAULT 'SUPERADMIN',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);

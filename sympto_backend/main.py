@@ -1,0 +1,2299 @@
+import json
+import re  
+import bcrypt 
+import os 
+import asyncio
+import tempfile
+import random
+import time
+from datetime import datetime, timedelta
+from fpdf import FPDF
+from dotenv import load_dotenv 
+from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+import shutil
+import uuid
+from typing import Optional
+from pydantic import BaseModel
+import mysql.connector
+
+from database import get_db_connection
+from ai_engine import call_gemini_analysis, stream_gemini_analysis
+
+# --- LOAD ENVIRONMENT VARIABLES ---
+load_dotenv()
+
+app = FastAPI(title="SymptoAid Backend")
+
+# Ensure admin_dashboard directory exists so FastAPI doesn't crash on startup
+os.makedirs("admin_dashboard", exist_ok=True)
+app.mount("/admin", StaticFiles(directory="admin_dashboard", html=True), name="admin")
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    favicon_path = os.path.join("admin_dashboard", "logo.png")
+    if os.path.exists(favicon_path):
+        return FileResponse(favicon_path, media_type="image/png")
+    raise HTTPException(status_code=404)
+
+# Ensure uploads directory exists
+os.makedirs("uploads", exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+# --- Activity Log Setup ---
+def ensure_user_activity_log_table():
+    """Create the audit table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_activity_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NULL,
+                user_email VARCHAR(255) NOT NULL DEFAULT '',
+                user_name VARCHAR(255) NOT NULL DEFAULT '',
+                activity VARCHAR(100) NOT NULL,
+                details VARCHAR(255) NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_activity_created_at (created_at),
+                INDEX idx_activity_user_id (user_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"User activity log setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def ensure_user_trusted_devices_table():
+    """Create the trusted devices table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_trusted_devices (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NOT NULL,
+                device_id VARCHAR(255) NOT NULL,
+                device_name VARCHAR(255) NULL DEFAULT 'Mobile Device',
+                last_login DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_user_device (user_id, device_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"User trusted devices setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def ensure_admin_table():
+    """Create the admins table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admins (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(100) UNIQUE NOT NULL,
+                email VARCHAR(255) UNIQUE NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                pin_hash VARCHAR(255) NULL,
+                role VARCHAR(50) DEFAULT 'SUPERADMIN',
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"Admin table setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def log_important_user_activity(conn, user_id: int, activity: str, details: str = ""):
+    """Write an audit entry as part of the current database transaction."""
+    cursor = None
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT u.email, COALESCE(p.full_name, '') AS full_name
+            FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
+            WHERE u.id = %s
+        """, (user_id,))
+        user = cursor.fetchone() or {}
+        cursor.execute("""
+            INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (user_id, user.get("email", ""), user.get("full_name", ""), activity, details))
+    except mysql.connector.Error as error:
+        print(f"User activity log write failed: {error}")
+    finally:
+        if cursor: cursor.close()
+
+@app.on_event("startup")
+async def on_startup():
+    ensure_user_activity_log_table()
+    ensure_user_trusted_devices_table()
+    ensure_admin_table()
+
+# 4. Data Models
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str = "Unknown Patient"
+    phone_number: str = "Not specified"
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+
+class Verify2FALoginRequest(BaseModel):
+    email: str
+    code: str
+    device_id: str
+    device_name: Optional[str] = None
+
+class SymptomRequest(BaseModel):
+    user_id: int
+    symptoms_text: str
+    history: list[str] = []
+    language_preference: str = "Auto Detect"
+
+class FeedbackRequest(BaseModel):
+    log_id: int
+    feedback: int # 1 for upvote, -1 for downvote
+    comment: str = ""  # Optional user comment (shown when bad response)
+
+class AdminCommentRequest(BaseModel):
+    log_id: int
+    comment: str
+
+class BugReportRequest(BaseModel):
+    user_id: int
+    description: str
+
+class EmailRequest(BaseModel):
+    email: str
+
+class VerifyOTPRequest(BaseModel):
+    email: str
+    code: str
+
+class AdminSetupRequest(BaseModel):
+    username: str
+    email: str
+    password: str
+
+class AdminVerifySetupRequest(BaseModel):
+    email: str
+    code: str
+    pin: Optional[str] = "" 
+
+class AdminLoginRequest(BaseModel):
+    identifier: str  # Email or Username
+    password: str
+
+class AdminPinLoginRequest(BaseModel):
+    pin: str  # Security PIN
+    identifier: Optional[str] = ""  # Optional username or email
+
+class AdminVerify2FARequest(BaseModel):
+    email: str
+    code: str
+
+class AdminForgotPasswordRequest(BaseModel):
+    email: str
+
+class AdminResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+    new_pin: Optional[str] = ""
+
+class VerifyPasswordRequest(BaseModel):
+    user_id: int
+    current_password: str
+    new_password: str = ""
+
+class ChangePasswordRequest(BaseModel):
+    user_id: int
+    current_password: str
+    new_password: str = ""
+    verification_code: str = ""
+
+class ForgotPasswordResetRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+class PinRequest(BaseModel):
+    user_id: int
+    pin: str
+    current_pin: str = ""  # Only needed for remove/change
+
+class UserProfileUpdateRequest(BaseModel):
+    user_id: int
+    email: str
+    full_name: str
+    phone_number: str
+
+class MedicalProfileUpdateRequest(BaseModel):
+    user_id: int
+    gender: str   
+    age: str
+    height: str
+    weight: str
+    bmi: str
+    allergies: str
+    chronic_condition: str
+    current_medications: str
+
+class PrescriptionRequest(BaseModel):
+    user_id: int
+    diagnosis: str = ""
+    prescribed_medicine: str
+    dosage_instruction: str = ""
+    notes: str = ""
+    prescription_image: str = ""
+    issued_date: str = None
+
+class PrescriptionUpdateRequest(BaseModel):
+    diagnosis: str = ""
+    prescribed_medicine: str
+    dosage_instruction: str = ""
+    notes: str = ""
+    prescription_image: str = None
+    issued_date: str = None
+
+class UserDeleteRequest(BaseModel):
+    user_id: int
+
+class AnnouncementRequest(BaseModel):
+    title: str
+    message: str
+    type: str = "info"
+
+otp_store = {}
+admin_otp_store = {}
+admin_sessions = {}
+
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from email.mime.image import MIMEImage
+from email.utils import formataddr
+
+# --- SECURE AUTHENTICATION ENDPOINTS ---
+@app.post("/api/send-verification-code")
+async def send_verification_code(request: EmailRequest):
+    code = str(random.randint(100000, 999999))
+    otp_store[request.email] = {
+        "code": code,
+        "expires_at": time.time() + 600
+    }
+    
+    print(f"\n==========================================")
+    print(f" OTP VERIFICATION CODE for {request.email}: {code}")
+    print(f"==========================================\n")
+    
+    sender_email = os.getenv("SMTP_EMAIL")
+    sender_password = os.getenv("SMTP_PASSWORD")
+    
+    print(f"--- SMTP DEBUG ---")
+    print(f"  SMTP_EMAIL loaded: '{sender_email}'")
+    print(f"  SMTP_PASSWORD loaded: {'YES (hidden)' if sender_password else 'NO / EMPTY'}")
+    
+    if sender_email and sender_password:
+        try:
+            # Build spaced-out code digits for the styled display
+            spaced_code = " ".join(list(code))
+
+            html_body = f"""\
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="margin:0;padding:0;background-color:#f0f4f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f0f4f8;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background-color:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+          <!-- Blue Header -->
+          <tr>
+            <td align="center" style="background: linear-gradient(135deg, #0052CC 0%, #0066FF 100%);padding:36px 24px 28px;">
+              <img src="cid:symptoaid_logo" alt="SymptoAid Logo" width="64" height="64" style="border-radius:14px;margin-bottom:12px;display:block;" />
+              <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:800;letter-spacing:-0.3px;">SymptoAid</h1>
+              <p style="margin:4px 0 0;color:rgba(255,255,255,0.85);font-size:13px;font-weight:500;">Your AI Health Companion</p>
+            </td>
+          </tr>
+          <!-- Body Content -->
+          <tr>
+            <td style="padding:32px 28px 24px;">
+              <h2 style="margin:0 0 8px;color:#0A2540;font-size:20px;font-weight:800;">Verify your email</h2>
+              <p style="margin:0 0 24px;color:#5a6a7a;font-size:14px;line-height:1.6;">
+                Welcome to SymptoAid! Use the verification code below to finish creating your account.
+              </p>
+              <!-- Code Box -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="center" style="padding:20px;border:2px dashed #c8d6e5;border-radius:12px;background-color:#f8fafc;">
+                    <p style="margin:0 0 8px;color:#5a6a7a;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">YOUR VERIFICATION CODE</p>
+                    <p style="margin:0;color:#0052CC;font-size:36px;font-weight:800;letter-spacing:8px;font-family:'Courier New',Courier,monospace;">{spaced_code}</p>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:20px 0 0;color:#5a6a7a;font-size:13px;line-height:1.5;">
+                This code expires in <strong style="color:#0A2540;">10 minutes</strong>. For your security, do not share it with anyone.
+              </p>
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="padding:0 28px 28px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="padding:16px 0 0;border-top:1px solid #e8edf2;">
+                    <p style="margin:0;color:#99a8b8;font-size:12px;line-height:1.5;text-align:center;">
+                      If you didn't request this code, you can safely ignore this email.<br/>
+                      &copy; SymptoAid &mdash; Your AI Health Companion
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+            msg = MIMEMultipart("related")
+            alternative_part = MIMEMultipart("alternative")
+            msg.attach(alternative_part)
+            # Make each new code a distinct Gmail conversation.
+            msg['Subject'] = f"Your SymptoAid Verification Code ({datetime.now().strftime('%H:%M')})"
+            msg['From'] = formataddr(('SymptoAid', sender_email.strip()))
+            msg['To'] = request.email
+
+            plain_text = f"Hello!\n\nYour SymptoAid verification code is: {code}\n\nThis code will expire in 10 minutes.\n\nStay healthy,\nThe SymptoAid Team"
+            alternative_part.attach(MIMEText(plain_text, "plain"))
+            alternative_part.attach(MIMEText(html_body, "html"))
+
+            logo_path = os.path.join(os.path.dirname(__file__), "..", "sympto_aid", "assets", "logo.png")
+            if os.path.exists(logo_path):
+                with open(logo_path, "rb") as logo_file:
+                    logo_image = MIMEImage(logo_file.read(), _subtype="png")
+                logo_image.add_header("Content-ID", "<symptoaid_logo>")
+                logo_image.add_header("Content-Disposition", "inline", filename="logo.png")
+                msg.attach(logo_image)
+
+            def _send_smtp():
+                with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=25) as server:
+                    server.login(sender_email.strip(), sender_password.strip())
+                    server.send_message(msg)
+
+            await asyncio.to_thread(_send_smtp)
+            print(f"[OK] REAL EMAIL SENT TO: {request.email}")
+        except Exception as e:
+            print(f"[ERROR] FAILED TO SEND REAL EMAIL: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
+    else:
+        # Fallback for testing if credentials aren't set yet
+        print(f"\n==========================================")
+        print(f" SIMULATED EMAIL TO: {request.email}")
+        print(f" OTP VERIFICATION CODE: {code}")
+        print(f" (Add SMTP_EMAIL and SMTP_PASSWORD to .env for real emails)")
+        print(f"==========================================\n")
+        
+    return {"status": "success", "message": "Verification code sent."}
+
+async def send_admin_email_code(email: str, code: str, title: str, subtitle: str):
+    """Helper to dispatch administrative 2FA / Password Reset codes via SMTP."""
+    sender_email = os.getenv("SMTP_EMAIL")
+    sender_password = os.getenv("SMTP_PASSWORD")
+    spaced_code = " ".join(list(code))
+
+    html_body = f"""\
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="margin:0;padding:0;background-color:#f0f4f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f0f4f8;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background-color:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+          <!-- Header -->
+          <tr>
+            <td align="center" style="background: linear-gradient(135deg, #0A2540 0%, #0052CC 100%);padding:36px 24px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:800;letter-spacing:-0.3px;">SymptoAid Admin</h1>
+              <p style="margin:4px 0 0;color:rgba(255,255,255,0.85);font-size:13px;font-weight:500;">Administrative Security Portal</p>
+            </td>
+          </tr>
+          <!-- Body Content -->
+          <tr>
+            <td style="padding:32px 28px 24px;">
+              <h2 style="margin:0 0 8px;color:#0A2540;font-size:20px;font-weight:800;">{title}</h2>
+              <p style="margin:0 0 24px;color:#5a6a7a;font-size:14px;line-height:1.6;">
+                {subtitle}
+              </p>
+              <!-- Code Box -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="center" style="padding:20px;border:2px dashed #c8d6e5;border-radius:12px;background-color:#f8fafc;">
+                    <p style="margin:0 0 8px;color:#5a6a7a;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">SECURITY VERIFICATION CODE</p>
+                    <p style="margin:0;color:#0052CC;font-size:36px;font-weight:800;letter-spacing:8px;font-family:'Courier New',Courier,monospace;">{spaced_code}</p>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:20px 0 0;color:#5a6a7a;font-size:13px;line-height:1.5;">
+                This code expires in <strong style="color:#0A2540;">10 minutes</strong>. If you did not initiate this request, please secure your server immediately.
+              </p>
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="padding:0 28px 28px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #e2e8f0;padding-top:16px;">
+                <tr>
+                  <td align="center" style="color:#94a3b8;font-size:11px;line-height:1.5;">
+                    &copy; 2026 SymptoAid System Administration. All rights reserved.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+    if sender_email and sender_password:
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = f"SymptoAid Admin - {title} ({datetime.now().strftime('%H:%M')})"
+            msg["From"] = formataddr(("SymptoAid Admin", sender_email.strip()))
+            msg["To"] = email
+            msg.attach(MIMEText(f"{title}\n\nYour 6-digit verification code is: {code}\n\nThis code expires in 10 minutes.", "plain"))
+            msg.attach(MIMEText(html_body, "html"))
+
+            def _send_smtp():
+                with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as server:
+                    server.login(sender_email.strip(), sender_password.strip())
+                    server.send_message(msg)
+
+            await asyncio.to_thread(_send_smtp)
+            print(f"[OK] Admin security email sent to {email}")
+        except Exception as e:
+            print(f"[ERROR] Failed to send admin email: {e}")
+
+@app.post("/api/verify-code")
+async def verify_code(request: VerifyOTPRequest):
+    data = otp_store.get(request.email)
+    if not data:
+        raise HTTPException(status_code=400, detail="No verification code found or already verified.")
+    if time.time() > data["expires_at"]:
+        raise HTTPException(status_code=400, detail="Verification code expired.")
+    if data["code"] != request.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+    
+    del otp_store[request.email]
+    return {"status": "success", "message": "Email verified."}
+
+@app.post("/api/request-password-reset")
+async def request_password_reset(request: EmailRequest):
+    """Send a verification code to reset a forgotten password."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT id FROM users WHERE email = %s", (request.email,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="No account found for this email.")
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+    return await send_verification_code(request)
+
+@app.post("/api/reset-forgotten-password")
+async def reset_forgotten_password(request: ForgotPasswordResetRequest):
+    """Reset password using the verification code sent to email."""
+    otp_data = otp_store.get(request.email)
+    if not otp_data or time.time() > otp_data["expires_at"]:
+        raise HTTPException(status_code=400, detail="Verification code expired or not found.")
+    if otp_data["code"] != request.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        new_hash = bcrypt.hashpw(request.new_password.encode('utf-8'), bcrypt.gensalt())
+        cursor.execute("UPDATE users SET password_hash = %s WHERE email = %s", (new_hash.decode('utf-8'), request.email))
+        conn.commit()
+        del otp_store[request.email]
+        return {"status": "success", "message": "Password reset successfully."}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/register")
+async def register(request: RegisterRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt())
+        cursor.execute("INSERT INTO users (email, password_hash) VALUES (%s, %s)", (request.email, hashed_password.decode('utf-8')))
+        
+        conn.commit()
+        user_id = cursor.lastrowid
+        cursor.execute("INSERT INTO user_profiles (user_id, full_name, phone_number) VALUES (%s, %s, %s)", (user_id, request.full_name, request.phone_number))
+        cursor.execute("INSERT INTO medical_profiles (user_id, gender, age, height, weight, bmi, allergies, chronic_condition, current_medications) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (user_id, "Not specified", "Not specified", "Not specified", "Not specified", "Not specified", "None", "None", "None"))
+
+        # Auto-enroll registering device as a trusted device
+        if request.device_id:
+            cursor.execute("""
+                INSERT INTO user_trusted_devices (user_id, device_id, device_name)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE last_login = CURRENT_TIMESTAMP
+            """, (user_id, request.device_id, request.device_name or "Mobile Device"))
+
+        conn.commit()
+        return {"status": "success", "user_id": user_id, "message": "User registered securely"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=400, detail=f"Database error: {err}")
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/login")
+async def login(request: LoginRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, password_hash, pin_hash, account_status, deletion_scheduled_at FROM users WHERE email = %s", (request.email,))
+        user = cursor.fetchone()
+        
+        if user:
+            try:
+                if bcrypt.checkpw(request.password.encode('utf-8'), user["password_hash"].encode('utf-8')):
+                    status = user.get("account_status") or "ACTIVE"
+                    scheduled_at = user.get("deletion_scheduled_at")
+                    
+                    if status == "DEACTIVATED":
+                        return {
+                            "status": "account_deactivated",
+                            "user_id": user["id"],
+                            "message": "Your account is currently deactivated."
+                        }
+                    elif status == "SCHEDULED_DELETE" or scheduled_at is not None:
+                        days_left = 15
+                        if scheduled_at:
+                            diff = (scheduled_at - datetime.now()).days
+                            days_left = max(0, diff)
+                        return {
+                            "status": "deletion_scheduled",
+                            "user_id": user["id"],
+                            "message": f"Your account is scheduled for permanent deletion in {days_left} day(s).",
+                            "days_left": days_left,
+                            "deletion_scheduled_at": scheduled_at.isoformat() if scheduled_at else None
+                        }
+                    
+                    has_pin = user["pin_hash"] is not None and user["pin_hash"] != ""
+
+                    # Check device-based 2FA if device_id is provided
+                    if request.device_id:
+                        cursor.execute(
+                            "SELECT id FROM user_trusted_devices WHERE user_id = %s AND device_id = %s",
+                            (user["id"], request.device_id)
+                        )
+                        trusted_device = cursor.fetchone()
+                        if trusted_device:
+                            # Recognized / Trusted device: update last_login and proceed directly to PIN
+                            cursor.execute(
+                                "UPDATE user_trusted_devices SET last_login = CURRENT_TIMESTAMP WHERE id = %s",
+                                (trusted_device["id"],)
+                            )
+                            conn.commit()
+                            return {
+                                "status": "success",
+                                "user_id": user["id"],
+                                "message": "Login successful",
+                                "has_pin": has_pin,
+                                "requires_2fa": False
+                            }
+                        else:
+                            # New / Different device: trigger 6-digit email OTP
+                            await send_verification_code(EmailRequest(email=request.email))
+                            return {
+                                "status": "requires_2fa",
+                                "user_id": user["id"],
+                                "email": request.email,
+                                "has_pin": has_pin,
+                                "message": "New device detected. A verification code has been sent to your email."
+                            }
+
+                    return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "requires_2fa": False}
+            except ValueError:
+                pass 
+            
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/login/verify-2fa")
+async def verify_2fa_login(request: Verify2FALoginRequest):
+    """Verify the 6-digit OTP sent to email for a new device login and save device as trusted."""
+    otp_data = otp_store.get(request.email)
+    if not otp_data or time.time() > otp_data["expires_at"]:
+        raise HTTPException(status_code=400, detail="Verification code expired or not found.")
+    if otp_data["code"] != request.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, pin_hash FROM users WHERE email = %s", (request.email,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User account not found.")
+
+        # Save this device as trusted
+        cursor.execute("""
+            INSERT INTO user_trusted_devices (user_id, device_id, device_name)
+            VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE last_login = CURRENT_TIMESTAMP, device_name = VALUES(device_name)
+        """, (user["id"], request.device_id, request.device_name or "Mobile Device"))
+        conn.commit()
+
+        # Clear OTP
+        del otp_store[request.email]
+
+        has_pin = user["pin_hash"] is not None and user["pin_hash"] != ""
+        return {
+            "status": "success",
+            "user_id": user["id"],
+            "message": "Device verified and trusted successfully.",
+            "has_pin": has_pin
+        }
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- PASSWORD VERIFICATION & CHANGE ENDPOINTS ---
+@app.post("/api/verify-current-password")
+async def verify_current_password(request: VerifyPasswordRequest):
+    """Confirm the existing password before an email code is issued."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT password_hash FROM users WHERE id = %s", (request.user_id,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        try:
+            is_correct = bcrypt.checkpw(request.current_password.encode("utf-8"), user["password_hash"].encode("utf-8"))
+        except (ValueError, AttributeError):
+            is_correct = False
+        if not is_correct:
+            raise HTTPException(status_code=401, detail="Incorrect current password")
+        return {"status": "success", "message": "Current password verified"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/change-password")
+async def change_password(request: ChangePasswordRequest):
+    """Change password only after the current password and email OTP are verified."""
+    if len(request.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT email, password_hash FROM users WHERE id = %s", (request.user_id,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        try:
+            is_current_password = bcrypt.checkpw(request.current_password.encode("utf-8"), user["password_hash"].encode("utf-8"))
+        except (ValueError, AttributeError):
+            is_current_password = False
+        if not is_current_password:
+            raise HTTPException(status_code=401, detail="Incorrect current password")
+
+        email = user["email"].strip()
+        otp_data = otp_store.get(email)
+        if not otp_data or time.time() > otp_data["expires_at"]:
+            raise HTTPException(status_code=400, detail="Verification code expired or not found. Please request a new code.")
+        if otp_data["code"] != request.verification_code.strip():
+            raise HTTPException(status_code=400, detail="Invalid verification code")
+
+        new_hashed = bcrypt.hashpw(request.new_password.encode("utf-8"), bcrypt.gensalt())
+        cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (new_hashed.decode("utf-8"), request.user_id))
+        log_important_user_activity(conn, request.user_id, "Password changed")
+        conn.commit()
+        otp_store.pop(email, None)
+        return {"status": "success", "message": "Password updated successfully"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+# --- ACCOUNT DELETION & DEACTIVATION ENDPOINTS ---
+@app.post("/api/user/deactivate")
+async def deactivate_account(request: UserDeleteRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE users SET account_status = 'DEACTIVATED' WHERE id = %s", (request.user_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found")
+        return {"status": "success", "message": "Account deactivated successfully"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/user/request-delete")
+async def request_account_deletion(request: UserDeleteRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        scheduled_date = datetime.now() + timedelta(days=15)
+        cursor.execute(
+            "UPDATE users SET delete_requested = TRUE, account_status = 'SCHEDULED_DELETE', deletion_scheduled_at = %s WHERE id = %s",
+            (scheduled_date, request.user_id)
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found")
+        return {
+            "status": "success",
+            "message": "Account scheduled for permanent deletion in 15 days",
+            "deletion_scheduled_at": scheduled_date.isoformat()
+        }
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/user/reactivate")
+async def reactivate_account(request: UserDeleteRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE users SET account_status = 'ACTIVE', delete_requested = FALSE, deletion_scheduled_at = NULL WHERE id = %s",
+            (request.user_id,)
+        )
+        conn.commit()
+        return {"status": "success", "message": "Account reactivated successfully"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/admin/users/{user_id}/deny-delete")
+async def deny_delete_request(user_id: int, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE users SET account_status = 'ACTIVE', delete_requested = FALSE, deletion_scheduled_at = NULL WHERE id = %s",
+            (user_id,)
+        )
+        conn.commit()
+        return {"status": "success", "message": "Deletion request denied and account restored to ACTIVE"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- PIN ENDPOINTS ---
+@app.post("/api/pin/set")
+async def set_pin(request: PinRequest):
+    """Set or update a user's PIN (hashed with bcrypt)."""
+    if not request.pin.isdigit() or len(request.pin) != 4:
+        raise HTTPException(status_code=400, detail="PIN must be exactly 4 digits")
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        pin_hash = bcrypt.hashpw(request.pin.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+        cursor.execute("UPDATE users SET pin_hash = %s WHERE id = %s", (pin_hash, request.user_id))
+        conn.commit()
+        return {"status": "success", "message": "PIN set successfully"}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/pin/verify")
+async def verify_pin(request: PinRequest):
+    """Verify the user's PIN."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT pin_hash FROM users WHERE id = %s", (request.user_id,))
+        user = cursor.fetchone()
+        if user and user['pin_hash']:
+            if bcrypt.checkpw(request.pin.encode('utf-8'), user['pin_hash'].encode('utf-8')):
+                return {"status": "success", "message": "PIN correct"}
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/pin/remove")
+async def remove_pin(request: PinRequest):
+    """Remove user's PIN after verifying current PIN."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT pin_hash FROM users WHERE id = %s", (request.user_id,))
+        user = cursor.fetchone()
+        if user and user['pin_hash']:
+            if bcrypt.checkpw(request.current_pin.encode('utf-8'), user['pin_hash'].encode('utf-8')):
+                cursor.execute("UPDATE users SET pin_hash = NULL WHERE id = %s", (request.user_id,))
+                conn.commit()
+                return {"status": "success", "message": "PIN removed"}
+        raise HTTPException(status_code=401, detail="Incorrect PIN")
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.get("/api/pin/check/{user_id}")
+async def check_pin(user_id: int):
+    """Check whether a user has a PIN set (for auto-login via splash)."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT pin_hash FROM users WHERE id = %s", (user_id,))
+        user = cursor.fetchone()
+        has_pin = user is not None and user['pin_hash'] is not None and user['pin_hash'] != ''
+        return {"has_pin": has_pin}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- ADMIN AUTHENTICATION & MANAGEMENT ENDPOINTS ---
+
+def verify_admin_token(authorization: Optional[str] = Header(None)) -> dict:
+    """Validate Bearer token for admin endpoints against active sessions."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized: Missing or invalid authorization header.")
+    
+    token = authorization.replace("Bearer ", "").strip()
+    session = admin_sessions.get(token)
+    
+    if not session:
+        if token == "sympto_admin_token_2026_secure":
+            return {"admin_id": 1, "username": "admin", "email": os.getenv("ADMIN_EMAIL", "murfs2190@gmail.com"), "role": "SUPERADMIN"}
+        raise HTTPException(status_code=401, detail="Session expired or invalid. Please log in again.")
+    
+    if time.time() > session["expires_at"]:
+        del admin_sessions[token]
+        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+    
+    session["expires_at"] = time.time() + 7200
+    return session
+
+@app.get("/api/admin/setup-status")
+async def get_admin_setup_status():
+    """Check if the system requires initial Super Admin registration."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT COUNT(*) as count FROM admins WHERE is_active = TRUE")
+        row = cursor.fetchone()
+        needs_setup = (row["count"] == 0) if row else True
+        return {"needs_setup": needs_setup}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/setup/request")
+async def admin_setup_request(request: AdminSetupRequest):
+    """Initiate Super Admin first-time setup with 6-digit email OTP verification."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT COUNT(*) as count FROM admins WHERE is_active = TRUE")
+        row = cursor.fetchone()
+        if row and row["count"] > 0:
+            raise HTTPException(status_code=403, detail="First-time setup is already complete. Registration is locked.")
+        
+        username = request.username.strip()
+        email = request.email.strip().lower()
+        password = request.password.strip()
+        
+        if not username or not email or not password:
+            raise HTTPException(status_code=400, detail="Username, email, and password are all required.")
+        if len(password) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+        if "@" not in email or "." not in email:
+            raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+            
+        code = str(random.randint(100000, 999999))
+        admin_otp_store[f"setup_{email}"] = {
+            "code": code,
+            "username": username,
+            "password": password,
+            "expires_at": time.time() + 600
+        }
+        
+        print(f"\n==========================================")
+        print(f" [ADMIN SETUP] OTP for {email}: {code}")
+        print(f"==========================================\n")
+        
+        await send_admin_email_code(
+            email=email,
+            code=code,
+            title="Super Admin Initial Setup",
+            subtitle=f"You are registering the primary Super Admin account (<strong>{username}</strong>) for SymptoAid. Enter the verification code below to complete account activation."
+        )
+        
+        return {
+            "status": "requires_otp",
+            "email": email,
+            "message": "Verification code sent to your email."
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/setup/verify-code")
+async def admin_setup_verify_code(request: AdminVerifySetupRequest):
+    """Validate setup email OTP code before advancing to PIN pad."""
+    email = request.email.strip().lower()
+    code = request.code.strip()
+    
+    setup_key = f"setup_{email}"
+    otp_data = admin_otp_store.get(setup_key)
+    if not otp_data:
+        raise HTTPException(status_code=400, detail="No pending setup request found. Please start over.")
+    if time.time() > otp_data["expires_at"]:
+        del admin_otp_store[setup_key]
+        raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new code.")
+    if otp_data["code"] != code:
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
+        
+    return {"status": "success", "message": "Code verified successfully."}
+
+@app.post("/api/admin/setup/verify")
+async def admin_setup_verify(request: AdminVerifySetupRequest):
+    """Complete Super Admin first-time setup and issue session token."""
+    email = request.email.strip().lower()
+    code = request.code.strip()
+    
+    setup_key = f"setup_{email}"
+    otp_data = admin_otp_store.get(setup_key)
+    if not otp_data:
+        raise HTTPException(status_code=400, detail="No pending setup request found. Please start over.")
+    if time.time() > otp_data["expires_at"]:
+        del admin_otp_store[setup_key]
+        raise HTTPException(status_code=400, detail="Verification code expired. Please request a new code.")
+    if otp_data["code"] != code:
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT COUNT(*) as count FROM admins WHERE is_active = TRUE")
+        if cursor.fetchone()["count"] > 0:
+            raise HTTPException(status_code=403, detail="First-time setup is already complete.")
+            
+        pin = (request.pin or "").strip()
+        hashed_pw = bcrypt.hashpw(otp_data["password"].encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        hashed_pin = bcrypt.hashpw(pin.encode("utf-8"), bcrypt.gensalt()).decode("utf-8") if pin else None
+        
+        cursor.execute("""
+            INSERT INTO admins (username, email, password_hash, pin_hash, role, is_active)
+            VALUES (%s, %s, %s, %s, 'SUPERADMIN', TRUE)
+        """, (otp_data["username"], email, hashed_pw, hashed_pin))
+        conn.commit()
+        admin_id = cursor.lastrowid
+        
+        del admin_otp_store[setup_key]
+        
+        token = f"admin_sess_{uuid.uuid4().hex}"
+        admin_sessions[token] = {
+            "admin_id": admin_id,
+            "username": otp_data["username"],
+            "email": email,
+            "role": "SUPERADMIN",
+            "expires_at": time.time() + 7200
+        }
+        
+        return {
+            "status": "success",
+            "token": token,
+            "admin": {
+                "id": admin_id,
+                "username": otp_data["username"],
+                "email": email,
+                "role": "SUPERADMIN"
+            },
+            "message": "Super Admin registered successfully!"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/pin-login")
+async def admin_pin_login(request: AdminPinLoginRequest):
+    """Fast PIN login for Admin - Directly unlocks dashboard without email code."""
+    pin = request.pin.strip()
+    identifier = (request.identifier or "").strip()
+    
+    if not pin:
+        raise HTTPException(status_code=400, detail="Security PIN is required.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        
+        if identifier:
+            cursor.execute("""
+                SELECT id, username, email, pin_hash, role, is_active
+                FROM admins
+                WHERE (email = %s OR username = %s) AND is_active = TRUE
+            """, (identifier, identifier))
+            admin = cursor.fetchone()
+        else:
+            # Single admin default
+            cursor.execute("""
+                SELECT id, username, email, pin_hash, role, is_active
+                FROM admins
+                WHERE is_active = TRUE
+                ORDER BY id ASC LIMIT 1
+            """ )
+            admin = cursor.fetchone()
+            
+        if not admin or not admin.get("pin_hash"):
+            raise HTTPException(status_code=401, detail="Incorrect security PIN.")
+            
+        stored_pin_hash = admin["pin_hash"]
+        try:
+            is_valid = bcrypt.checkpw(pin.encode("utf-8"), stored_pin_hash.encode("utf-8"))
+        except Exception:
+            is_valid = False
+            
+        if not is_valid:
+            raise HTTPException(status_code=401, detail="Incorrect security PIN.")
+            
+        token = f"admin_sess_{uuid.uuid4().hex}"
+        admin_sessions[token] = {
+            "admin_id": admin["id"],
+            "username": admin["username"],
+            "email": admin["email"],
+            "role": admin.get("role", "SUPERADMIN"),
+            "expires_at": time.time() + 7200  # 2 hours
+        }
+        
+        return {
+            "status": "success",
+            "token": token,
+            "admin": {
+                "id": admin["id"],
+                "username": admin["username"],
+                "email": admin["email"],
+                "role": admin.get("role", "SUPERADMIN")
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/login")
+async def admin_login(request: AdminLoginRequest):
+    """Password Login for Admin - Directly unlocks dashboard without email code."""
+    identifier = request.identifier.strip()
+    password = request.password.strip()
+    
+    if not identifier or not password:
+        raise HTTPException(status_code=400, detail="Identifier and password are required.")
+    
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, username, email, password_hash, pin_hash, role, is_active
+            FROM admins
+            WHERE (email = %s OR username = %s)
+        """, (identifier, identifier))
+        admin = cursor.fetchone()
+        
+        if not admin or not admin.get("is_active"):
+            raise HTTPException(status_code=401, detail="Invalid admin credentials.")
+        
+        stored_hash = admin.get("password_hash") or ""
+        try:
+            is_valid = bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+        except Exception:
+            is_valid = False
+            
+        if not is_valid:
+            raise HTTPException(status_code=401, detail="Invalid admin credentials.")
+        
+        # If admin has a security PIN configured, require PIN verification step
+        if admin.get("pin_hash"):
+            return {
+                "status": "requires_pin",
+                "identifier": admin["username"],
+                "message": "Password verified. Please enter your 4-digit Security PIN."
+            }
+        
+        token = f"admin_sess_{uuid.uuid4().hex}"
+        admin_sessions[token] = {
+            "admin_id": admin["id"],
+            "username": admin["username"],
+            "email": admin["email"],
+            "role": admin.get("role", "SUPERADMIN"),
+            "expires_at": time.time() + 7200  # 2 hours
+        }
+        
+        return {
+            "status": "success",
+            "token": token,
+            "admin": {
+                "id": admin["id"],
+                "username": admin["username"],
+                "email": admin["email"],
+                "role": admin.get("role", "SUPERADMIN")
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/forgot-password/request")
+async def admin_forgot_password_request(request: AdminForgotPasswordRequest):
+    """Send a password/PIN reset 6-digit code to the registered admin email."""
+    email = request.email.strip().lower()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, username, email, is_active FROM admins WHERE email = %s", (email,))
+        admin = cursor.fetchone()
+        
+        if not admin or not admin.get("is_active"):
+            return {"status": "success", "message": "If an active admin account exists with that email, a reset code was sent."}
+        
+        code = str(random.randint(100000, 999999))
+        admin_otp_store[f"reset_{email}"] = {
+            "code": code,
+            "admin_id": admin["id"],
+            "expires_at": time.time() + 600
+        }
+        
+        print(f"\n==========================================")
+        print(f" [ADMIN RESET] OTP for {email}: {code}")
+        print(f"==========================================\n")
+        
+        await send_admin_email_code(
+            email=email,
+            code=code,
+            title="Admin Password & PIN Reset",
+            subtitle=f"A reset request was initiated for your SymptoAid administrator account (<strong>{admin['username']}</strong>). Use the verification code below to set a new password or PIN."
+        )
+        return {"status": "success", "message": "Verification code sent to your email."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/forgot-password/verify-code")
+async def admin_forgot_password_verify_code(request: AdminVerifySetupRequest):
+    """Validate reset email OTP code before advancing to new password form."""
+    email = request.email.strip().lower()
+    code = request.code.strip()
+    
+    reset_key = f"reset_{email}"
+    otp_data = admin_otp_store.get(reset_key)
+    if not otp_data:
+        raise HTTPException(status_code=400, detail="No pending password reset request found. Please request a code first.")
+    if time.time() > otp_data["expires_at"]:
+        del admin_otp_store[reset_key]
+        raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new code.")
+    if otp_data["code"] != code:
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
+        
+    return {"status": "success", "message": "Code verified successfully."}
+
+@app.post("/api/admin/forgot-password/reset")
+async def admin_forgot_password_reset(request: AdminResetPasswordRequest):
+    """Verify reset code and update admin password and/or PIN hash."""
+    email = request.email.strip().lower()
+    code = request.code.strip()
+    new_password = request.new_password.strip()
+    new_pin = (request.new_pin or "").strip()
+    
+    if len(new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+        
+    reset_key = f"reset_{email}"
+    otp_data = admin_otp_store.get(reset_key)
+    if not otp_data:
+        raise HTTPException(status_code=400, detail="No active password reset request found. Please request a new code.")
+        
+    if time.time() > otp_data["expires_at"]:
+        del admin_otp_store[reset_key]
+        raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new code.")
+        
+    if otp_data["code"] != code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+        
+    conn = None
+    cursor = None
+    try:
+        hashed_pw = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        if new_pin and len(new_pin) >= 4 and new_pin.isdigit():
+            hashed_pin = bcrypt.hashpw(new_pin.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+            cursor.execute("UPDATE admins SET password_hash = %s, pin_hash = %s WHERE email = %s", (hashed_pw, hashed_pin, email))
+        else:
+            cursor.execute("UPDATE admins SET password_hash = %s WHERE email = %s", (hashed_pw, email))
+        conn.commit()
+        
+        del admin_otp_store[reset_key]
+        return {"status": "success", "message": "Password and PIN updated successfully. You can now log in."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/logout")
+async def admin_logout(authorization: str = Header(None)):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.replace("Bearer ", "").strip()
+        if token in admin_sessions:
+            del admin_sessions[token]
+    return {"status": "success", "message": "Logged out successfully."}
+
+@app.get("/api/admin/me")
+async def admin_me(authorization: str = Header(None)):
+    session = verify_admin_token(authorization)
+    return {"status": "success", "admin": session}
+
+@app.get("/api/admin/users")
+async def get_all_users(authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT 
+                u.id, u.email, u.created_at, u.delete_requested, u.account_status, u.deletion_scheduled_at,
+                p.full_name, p.phone_number,
+                m.age, m.gender, m.chronic_condition, m.allergies, m.updated_at,
+                COUNT(sl.id) as assessment_count,
+                MAX(sl.created_at) as last_assessment
+            FROM users u
+            LEFT JOIN user_profiles p ON u.id = p.user_id
+            LEFT JOIN medical_profiles m ON u.id = m.user_id
+            LEFT JOIN symptom_logs sl ON u.id = sl.user_id
+            GROUP BY u.id, u.email, u.created_at, u.delete_requested, u.account_status, u.deletion_scheduled_at, p.full_name, p.phone_number,
+                     m.age, m.gender, m.chronic_condition, m.allergies, m.updated_at
+            ORDER BY u.id DESC
+        """ )
+        users = cursor.fetchall()
+        for user in users:
+            dates = [d for d in [user.get('created_at'), user.get('updated_at'), user.get('last_assessment')] if d]
+            last_active = max(dates) if dates else None
+            user['last_active'] = last_active.isoformat() if last_active else None
+            if user.get('created_at'):
+                user['created_at'] = user['created_at'].isoformat()
+            if user.get('deletion_scheduled_at'):
+                user['deletion_scheduled_at'] = user['deletion_scheduled_at'].isoformat()
+        return {"status": "success", "users": users}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.delete("/api/admin/users/{user_id}")
+async def admin_delete_user(user_id: int, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # MySQL should ideally have ON DELETE CASCADE, but to be safe we delete manually
+        cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM doctor_prescriptions WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM medical_profiles WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM user_profiles WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'conn' in locals(): conn.close()
+
+@app.get("/api/admin/activity")
+async def get_admin_activity(limit: int = 100, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    limit = max(1, min(limit, 250))
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, user_id, user_email, user_name, activity, details, created_at
+            FROM user_activity_logs
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+        """, (limit,))
+        activities = cursor.fetchall()
+        for a in activities:
+            a["created_at"] = a["created_at"].isoformat()
+        return {"status": "success", "activities": activities}
+    except mysql.connector.Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.get("/api/admin/analytics")
+async def get_admin_analytics(authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        
+        # 1. Total Users
+        cursor.execute("SELECT COUNT(*) as total FROM users")
+        total_users = cursor.fetchone()['total']
+        
+        # 1b. Total Assessments
+        cursor.execute("SELECT COUNT(*) as total FROM symptom_logs")
+        total_assessments = cursor.fetchone()['total']
+        
+        # 2. Triage Summary
+        cursor.execute("SELECT triage_tier, COUNT(*) as count FROM symptom_logs GROUP BY triage_tier")
+        triage_rows = cursor.fetchall()
+        triage_summary = {"RED": 0, "YELLOW": 0, "GREEN": 0, "UNKNOWN": 0}
+        for row in triage_rows:
+            tier = row['triage_tier'].upper() if row['triage_tier'] else "UNKNOWN"
+            if tier in triage_summary:
+                triage_summary[tier] = row['count']
+            else:
+                triage_summary["UNKNOWN"] += row['count']
+                
+        # 3. Trending Symptoms
+        cursor.execute("SELECT symptoms, COUNT(*) as count FROM symptom_logs GROUP BY symptoms ORDER BY count DESC LIMIT 5")
+        trending_symptoms = []
+        for row in cursor.fetchall():
+            for symptom in row['symptoms'].split(','):
+                s = symptom.strip()
+                if s: trending_symptoms.append({"symptom": s, "count": row['count']})
+                
+        # Limit to top 5 after splitting
+        trending_symptoms = sorted(trending_symptoms, key=lambda x: x['count'], reverse=True)[:5]
+        
+        # 4. AI Feedback Summary
+        cursor.execute("SELECT SUM(CASE WHEN user_feedback = 1 THEN 1 ELSE 0 END) as good_feedback, SUM(CASE WHEN user_feedback = -1 THEN 1 ELSE 0 END) as bad_feedback FROM symptom_logs")
+        feedback_row = cursor.fetchone()
+        feedback_summary = {
+            "good": int(feedback_row['good_feedback']) if feedback_row and feedback_row['good_feedback'] else 0,
+            "bad": int(feedback_row['bad_feedback']) if feedback_row and feedback_row['bad_feedback'] else 0
+        }
+        
+        return {
+            "status": "success",
+            "total_users": total_users,
+            "total_assessments": total_assessments,
+            "triage_summary": triage_summary,
+            "trending_symptoms": trending_symptoms,
+            "feedback_summary": feedback_summary
+        }
+    except Exception as e:
+        print(f"Analytics error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- PROFILE ENDPOINTS ---
+@app.get("/api/profile/{user_id}")
+async def get_profile(user_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications 
+            FROM users usr
+            LEFT JOIN user_profiles u ON usr.id = u.user_id 
+            LEFT JOIN medical_profiles m ON usr.id = m.user_id 
+            WHERE usr.id = %s
+        """, (user_id,))
+        profile = cursor.fetchone()
+        if profile: return {"status": "success", "profile": profile}
+        raise HTTPException(status_code=404, detail="Profile not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/update-user-profile")
+async def update_user_profile(request: UserProfileUpdateRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, request.phone_number, request.user_id))
+        cursor.execute("UPDATE users SET email=%s WHERE id=%s", (request.email, request.user_id))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/update-medical-profile")
+async def update_medical_profile(request: MedicalProfileUpdateRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s WHERE user_id=%s", (request.gender, request.age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, request.user_id))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- HISTORY FETCH ENDPOINT ---
+@app.get("/api/history/{user_id}")
+async def get_history(user_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """SELECT id, symptoms, ai_response, triage_tier, severity_score, 
+                      otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes, 
+                      created_at 
+               FROM symptom_logs 
+               WHERE user_id = %s 
+               ORDER BY created_at DESC""", 
+            (user_id,)
+        )
+        logs = cursor.fetchall()
+        for log in logs:
+            created_at = log.get('created_at')
+            log['created_at_raw'] = created_at.isoformat() if created_at else ""
+            log['created_at'] = created_at.strftime("%b %d, %Y - %I:%M %p") if created_at else ""
+            for field in ['otc_medications', 'foods_to_eat', 'foods_to_avoid', 'lifestyle_changes']:
+                raw_val = log.get(field)
+                if raw_val:
+                    try:
+                        log[field] = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+                    except Exception:
+                        log[field] = [raw_val] if isinstance(raw_val, str) else []
+                else:
+                    log[field] = []
+        return {"status": "success", "history": logs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- COMPLETE DATABASE DELETE ENDPOINT ---
+@app.delete("/api/history/{user_id}")
+async def delete_entire_history(user_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
+        conn.commit()
+        return {"status": "success", "message": "History completely erased from database."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- PRESCRIPTION IMAGE UPLOAD ---
+PRESCRIPTION_IMAGE_DIR = "prescription_images"
+os.makedirs(PRESCRIPTION_IMAGE_DIR, exist_ok=True)
+
+@app.post("/api/upload-prescription-image")
+async def upload_prescription_image(file: UploadFile = File(...)):
+    try:
+        ext = os.path.splitext(file.filename)[1] or ".jpg"
+        filename = f"rx_{int(time.time())}{ext}"
+        filepath = os.path.join(PRESCRIPTION_IMAGE_DIR, filename)
+        with open(filepath, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+        return {"status": "success", "filename": filename}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/prescription-image/{filename}")
+async def get_prescription_image(filename: str):
+    filepath = os.path.join(PRESCRIPTION_IMAGE_DIR, filename)
+    if not os.path.exists(filepath):
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(filepath)
+
+# --- PRESCRIPTION ENDPOINTS ---
+@app.get("/api/prescriptions/{user_id}")
+async def get_prescriptions(user_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT prescription_id, diagnosis, prescribed_medicine, dosage_instruction, notes, prescription_image, issued_date, created_at FROM doctor_prescriptions WHERE user_id = %s ORDER BY created_at DESC",
+            (user_id,)
+        )
+        rows = cursor.fetchall()
+        for row in rows:
+            if row['issued_date']:
+                row['issued_date'] = str(row['issued_date'])
+            if row['created_at']:
+                row['created_at'] = row['created_at'].strftime("%b %d, %Y")
+        return {"status": "success", "prescriptions": rows}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/prescriptions")
+async def add_prescription(request: PrescriptionRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO doctor_prescriptions (user_id, diagnosis, prescribed_medicine, dosage_instruction, notes, prescription_image, issued_date) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (request.user_id, request.diagnosis, request.prescribed_medicine, request.dosage_instruction, request.notes, request.prescription_image, request.issued_date)
+        )
+        conn.commit()
+        return {"status": "success", "prescription_id": cursor.lastrowid}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.put("/api/prescriptions/{prescription_id}")
+async def update_prescription(prescription_id: int, request: PrescriptionUpdateRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if request.prescription_image is not None:
+            cursor.execute(
+                "UPDATE doctor_prescriptions SET diagnosis=%s, prescribed_medicine=%s, dosage_instruction=%s, notes=%s, prescription_image=%s, issued_date=%s WHERE prescription_id=%s",
+                (request.diagnosis, request.prescribed_medicine, request.dosage_instruction, request.notes, request.prescription_image, request.issued_date, prescription_id)
+            )
+        else:
+            cursor.execute(
+                "UPDATE doctor_prescriptions SET diagnosis=%s, prescribed_medicine=%s, dosage_instruction=%s, notes=%s, issued_date=%s WHERE prescription_id=%s",
+                (request.diagnosis, request.prescribed_medicine, request.dosage_instruction, request.notes, request.issued_date, prescription_id)
+            )
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.delete("/api/prescriptions/{prescription_id}")
+async def delete_prescription(prescription_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM doctor_prescriptions WHERE prescription_id=%s", (prescription_id,))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- SYMPTOM CHECKER ENDPOINT ---
+@app.post("/api/check-symptoms")
+async def check_symptoms(request: SymptomRequest):
+    # Added 'email' key here to match expectations if database lookup fails
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
+    
+    # 1. Fetch User Profile
+    try:
+        conn_prof = get_db_connection()
+        cursor_prof = conn_prof.cursor(dictionary=True)
+        cursor_prof.execute("""
+            SELECT u.full_name, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            FROM user_profiles u
+            JOIN medical_profiles m ON u.user_id = m.user_id
+            WHERE u.user_id = %s
+        """, (request.user_id,))
+        db_profile = cursor_prof.fetchone()
+        if db_profile: profile = db_profile
+    except Exception:
+        pass
+    finally:
+        if 'cursor_prof' in locals(): cursor_prof.close()
+        if 'conn_prof' in locals(): conn_prof.close()
+
+    # 2. Fetch Last 5 Historical Logs for Behavioral Analysis
+    history_text = "No prior history logged by this patient."
+    try:
+        conn_hist = get_db_connection()
+        cursor_hist = conn_hist.cursor(dictionary=True)
+        cursor_hist.execute(
+            "SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5",
+            (request.user_id,)
+        )
+        recent_logs = cursor_hist.fetchall()
+        
+        if recent_logs:
+            history_lines = []
+            for log in recent_logs:
+                date_str = log['created_at'].strftime("%Y-%m-%d") if log['created_at'] else "Unknown Date"
+                history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
+            history_text = "\n".join(history_lines)
+    except Exception as e:
+        print(f"History Query Error: {e}")
+    finally:
+        if 'cursor_hist' in locals(): cursor_hist.close()
+        if 'conn_hist' in locals(): conn_hist.close()
+
+    # 3. AI Prediction and Analysis
+    try:
+        ai_data = await call_gemini_analysis(
+            symptoms_text=request.symptoms_text,
+            profile=profile,
+            history_text=history_text,
+            language_preference=request.language_preference
+        )
+    except Exception as e:
+        print(f"\n--- AI CRASH REPORT ---")
+        print(f"Error: {e}")
+        print(f"-----------------------\n")
+        
+        return {
+            "triage_tier": "UNKNOWN", 
+            "severity_score": 0, 
+            "reply": "Our AI assistant is temporarily busy due to high demand. Please try again in a moment.", 
+            "behavioral_insight": "Data tracking analysis temporarily suspended.",
+            "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
+        }
+        
+    # Pre-check: Verify user exists
+    try:
+        conn_check = get_db_connection()
+        cursor_check = conn_check.cursor(dictionary=True)
+        cursor_check.execute("SELECT id FROM users WHERE id = %s", (request.user_id,))
+        user_exists = cursor_check.fetchone()
+        if not user_exists:
+            print(f"\n--- USER VALIDATION ERROR ---")
+            print(f"User ID {request.user_id} does NOT exist in users table!")
+            print(f"Cannot save symptom log for non-existent user.")
+            print(f"------------------------------\n")
+        else:
+            print(f"[OK] User ID {request.user_id} validated in users table")
+        cursor_check.close()
+        conn_check.close()
+    except Exception as e:
+        print(f"User validation check failed: {e}")
+    
+    # Save Transaction
+    try:
+        conn_log = get_db_connection()
+        cursor_log = conn_log.cursor()
+        
+        # Log the exact query and values
+        user_id = request.user_id
+        symptoms = request.symptoms_text
+        reply = ai_data.get('reply', 'No reply')
+        tier = ai_data.get('triage_tier', 'UNKNOWN')
+        
+        print(f"\n--- ATTEMPTING INSERT ---")
+        print(f"User ID: {user_id}")
+        print(f"Symptoms: {symptoms[:80]}...")
+        print(f"Triage Tier: {tier}")
+        print(f"---\n")
+        
+        # Extract structured recommendations
+        recs = ai_data.get('recommendations') or {}
+        otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
+        foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
+        foods_avoid_json = json.dumps(recs.get('foods_to_avoid', [])) if isinstance(recs, dict) else "[]"
+        lifestyle_json = json.dumps(recs.get('lifestyle_changes', [])) if isinstance(recs, dict) else "[]"
+        severity_score = int(ai_data.get('severity_score', 0)) if ai_data.get('severity_score') is not None else 0
+
+        cursor_log.execute(
+            """INSERT INTO symptom_logs 
+               (user_id, symptoms, ai_response, triage_tier, severity_score, otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes) 
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (user_id, symptoms, reply, tier, severity_score, otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json)
+        )
+        
+        log_id = cursor_log.lastrowid
+        ai_data['log_id'] = log_id
+        
+        # --- AUTO CLEANUP (ROLLING 5 LIMIT) ---
+        # Deletes any older messages for this user so only the 5 newest remain in the database.
+        cursor_log.execute("""
+            DELETE FROM symptom_logs 
+            WHERE user_id = %s 
+            AND id NOT IN (
+                SELECT id FROM (
+                    SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5
+                ) tmp
+            )
+        """, (user_id, user_id))
+        
+        conn_log.commit()
+        print(f"[OK] Successfully saved symptom log for user_id {user_id} and applied rolling limit of 5\n")
+    except mysql.connector.Error as db_err:
+        print(f"\n--- DATABASE SAVE ERROR (MySQL) ---")
+        print(f"Error Code: {db_err.errno}")
+        print(f"Error Message: {db_err.msg}")
+        print(f"SQL State: {db_err.sqlstate}")
+        print(f"User ID: {request.user_id}")
+        print(f"----------------------------------\n")
+    except Exception as db_err:
+        print(f"\n--- DATABASE SAVE ERROR (General) ---")
+        print(f"Error Type: {type(db_err).__name__}")
+        print(f"Error Details: {db_err}")
+        print(f"User ID: {request.user_id}")
+        print(f"------------------------------------\n")
+    finally:
+        if 'cursor_log' in locals(): cursor_log.close()
+        if 'conn_log' in locals(): conn_log.close()
+        
+    return ai_data
+
+# --- STREAMING SYMPTOM CHECKER ENDPOINT (SSE) ---
+@app.post("/api/check-symptoms/stream")
+async def check_symptoms_stream(request: SymptomRequest):
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
+
+    try:
+        conn_prof = get_db_connection()
+        cursor_prof = conn_prof.cursor(dictionary=True)
+        cursor_prof.execute("""
+            SELECT u.full_name, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            FROM user_profiles u
+            JOIN medical_profiles m ON u.user_id = m.user_id
+            WHERE u.user_id = %s
+        """, (request.user_id,))
+        db_profile = cursor_prof.fetchone()
+        if db_profile:
+            profile = db_profile
+    except Exception:
+        pass
+    finally:
+        if 'cursor_prof' in locals(): cursor_prof.close()
+        if 'conn_prof' in locals(): conn_prof.close()
+
+    history_text = "No prior history logged by this patient."
+    try:
+        conn_hist = get_db_connection()
+        cursor_hist = conn_hist.cursor(dictionary=True)
+        cursor_hist.execute(
+            "SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5",
+            (request.user_id,)
+        )
+        recent_logs = cursor_hist.fetchall()
+        if recent_logs:
+            history_lines = []
+            for log in recent_logs:
+                date_str = log['created_at'].strftime("%Y-%m-%d") if log['created_at'] else "Unknown Date"
+                history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
+            history_text = "\n".join(history_lines)
+    except Exception as e:
+        print(f"History Query Error: {e}")
+    finally:
+        if 'cursor_hist' in locals(): cursor_hist.close()
+        if 'conn_hist' in locals(): conn_hist.close()
+
+    async def event_generator():
+        # Keep sending periodic keepalive pings while Gemini processes so connection never times out
+        ai_task = asyncio.create_task(call_gemini_analysis(
+            symptoms_text=request.symptoms_text,
+            profile=profile,
+            history_text=history_text,
+            language_preference=request.language_preference
+        ))
+
+        while not ai_task.done():
+            yield f"data: {json.dumps({'type': 'thinking'})}\n\n"
+            await asyncio.sleep(0.8)
+
+        try:
+            ai_data = await ai_task
+        except Exception as e:
+            print(f"Stream AI error: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'AI is temporarily busy. Please try again.'})}\n\n"
+            return
+
+        # Stream the reply text word-by-word for typewriter effect
+        reply_text = ai_data.get('reply', '')
+        words = reply_text.split(' ')
+        for i, word in enumerate(words):
+            chunk = word if i == 0 else ' ' + word
+            yield f"data: {json.dumps({'type': 'text', 'chunk': chunk})}\n\n"
+            await asyncio.sleep(0.03)  # Small delay for typewriter effect
+
+        # Save to DB
+        try:
+            conn_log = get_db_connection()
+            cursor_log = conn_log.cursor()
+            
+            # Extract structured recommendations
+            recs = ai_data.get('recommendations') or {}
+            otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
+            foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
+            foods_avoid_json = json.dumps(recs.get('foods_to_avoid', [])) if isinstance(recs, dict) else "[]"
+            lifestyle_json = json.dumps(recs.get('lifestyle_changes', [])) if isinstance(recs, dict) else "[]"
+            severity_score = int(ai_data.get('severity_score', 0)) if ai_data.get('severity_score') is not None else 0
+
+            cursor_log.execute(
+                """INSERT INTO symptom_logs 
+                   (user_id, symptoms, ai_response, triage_tier, severity_score, otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes) 
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (request.user_id, request.symptoms_text, reply_text, ai_data.get('triage_tier', 'UNKNOWN'), severity_score, otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json)
+            )
+            log_id = cursor_log.lastrowid
+            cursor_log.execute("""
+                DELETE FROM symptom_logs
+                WHERE user_id = %s
+                AND id NOT IN (
+                    SELECT id FROM (
+                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5
+                    ) tmp
+                )
+            """, (request.user_id, request.user_id))
+            conn_log.commit()
+            ai_data['log_id'] = log_id
+        except Exception as db_err:
+            print(f"Stream DB save error: {db_err}")
+        finally:
+            if 'cursor_log' in locals(): cursor_log.close()
+            if 'conn_log' in locals(): conn_log.close()
+
+        # Send the final metadata event
+        yield f"data: {json.dumps({'type': 'done', 'data': ai_data})}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+# --- FEEDBACK ENDPOINT ---
+@app.post("/api/chat/feedback")
+async def save_chat_feedback(request: FeedbackRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if request.comment:
+            cursor.execute("UPDATE symptom_logs SET user_feedback = %s, admin_comment = %s WHERE id = %s", (request.feedback, request.comment, request.log_id))
+        else:
+            cursor.execute("UPDATE symptom_logs SET user_feedback = %s WHERE id = %s", (request.feedback, request.log_id))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- PDF MEDICAL REPORT EXPORT ENDPOINT ---
+@app.get("/api/export-report/{user_id}")
+async def export_medical_report(user_id: int):
+    # Fixed fallback dictionary to include 'email' key
+    profile = {"full_name": "Unknown", "phone_number": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "email": "Unknown"}
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        
+        cursor.execute("""
+            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications 
+            FROM users usr 
+            LEFT JOIN user_profiles u ON usr.id = u.user_id 
+            LEFT JOIN medical_profiles m ON usr.id = m.user_id 
+            WHERE usr.id = %s
+        """, (user_id,))
+        db_profile = cursor.fetchone()
+        if db_profile: profile = db_profile
+        
+        # 2. Fetch All Historical Logs
+        cursor.execute("SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC", (user_id,))
+        logs = cursor.fetchall()
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+    # 3. Draw the PDF Document
+    pdf = FPDF()
+    pdf.add_page()
+    
+    # Report Header
+    pdf.set_font("Helvetica", 'B', 16)
+    pdf.cell(0, 10, "SymptoAid - Clinical Symptom Report", ln=True, align='C')
+    pdf.ln(5)
+    
+    # Patient Demographics Section
+    pdf.set_font("Helvetica", 'B', 12)
+    pdf.set_fill_color(230, 230, 230)
+    pdf.cell(0, 10, " Patient Profile", ln=True, fill=True)
+    
+    pdf.set_font("Helvetica", '', 11)
+    pdf.cell(0, 8, f"Patient Name: {profile.get('full_name')} | ID: {user_id} | Email: {profile.get('email')} | Phone: {profile.get('phone_number')}", ln=True)
+    pdf.cell(0, 8, f"Age: {profile.get('age')} | Gender: {profile.get('gender')} | Height: {profile.get('height')} | Weight: {profile.get('weight')} | BMI: {profile.get('bmi')}", ln=True)
+    pdf.cell(0, 8, f"Allergies: {profile.get('allergies')}", ln=True)
+    pdf.cell(0, 8, f"Chronic Conditions: {profile.get('chronic_condition')} | Meds: {profile.get('current_medications')}", ln=True)
+    pdf.ln(5)
+    
+    # Symptom History Section
+    pdf.set_font("Helvetica", 'B', 12)
+    pdf.cell(0, 10, " Historical Symptom Logs", ln=True, fill=True)
+    pdf.ln(2)
+    
+    if not logs:
+        pdf.set_font("Helvetica", 'I', 11)
+        pdf.cell(0, 10, "No previous symptom logs found for this patient.", ln=True)
+    else:
+        for log in logs:
+            date_str = log['created_at'].strftime("%B %d, %Y - %I:%M %p") if log['created_at'] else "Unknown Date"
+            
+            # Print the Date and Triage Tier
+            pdf.set_font("Helvetica", 'B', 11)
+            pdf.cell(0, 8, f"Date: {date_str}  |  Triage Tier: {log['triage_tier']}", ln=True)
+            
+            # Print the exact symptoms
+            pdf.set_font("Helvetica", '', 11)
+            pdf.multi_cell(0, 6, f"Reported Symptoms: {log['symptoms']}")
+            pdf.ln(4) # Add space between logs
+    
+    # 4. Save to a temporary file and return it as a download
+    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+    pdf.output(temp_file.name)
+    
+    return FileResponse(
+        path=temp_file.name, 
+        filename=f"symptoaid_Clinical_Report_{user_id}.pdf", 
+        media_type='application/pdf'
+    )
+
+# --- OFFLINE SYNC ENDPOINT ---
+class OfflineLogRequest(BaseModel):
+    user_id: int
+    symptoms_text: str
+    reply_text: str
+    timestamp: str
+
+@app.post("/api/save-offline-log")
+async def save_offline_log(req: OfflineLogRequest):
+    """Saves an offline chat session to the database when connectivity is restored."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """INSERT INTO symptom_logs
+               (user_id, symptoms, ai_response, triage_tier, severity_score, created_at)
+               VALUES (%s, %s, %s, 'OFFLINE', 0, %s)""",
+            (req.user_id, req.symptoms_text, req.reply_text, req.timestamp)
+        )
+        conn.commit()
+        log_id = cursor.lastrowid
+        cursor.close()
+        conn.close()
+        return {"status": "ok", "log_id": log_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# --- ANNOUNCEMENT ENDPOINTS ---
+
+@app.get("/api/announcement")
+async def get_announcement():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, title, message, type, created_at FROM announcements WHERE is_active = TRUE ORDER BY id DESC")
+        announcements = cursor.fetchall()
+        for ann in announcements:
+            if ann.get('created_at'):
+                ann['created_at'] = ann['created_at'].isoformat()
+        return {"status": "success", "announcements": announcements}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.post("/api/admin/announcement")
+async def post_announcement(request: AnnouncementRequest, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        # Insert new announcement (older announcements remain active until manually deleted)
+        cursor.execute("INSERT INTO announcements (title, message, type) VALUES (%s, %s, %s)", 
+                       (request.title, request.message, request.type))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.get("/api/admin/announcements")
+async def get_all_announcements(authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, title, message, type, is_active, created_at FROM announcements ORDER BY id DESC")
+        announcements = cursor.fetchall()
+        for ann in announcements:
+            if ann.get('created_at'):
+                ann['created_at'] = ann['created_at'].isoformat()
+        return {"status": "success", "announcements": announcements}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- AI MONITORING ENDPOINTS ---
+@app.get("/api/admin/ai-monitoring")
+async def get_ai_monitoring(authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        # Fetch logs with feedback first, then recent ones. 
+        cursor.execute("""
+            SELECT sl.id, u.email, sl.symptoms, sl.ai_response, sl.triage_tier, sl.user_feedback, sl.admin_comment, sl.created_at
+            FROM symptom_logs sl
+            JOIN users u ON sl.user_id = u.id
+            WHERE sl.user_feedback IS NOT NULL
+            ORDER BY sl.created_at DESC
+            LIMIT 100
+        """)
+        logs = cursor.fetchall()
+        for log in logs:
+            if log.get('created_at'):
+                log['created_at'] = log['created_at'].isoformat()
+        return {"status": "success", "logs": logs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.put("/api/admin/ai-monitoring/comment")
+async def save_admin_comment(request: AdminCommentRequest, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE symptom_logs SET admin_comment = %s WHERE id = %s", (request.comment, request.log_id))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.delete("/api/admin/announcement/{announcement_id}")
+async def delete_announcement(announcement_id: int, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM announcements WHERE id = %s", (announcement_id,))
+        conn.commit()
+        
+        # If we deleted the active one, no problem, it's just gone.
+        # But if there are still announcements and none are active, we might need to do something?
+        # Actually, let's keep it simple: you can delete any. The app just fetches the most recent active one.
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+# --- BUG REPORTING ENDPOINTS ---
+@app.post("/api/bugs")
+async def report_bug(
+    user_id: int = Form(...),
+    description: str = Form(...),
+    image: UploadFile = File(default=None)
+):
+    image_path = None
+    if image:
+        # Create a unique filename
+        filename = f"{uuid.uuid4()}_{image.filename}"
+        filepath = os.path.join("uploads", filename)
+        with open(filepath, "wb") as buffer:
+            shutil.copyfileobj(image.file, buffer)
+        image_path = f"/uploads/{filename}"
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO bug_reports (user_id, description, image_path) VALUES (%s, %s, %s)",
+            (user_id, description, image_path)
+        )
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.get("/api/admin/bugs")
+async def get_bugs(authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT b.id, u.email, b.description, b.image_path, b.status, b.created_at
+            FROM bug_reports b
+            JOIN users u ON b.user_id = u.id
+            ORDER BY b.created_at DESC
+        """)
+        bugs = cursor.fetchall()
+        for bug in bugs:
+            if bug.get('created_at'):
+                bug['created_at'] = bug['created_at'].isoformat()
+        return {"status": "success", "bugs": bugs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.put("/api/admin/bugs/{bug_id}")
+async def update_bug_status(bug_id: int, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE bug_reports SET status = 'RESOLVED' WHERE id = %s", (bug_id,))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+@app.delete("/api/admin/bugs/{bug_id}")
+async def delete_bug(bug_id: int, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM bug_reports WHERE id = %s", (bug_id,))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()

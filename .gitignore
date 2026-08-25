@@ -1,0 +1,34 @@
+# Environment & Secrets
+.env
+*.env
+sympto_backend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+sympto_backend/__pycache__/
+
+# Flutter / Dart
+sympto_aid/.dart_tool/
+sympto_aid/.flutter-plugins
+sympto_aid/.flutter-plugins-dependencies
+sympto_aid/.packages
+sympto_aid/build/
+sympto_aid/.idea/
+sympto_aid/*.iml
+sympto_aid/android/.gradle/
+sympto_aid/android/local.properties
+sympto_aid/android/app/src/main/java/
+sympto_aid/ios/Flutter/ephemeral/
+sympto_aid/windows/flutter/ephemeral/
+sympto_aid/macos/Flutter/ephemeral/
+
+# Temp files
+*.tmp
+*.bak

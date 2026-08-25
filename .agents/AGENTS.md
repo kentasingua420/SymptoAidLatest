@@ -1,0 +1,59 @@
+# SymptoAid Architecture Guidelines
+
+**CRITICAL: Do NOT modify the core architecture or tangle these three files. Maintain strict Separation of Concerns.**
+
+1. `database.py`
+   - **Purpose:** Handles all MySQL database connection pooling and setup.
+   - **Rule:** Do NOT add API routes or AI logic here. It should only expose database connection utilities like `get_db_connection()`.
+
+2. `ai_engine.py`
+   - **Purpose:** Handles the Artificial Intelligence module, including the Gemini API interactions and the Kaggle Random Forest ML training.
+   - **Rule:** Do NOT add FastAPI routing or database saving logic here. It should accept inputs (symptoms, history, profile), process them, and return a dictionary/JSON payload.
+
+3. `main.py`
+   - **Purpose:** The main FastAPI server, API routing, and Pydantic data models.
+   - **Rule:** Do NOT write raw AI interaction logic or direct database pool initializations here. Import `get_db_connection` from `database.py` and `call_gemini_analysis` from `ai_engine.py`. Ensure any new features (like new API endpoints) do not interfere with the AI logic.
+
+**When adding new features:** Add new endpoints strictly to `main.py` or new dedicated route files. If the new feature requires AI, build a helper function in `ai_engine.py` and call it from `main.py`. If it requires database access, use `get_db_connection()` from `database.py`.
+
+## Database Schema Rule
+
+**CRITICAL: `schema.sql` is the read-only reference for the full database schema. Never use DROP TABLE on the live database.**
+
+- `schema.sql` documents every table's `CREATE TABLE` statement. It is **NOT executable** — it's purely for reference.
+- **Rule:** When adding a new table or column, use `ALTER TABLE` directly on the live MySQL database. Then update the matching `CREATE TABLE` block in `schema.sql` to keep the documentation in sync.
+- **NEVER** create a Python script that runs `DROP TABLE` at the module level. Always use `if __name__ == '__main__':` guards for any database scripts.
+
+## Offline Symptom Library Rule
+
+**CRITICAL: When adding new symptoms to `offline_symptom_service.dart`, every entry in `_symptomLibrary` MUST follow this exact structure. Do NOT deviate.**
+
+- **File:** `sympto_aid/lib/services/offline_symptom_service.dart`
+- **Each symptom entry MUST contain ALL of these keys:**
+  - `keywords`: `List<String>` — lowercase trigger words (English + Tagalog).
+  - `reply`: `String` — the full offline assessment text (Markdown-formatted).
+  - `triageTier`: `String` — one of `'MONITOR'`, `'RED'`, `'YELLOW'`, `'GREEN'`, `'UNKNOWN'`.
+  - `severityScore`: `int` — a number from 0–10.
+  - `otcMeds`: `List<String>` — OTC medication suggestions.
+  - `foodsToEat`: `List<String>` — recommended foods.
+  - `foodsToAvoid`: `List<String>` — foods to avoid.
+  - `lifestyleChanges`: `List<String>` — lifestyle/home care tips.
+  - `clarifyingQuestions`: `List<Map>` — each question map MUST have:
+    - `'id'`: `int` — unique ID (use 900+ range to avoid collision with online IDs).
+    - `'type'`: `String` — must be `'multiple_choice'`, `'yes_no'`, or `'slider'`.
+    - `'question_text'`: `String` — the question label shown to the user.
+    - `'options'`: `List<String>` — answer choices (required for `multiple_choice` and `yes_no`).
+
+- **Why this matters:** The Quick Reply panel in `chat_screen.dart` reads `q['id']` as `int`, `q['type']` as `String`, and `q['question_text']` as `String`. If ANY of these keys are missing or named differently (e.g., `'question'` instead of `'question_text'`), the app will crash with `type 'Null' is not a subtype of type 'int'`.
+
+- **Copy the Fever entry as a template** when adding new symptoms (Headache, Cough, Colds, etc.). Only change the values, never the key names.
+
+## AI Chat & Streaming Stability Rule
+
+**CRITICAL: Do NOT replace the direct HTTP POST symptom check with server SSE streaming.**
+
+- **Mobile Request Pattern:** `chat_screen.dart` MUST use standard `http.post(Uri.parse('$backendUrl/api/check-symptoms'))` with a 60-second timeout.
+- **Typewriter Effect:** Always handle the streaming / typewriter effect on the **client-side** inside Flutter (looping through words with `Future.delayed(Duration(milliseconds: 22))`).
+- **Gemini Model Routing:** In `ai_engine.py`, `models_to_try` MUST use valid Gemini flash model names (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-flash`). Never use placeholder or 404-prone model names.
+- **Detailed Reference:** See `.agents/AI_CHAT_STREAMING_FIX.md` for full troubleshooting instructions.
+

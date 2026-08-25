@@ -1,0 +1,517 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:intl_phone_field/intl_phone_field.dart';
+import '../constants.dart';
+import '../services/device_service.dart';
+import 'pin_screen.dart';
+
+class RegisterScreen extends StatefulWidget {
+  const RegisterScreen({super.key});
+
+  @override
+  State<RegisterScreen> createState() => _RegisterScreenState();
+}
+
+class _RegisterScreenState extends State<RegisterScreen> {
+  final _fullNameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  String _completePhoneNumber = '';
+  bool _isLoading = false;
+  bool _isPasswordVisible = false;
+
+  Future<void> _register() async {
+    if (_fullNameController.text.trim().isEmpty ||
+        _completePhoneNumber.trim().isEmpty ||
+        _emailController.text.trim().isEmpty ||
+        _passwordController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please fill in all fields before registering.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    try {
+      final response = await http.post(
+        Uri.parse('$backendUrl/api/send-verification-code'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': _emailController.text.trim(),
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        if (!mounted) return;
+        // Clear a connection error from an earlier attempt before showing success.
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        _showOtpDialog();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send verification code'), backgroundColor: Colors.red));
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _showOtpDialog() {
+    final List<TextEditingController> digitControllers = List.generate(6, (_) => TextEditingController());
+    final List<FocusNode> focusNodes = List.generate(6, (_) => FocusNode());
+    bool isVerifying = false;
+    bool isResending = false;
+    int resendSecondsLeft = 0;
+    String resendMessage = '';
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setStateDialog) {
+            String getOtp() => digitControllers.map((c) => c.text).join();
+
+            Future<void> startResendCooldown() async {
+              for (var seconds = 30; seconds > 0; seconds--) {
+                if (!dialogContext.mounted) return;
+                setStateDialog(() => resendSecondsLeft = seconds);
+                await Future.delayed(const Duration(seconds: 1));
+              }
+              if (dialogContext.mounted) {
+                setStateDialog(() => resendSecondsLeft = 0);
+              }
+            }
+
+            Widget buildDigitBox(int index) {
+              return SizedBox(
+                width: 40,
+                height: 50,
+                child: TextField(
+                  controller: digitControllers[index],
+                  focusNode: focusNodes[index],
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLength: 1,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0A2540)),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    filled: true,
+                    fillColor: const Color(0xFFF5F8FC),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE0E7EF))),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE0E7EF))),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF3B82F6), width: 2)),
+                  ),
+                  onChanged: (value) {
+                    if (value.isNotEmpty && index < 5) {
+                      focusNodes[index + 1].requestFocus();
+                    } else if (value.isEmpty && index > 0) {
+                      focusNodes[index - 1].requestFocus();
+                    }
+                  },
+                ),
+              );
+            }
+
+            return Dialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+              backgroundColor: Colors.white,
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Close Button Row
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: GestureDetector(
+                          onTap: () => Navigator.pop(dialogContext),
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF5F8FC),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(Icons.close, size: 18, color: Color(0xFF94A3B8)),
+                          ),
+                        ),
+                      ),
+                      // Shield Icon
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEBF3FE),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Icon(Icons.verified_user_rounded, color: Color(0xFF3B82F6), size: 30),
+                      ),
+                    const SizedBox(height: 16),
+
+                    // Title
+                    const Text('Email Verification', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0A2540))),
+                    const SizedBox(height: 10),
+
+                    // Description
+                    RichText(
+                      textAlign: TextAlign.center,
+                      text: TextSpan(
+                        style: const TextStyle(fontSize: 13.5, color: Colors.grey, height: 1.4),
+                        children: [
+                          const TextSpan(text: "We've sent a 6-digit verification code to "),
+                          TextSpan(text: _emailController.text.trim(), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
+                          const TextSpan(text: ". Please enter it below to verify your account."),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // 6 Digit Boxes
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: List.generate(6, (index) => buildDigitBox(index)),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Verify Account Button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: isVerifying ? null : () async {
+                          final otp = getOtp();
+                          if (otp.length != 6) return;
+                          setStateDialog(() => isVerifying = true);
+
+                          try {
+                            final verifyRes = await http.post(
+                              Uri.parse('$backendUrl/api/verify-code'),
+                              headers: {'Content-Type': 'application/json'},
+                              body: jsonEncode({
+                                'email': _emailController.text.trim(),
+                                'code': otp,
+                              }),
+                            ).timeout(const Duration(seconds: 30));
+
+                            if (verifyRes.statusCode == 200) {
+                              await _finalizeRegistration();
+                            } else {
+                              final errorData = jsonDecode(verifyRes.body);
+                              if (!dialogContext.mounted) return;
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(errorData['detail'] ?? 'Invalid code'), backgroundColor: Colors.red));
+                              setStateDialog(() => isVerifying = false);
+                            }
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Verification error.'), backgroundColor: Colors.red));
+                            setStateDialog(() => isVerifying = false);
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF3B82F6),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          elevation: 0,
+                        ),
+                        child: isVerifying
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Text('Verify Account', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    if (resendMessage.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF2FF),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFBBD5FF)),
+                        ),
+                        child: const Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.mark_email_read_outlined, size: 18, color: Color(0xFF0052CC)),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'New verification code sent successfully. Please check your email.',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0052CC), height: 1.35),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // Resend Code
+                    GestureDetector(
+                      onTap: isVerifying || isResending || resendSecondsLeft > 0 ? null : () async {
+                        setStateDialog(() {
+                          isResending = true;
+                          resendMessage = '';
+                        });
+                        try {
+                          final response = await http.post(
+                            Uri.parse('$backendUrl/api/send-verification-code'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({'email': _emailController.text.trim()}),
+                          ).timeout(const Duration(seconds: 30));
+                          if (response.statusCode == 200) {
+                            if (!dialogContext.mounted) return;
+                            setStateDialog(() {
+                              isResending = false;
+                              resendMessage = 'sent';
+                            });
+                            startResendCooldown();
+                          } else {
+                            final data = jsonDecode(response.body);
+                            if (!dialogContext.mounted) return;
+                            setStateDialog(() => isResending = false);
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send code'), backgroundColor: Colors.red));
+                          }
+                        } catch (e) {
+                          if (!dialogContext.mounted) return;
+                          setStateDialog(() => isResending = false);
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+                        }
+                      },
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(fontSize: 13, color: Colors.grey),
+                          children: [
+                            const TextSpan(text: "Didn't receive the code? "),
+                            TextSpan(
+                              text: isResending
+                                  ? 'Sending...'
+                                  : resendSecondsLeft > 0
+                                      ? 'Resend in ${resendSecondsLeft}s'
+                                      : 'Resend Code',
+                              style: TextStyle(
+                                color: isResending || resendSecondsLeft > 0
+                                    ? Colors.grey.shade500
+                                    : const Color(0xFF3B82F6),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Change Email
+                    GestureDetector(
+                      onTap: isVerifying ? null : () => Navigator.pop(dialogContext),
+                      child: RichText(
+                        text: const TextSpan(
+                          style: TextStyle(fontSize: 13, color: Colors.grey),
+                          children: [
+                            TextSpan(text: "Wrong email address? "),
+                            TextSpan(text: "Change Email", style: TextStyle(color: Color(0xFF3B82F6), fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _finalizeRegistration() async {
+    try {
+      final deviceId = await DeviceService.getDeviceId();
+      final deviceName = DeviceService.getDeviceName();
+
+      final response = await http.post(
+        Uri.parse('$backendUrl/api/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': _emailController.text.trim(),
+          'password': _passwordController.text,
+          'full_name': _fullNameController.text.trim(),
+          'phone_number': _completePhoneNumber,
+          'device_id': deviceId,
+          'device_name': deviceName,
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        final prefs = await SharedPreferences.getInstance();
+        // Do not create a signed-in session until the new user has set a PIN.
+        await prefs.remove('user_id');
+        await prefs.remove('user_name');
+        await prefs.remove('pin_verified_session');
+
+        String rawEmail = _emailController.text.trim();
+        String namePart = rawEmail.split('@')[0]; 
+        String capitalizedName = namePart[0].toUpperCase() + namePart.substring(1).toLowerCase();
+        
+        String displayName = _fullNameController.text.trim().isNotEmpty 
+            ? _fullNameController.text.trim() 
+            : capitalizedName;
+            
+        await prefs.setString('pending_user_name', displayName);
+
+        if (!mounted) return;
+        Navigator.pop(context); 
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Account Verified & Created!')));
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PinScreen(
+              mode: 'setup',
+              userId: data['user_id'],
+              requireTermsAcceptance: true,
+            ),
+          ),
+        );
+      } else {
+        Navigator.pop(context); 
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Registration failed'), backgroundColor: Colors.red));
+      }
+    } catch (e) {
+      Navigator.pop(context); 
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F8FC),
+      appBar: AppBar(
+        title: const Text('Create Account', style: TextStyle(fontWeight: FontWeight.bold)), 
+        backgroundColor: const Color(0xFFF5F8FC), 
+        foregroundColor: const Color(0xFF0A2540),
+        elevation: 0,
+        centerTitle: true,
+      ),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.security, size: 60, color: Color(0xFF00875A)), // Medical Green Icon
+              const SizedBox(height: 16),
+              const Text('Secure Registration', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF0A2540))),
+              const SizedBox(height: 8),
+              const Text('Your medical data is encrypted and securely stored.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 14)),
+              const SizedBox(height: 40),
+
+              // Floating Form Card
+              Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 15, offset: const Offset(0, 5))
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _fullNameController,
+                      autofillHints: const [],
+                      decoration: InputDecoration(
+                        labelText: 'Full Name',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                      ),
+                      textCapitalization: TextCapitalization.words,
+                    ),
+                    const SizedBox(height: 20),
+                    IntlPhoneField(
+                      decoration: InputDecoration(
+                        labelText: 'Phone Number',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                      ),
+                      initialCountryCode: 'PH',
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (phone) {
+                        _completePhoneNumber = phone.completeNumber;
+                      },
+                      onCountryChanged: (country) {
+                        // The dialing code updates automatically by the package.
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _emailController,
+                      autofillHints: const [],
+                      decoration: InputDecoration(
+                        labelText: 'Email Address',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                      ),
+                      keyboardType: TextInputType.emailAddress,
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _passwordController,
+                      autofillHints: const [],
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                        suffixIcon: IconButton(
+                          icon: Icon(_isPasswordVisible ? Icons.visibility : Icons.visibility_off),
+                          onPressed: () {
+                            setState(() {
+                              _isPasswordVisible = !_isPasswordVisible;
+                            });
+                          },
+                        ),
+                      ),
+                      obscureText: !_isPasswordVisible,
+                    ),
+                    const SizedBox(height: 32),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: ElevatedButton(
+                        onPressed: _isLoading ? null : _register,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF00875A), // Medical Green for Register
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          elevation: 1,
+                        ),
+                        child: _isLoading 
+                          ? const CircularProgressIndicator(color: Colors.white) 
+                          : const Text('Register', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,49 @@
+name: sympto_aid
+description: "A new Flutter project."
+publish_to: 'none' 
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.6.0
+  shared_preferences: ^2.5.5
+  path_provider: ^2.1.2
+  open_file: ^3.3.2
+  image_picker: ^1.2.3
+  fl_chart: ^1.2.0
+  intl: ^0.20.3
+  marquee: ^2.3.0
+  intl_phone_field: ^3.2.0
+  connectivity_plus: ^7.3.1
+  crypto: ^3.0.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.13.1  
+  flutter_native_splash: ^2.4.0    
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+
+# --- APP ICON CONFIGURATION ---
+flutter_icons:
+  android: true
+  ios: true
+  image_path: "assets/logo.png"
+  min_sdk_android: 21
+
+# --- SPLASH SCREEN CONFIGURATION ---
+flutter_native_splash:
+  color: "#F5F8FC" 
+  image: "assets/logo.png"
+  android: true
+  ios: true

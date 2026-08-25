@@ -1,0 +1,650 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:marquee/marquee.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../constants.dart';
+import '../widgets/user_avatar.dart';
+import 'chat_screen.dart';
+import 'history_screen.dart';
+import 'login_screen.dart';
+import 'profile_screen.dart';
+import 'medical_profile_screen.dart';
+import 'health_progress_screen.dart';
+
+class DashboardScreen extends StatefulWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  int _selectedIndex = 0;
+  String _userName = "Patient";
+  String _userEmail = "";
+  int? _userId;
+  
+  String _lastCheckDate = "Loading...";
+  String _healthScore = "Loading...";
+  Color _healthScoreColor = Colors.grey;
+  
+  List<dynamic> _activeAnnouncements = [];
+  bool _hasUnreadAnnouncements = false;
+  int _unreadCount = 0;
+  Timer? _announcementTimer;
+  Timer? _activityTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboardData();
+    // Auto-check for new announcements every 30 seconds
+    _announcementTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _checkAnnouncements();
+    });
+    _activityTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      _recordActivity();
+    });
+  }
+
+  @override
+  void dispose() {
+    _announcementTimer?.cancel();
+    _activityTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _recordActivity() async {
+    // Heartbeat endpoint removed; no-op.
+  }
+
+  // --- NEW: Fetch Name AND Recent History ---
+  Future<void> _loadDashboardData() async {
+    final prefs = await SharedPreferences.getInstance();
+    _userId = prefs.getInt('user_id');
+    final int? userId = _userId;
+    
+    if (mounted) {
+      setState(() {
+        _userName = prefs.getString('user_name') ?? "Patient";
+        _userEmail = prefs.getString('user_email') ?? "";
+      });
+    }
+
+    if (userId == null) return;
+
+    _recordActivity();
+
+    try {
+      // Call the history endpoint we built earlier
+      final response = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
+      
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final List history = data['history'] ?? [];
+        
+        if (mounted) {
+          setState(() {
+            if (history.isNotEmpty) {
+              // Grab the most recent log (the first item in the list)
+              var recentLog = history[0];
+              
+              // Split the date string to just show "Jun 06, 2026" instead of the exact time
+              _lastCheckDate = recentLog['created_at'].split(' - ')[0]; 
+              
+              // Update the Health Score based on the triage tier
+              _healthScore = recentLog['triage_tier'];
+              _healthScoreColor = _getTierColor(_healthScore);
+            } else {
+              _lastCheckDate = "No checks yet";
+              _healthScore = "Unknown";
+              _healthScoreColor = Colors.grey;
+            }
+          });
+        }
+      }
+
+      // Fetch Global Announcements
+      final announcementResponse = await http.get(Uri.parse('$backendUrl/api/announcement'));
+      if (announcementResponse.statusCode == 200) {
+        final annData = jsonDecode(announcementResponse.body);
+        final List<dynamic> fetchedAnns = annData['announcements'] ?? [];
+        
+        final prefs = await SharedPreferences.getInstance();
+        final List<String> readAnnouncements = prefs.getStringList('read_announcements_v2') ?? [];
+        final List<String> clearedAnnouncements = prefs.getStringList('cleared_announcements') ?? [];
+        
+        final List<dynamic> visibleAnns = fetchedAnns.where((ann) => !clearedAnnouncements.contains(ann['id'].toString())).toList();
+        
+        bool hasUnread = false;
+        int unreadCount = 0;
+        for (var ann in visibleAnns) {
+          if (!readAnnouncements.contains(ann['id'].toString())) {
+            hasUnread = true;
+            unreadCount++;
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _activeAnnouncements = visibleAnns;
+            _hasUnreadAnnouncements = hasUnread;
+            _unreadCount = unreadCount;
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _lastCheckDate = "Connection error";
+          _healthScore = "Error";
+        });
+      }
+    }
+  }
+
+  // Lightweight check just for announcements (runs on timer)
+  Future<void> _checkAnnouncements() async {
+    try {
+      final announcementResponse = await http.get(Uri.parse('$backendUrl/api/announcement'));
+      if (announcementResponse.statusCode == 200) {
+        final annData = jsonDecode(announcementResponse.body);
+        final List<dynamic> fetchedAnns = annData['announcements'] ?? [];
+        
+        final prefs = await SharedPreferences.getInstance();
+        final List<String> readAnnouncements = prefs.getStringList('read_announcements_v2') ?? [];
+        final List<String> clearedAnnouncements = prefs.getStringList('cleared_announcements') ?? [];
+        
+        final List<dynamic> visibleAnns = fetchedAnns.where((ann) => !clearedAnnouncements.contains(ann['id'].toString())).toList();
+        
+        bool hasUnread = false;
+        int unreadCount = 0;
+        for (var ann in visibleAnns) {
+          if (!readAnnouncements.contains(ann['id'].toString())) {
+            hasUnread = true;
+            unreadCount++;
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _activeAnnouncements = visibleAnns;
+            _hasUnreadAnnouncements = hasUnread;
+            _unreadCount = unreadCount;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Color _getTierColor(String tier) {
+    switch (tier.toUpperCase()) {
+      case 'RED': return Colors.red.shade600;
+      case 'YELLOW': return Colors.amber.shade600;
+      case 'GREEN': return const Color(0xFF00875A); 
+      default: return Colors.grey.shade600;
+    }
+  }
+
+  Future<void> _logout() async {
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirm Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Logout', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('user_id');
+    await prefs.remove('user_name'); 
+    if (!mounted) return;
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginScreen()));
+  }
+
+  void _onItemTapped(int index) {
+    if (index == 1) {
+      Navigator.push(context, MaterialPageRoute(builder: (context) => const ChatScreen())).then((_) => _loadDashboardData());
+    } else if (index == 2) {
+      Navigator.push(context, MaterialPageRoute(builder: (context) => const HistoryScreen())).then((_) => _loadDashboardData());
+    } else if (index == 3) {
+      Navigator.push(context, MaterialPageRoute(builder: (context) => const MedicalProfileScreen())).then((_) => _loadDashboardData());
+    } else if (index == 4) {
+      Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen())).then((_) => _loadDashboardData());
+    } else {
+      setState(() {
+        _selectedIndex = index;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F8FC), 
+      
+      bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
+        currentIndex: _selectedIndex,
+        selectedItemColor: const Color(0xFF0052CC),
+        unselectedItemColor: Colors.grey,
+        onTap: _onItemTapped,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+          BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
+          BottomNavigationBarItem(icon: Icon(Icons.access_time), label: 'History'),
+          BottomNavigationBarItem(icon: Icon(Icons.medical_information_outlined), label: 'Medical'),
+          BottomNavigationBarItem(icon: Icon(Icons.person_outline), label: 'Profile'),
+        ],
+      ),
+      
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _loadDashboardData,
+          color: const Color(0xFF0052CC),
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+
+              Row(
+                children: [
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(26),
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen())).then((_) => _loadDashboardData());
+                      },
+                      child: UserAvatar(
+                        email: _userEmail,
+                        name: _userName,
+                        radius: 26,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('SymptoAid', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0A2540))),
+                        const SizedBox(height: 2),
+                        SizedBox(
+                          height: 20,
+                          child: Marquee(
+                            text: 'Welcome back, $_userName     ', 
+                            style: TextStyle(fontSize: 14, color: Colors.grey.shade700),
+                            scrollAxis: Axis.horizontal,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            blankSpace: 40.0,
+                            velocity: 30.0,
+                            pauseAfterRound: const Duration(seconds: 2),
+                            startPadding: 0.0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Stack(
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          _hasUnreadAnnouncements ? Icons.notifications_active : Icons.notifications_none, 
+                          color: _hasUnreadAnnouncements ? Colors.blue.shade700 : Colors.grey, 
+                          size: 28
+                        ),
+                        onPressed: () async {
+                          // Always fetch fresh announcements from server
+                          try {
+                            final response = await http.get(Uri.parse('$backendUrl/api/announcement'));
+                            if (response.statusCode == 200) {
+                              final annData = jsonDecode(response.body);
+                              final List<dynamic> freshAnns = annData['announcements'] ?? [];
+                              final prefs = await SharedPreferences.getInstance();
+                              final List<String> clearedAnnouncements = prefs.getStringList('cleared_announcements') ?? [];
+                              final List<dynamic> visibleAnns = freshAnns.where((ann) => !clearedAnnouncements.contains(ann['id'].toString())).toList();
+                              setState(() {
+                                _activeAnnouncements = visibleAnns;
+                              });
+                            }
+                          } catch (_) {}
+
+                          if (_activeAnnouncements.isNotEmpty) {
+                            // Mark all as read
+                            final prefs = await SharedPreferences.getInstance();
+                            final List<String> readAnnouncements = prefs.getStringList('read_announcements_v2') ?? [];
+                            for (var ann in _activeAnnouncements) {
+                              final idStr = ann['id'].toString();
+                              if (!readAnnouncements.contains(idStr)) {
+                                readAnnouncements.add(idStr);
+                              }
+                            }
+                            await prefs.setStringList('read_announcements_v2', readAnnouncements);
+                            
+                            setState(() {
+                              _hasUnreadAnnouncements = false;
+                            });
+
+                            if (!mounted) return;
+                            showDialog(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                title: const Row(
+                                  children: [
+                                    Icon(Icons.campaign, color: Colors.blue),
+                                    SizedBox(width: 8),
+                                    Expanded(child: Text("Announcements", style: TextStyle(fontSize: 18))),
+                                  ],
+                                ),
+                                content: SizedBox(
+                                  width: double.maxFinite,
+                                  height: 300,
+                                  child: ListView.builder(
+                                    shrinkWrap: true,
+                                    itemCount: _activeAnnouncements.length,
+                                    itemBuilder: (context, index) {
+                                      final ann = _activeAnnouncements[index];
+                                      final dateStr = ann['created_at'] != null ? ann['created_at'].toString().split('T')[0] : '';
+                                      final isMaintenance = ann['type'] == 'maintenance';
+                                      return Container(
+                                        margin: const EdgeInsets.only(bottom: 12),
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: Colors.black.withOpacity(0.15),
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: isMaintenance ? Colors.orange.shade100 : Colors.blue.shade100,
+                                                    borderRadius: BorderRadius.circular(6),
+                                                  ),
+                                                  child: Text(
+                                                    isMaintenance ? '⚠ Maintenance' : '🚀 Feature',
+                                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isMaintenance ? Colors.orange.shade800 : Colors.blue.shade800),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              ann['title'],
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 15,
+                                                color: Colors.black87,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              ann['message'],
+                                              style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.4),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                              children: [
+                                                Text("By: Admin", style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic)),
+                                                Text(dateStr, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }
+                                  ),
+                                ),
+                                actions: [
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF0052CC),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    onPressed: () async {
+                                      final prefs = await SharedPreferences.getInstance();
+                                      final List<String> cleared = prefs.getStringList('cleared_announcements') ?? [];
+                                      for (var ann in _activeAnnouncements) {
+                                        final idStr = ann['id'].toString();
+                                        if (!cleared.contains(idStr)) cleared.add(idStr);
+                                      }
+                                      await prefs.setStringList('cleared_announcements', cleared);
+                                      
+                                      setState(() {
+                                        _activeAnnouncements.clear();
+                                        _hasUnreadAnnouncements = false;
+                                        _unreadCount = 0;
+                                      });
+                                      if (mounted) Navigator.pop(context);
+                                    },
+                                    child: const Text('Clear', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(context),
+                                    child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                  ),
+                                ],
+                              ),
+                            );
+                          } else {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                              content: Text('No active announcements.'),
+                              behavior: SnackBarBehavior.floating,
+                            ));
+                          }
+                        },
+                        tooltip: 'Notifications',
+                      ),
+                      if (_hasUnreadAnnouncements)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              '$_unreadCount',
+                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  TextButton.icon(
+                    onPressed: _logout,
+                    icon: const Icon(Icons.logout, color: Colors.grey, size: 20),
+                    label: const Text(
+                      'Logout',
+                      style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 32),
+
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 24),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 15, offset: const Offset(0, 5))
+                  ]
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.health_and_safety, size: 40, color: Colors.blue.shade700),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text('Welcome to SymptoAid', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Your intelligent companion for symptom tracking and health management.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.black54, fontSize: 14, height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    // Added .then() so the dashboard refreshes when you come back from chatting
+                    Navigator.push(context, MaterialPageRoute(builder: (context) => const ChatScreen())).then((_) => _loadDashboardData());
+                  },
+                  icon: const Icon(Icons.assignment_turned_in_outlined),
+                  label: const Text('Start Symptom Check'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0052CC), 
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    elevation: 1,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.push(context, MaterialPageRoute(builder: (context) => const MedicalProfileScreen()));
+                  },
+                  icon: const Icon(Icons.medical_information_outlined),
+                  label: const Text('Update Medical Profile'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00875A), 
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    elevation: 1,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // --- DYNAMIC DATA CARDS ---
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.access_time_filled, color: Colors.blue.shade600, size: 28),
+                          const SizedBox(height: 16),
+                          const Text('Last Check', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 4),
+                          // Now shows the actual date!
+                          Text(_lastCheckDate, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          Navigator.push(context, MaterialPageRoute(builder: (context) => const HealthProgressScreen())).then((_) => _loadDashboardData());
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.blue.withOpacity(0.3), width: 1.5),
+                            boxShadow: [BoxShadow(color: Colors.blue.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 6))],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Icon(Icons.check_circle, color: _healthScoreColor, size: 28),
+                                  Icon(Icons.arrow_forward_ios, color: Colors.blue.shade400, size: 16),
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                              const Text('Health Track', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+                              const SizedBox(height: 4),
+                              // Now shows the actual Triage Tier!
+                              Text(_healthScore, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _healthScoreColor)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20), 
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
