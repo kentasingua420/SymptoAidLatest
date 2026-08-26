@@ -418,8 +418,10 @@ async def send_verification_code(request: EmailRequest):
                 msg.attach(logo_image)
 
             def _send_smtp():
+                clean_email = sender_email.strip().strip('"').strip("'")
+                clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
                 with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=25) as server:
-                    server.login(sender_email.strip(), sender_password.strip())
+                    server.login(clean_email, clean_pwd)
                     server.send_message(msg)
 
             await asyncio.to_thread(_send_smtp)
@@ -504,22 +506,27 @@ async def send_admin_email_code(email: str, code: str, title: str, subtitle: str
 """
     if sender_email and sender_password:
         try:
+            clean_email = sender_email.strip().strip('"').strip("'")
+            clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
+
             msg = MIMEMultipart("alternative")
             msg["Subject"] = f"SymptoAid Admin - {title} ({datetime.now().strftime('%H:%M')})"
-            msg["From"] = formataddr(("SymptoAid Admin", sender_email.strip()))
+            msg["From"] = formataddr(("SymptoAid Admin", clean_email))
             msg["To"] = email
             msg.attach(MIMEText(f"{title}\n\nYour 6-digit verification code is: {code}\n\nThis code expires in 10 minutes.", "plain"))
             msg.attach(MIMEText(html_body, "html"))
 
             def _send_smtp():
                 with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as server:
-                    server.login(sender_email.strip(), sender_password.strip())
+                    server.login(clean_email, clean_pwd)
                     server.send_message(msg)
 
             await asyncio.to_thread(_send_smtp)
             print(f"[OK] Admin security email sent to {email}")
         except Exception as e:
-            print(f"[ERROR] Failed to send admin email: {e}")
+            print(f"[ERROR] Failed to send admin email to {email}: {e}")
+    else:
+        print(f"[WARNING] SMTP_EMAIL or SMTP_PASSWORD is not configured on the server! OTP for {email} is: {code}")
 
 @app.post("/api/verify-code")
 async def verify_code(request: VerifyOTPRequest):
