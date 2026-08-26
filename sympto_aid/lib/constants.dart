@@ -1,4 +1,5 @@
-// Change this only if your laptop's Wi-Fi IPv4 address changes.
-//const String backendUrl = 'http://10.54.17.226:8000';
+// Cloud Production URL (Render + TiDB Cloud MySQL)
+const String backendUrl = 'https://symptoaid.onrender.com';
 
-const String backendUrl = 'http://192.168.1.4:8000';
+// Local Development Fallback:
+// const String backendUrl = 'http://192.168.1.4:8000';
