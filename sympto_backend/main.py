@@ -2368,7 +2368,7 @@ async def download_apk():
 
     raise HTTPException(
         status_code=404, 
-        detail="SymptoAid APK is currently being compiled or uploaded. Please check back shortly!"
+        detail=f"SymptoAid APK not found. base_dir={base_dir}, downloads_dir={downloads_dir}, exists={os.path.exists(downloads_dir)}, files={os.listdir(downloads_dir) if os.path.exists(downloads_dir) else 'DIR_MISSING'}"
     )
 
 # --- PUBLIC LANDING SITE MOUNT ---
