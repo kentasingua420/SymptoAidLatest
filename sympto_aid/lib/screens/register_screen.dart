@@ -43,7 +43,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         body: jsonEncode({
           'email': _emailController.text.trim(),
         }),
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(const Duration(seconds: 60));
 
       final data = jsonDecode(response.body);
 
