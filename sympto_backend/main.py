@@ -2312,13 +2312,15 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 # --- APK DOWNLOAD ENDPOINT ---
 @app.get("/download/app")
 async def download_apk():
-    downloads_dir = "downloads"
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    downloads_dir = os.path.join(base_dir, "downloads")
     os.makedirs(downloads_dir, exist_ok=True)
     
     apk_candidates = [
         os.path.join(downloads_dir, "SymptoAid.apk"),
         os.path.join(downloads_dir, "app-release.apk"),
         os.path.join(downloads_dir, "symptoaid-v1.0.apk"),
+        os.path.join("downloads", "SymptoAid.apk"),
     ]
     
     for path in apk_candidates:
@@ -2329,13 +2331,14 @@ async def download_apk():
                 media_type="application/vnd.android.package-archive"
             )
             
-    for f in os.listdir(downloads_dir):
-        if f.endswith(".apk"):
-            return FileResponse(
-                path=os.path.join(downloads_dir, f),
-                filename="SymptoAid.apk",
-                media_type="application/vnd.android.package-archive"
-            )
+    if os.path.exists(downloads_dir):
+        for f in os.listdir(downloads_dir):
+            if f.endswith(".apk"):
+                return FileResponse(
+                    path=os.path.join(downloads_dir, f),
+                    filename="SymptoAid.apk",
+                    media_type="application/vnd.android.package-archive"
+                )
 
     raise HTTPException(
         status_code=404, 
