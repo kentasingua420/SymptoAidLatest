@@ -31,7 +31,7 @@ sympto_aid/macos/Flutter/ephemeral/
 
 # Big binaries / builds
 *.apk
-sympto_backend/downloads/*.apk
+!sympto_backend/downloads/SymptoAid.apk
 
 # Temp files
 *.tmp
