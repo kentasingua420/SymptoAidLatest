@@ -418,11 +418,15 @@ async def send_verification_code(request: EmailRequest):
                 msg.attach(logo_image)
 
             def _send_smtp():
+                import socket
                 clean_email = sender_email.strip().strip('"').strip("'")
                 clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
+                # Resolve Gmail SMTP to IPv4 explicitly (Render may fail on IPv6)
+                gmail_ip = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
+                print(f"[SMTP] Resolved smtp.gmail.com -> {gmail_ip} (IPv4)")
                 # Try Port 465 (SSL)
                 try:
-                    with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=10) as server:
+                    with smtplib.SMTP_SSL(gmail_ip, 465, timeout=15) as server:
                         server.login(clean_email, clean_pwd)
                         server.send_message(msg)
                         return
@@ -430,7 +434,7 @@ async def send_verification_code(request: EmailRequest):
                     print(f"[SMTP SSL NOTICE] Port 465 failed ({ssl_err}), trying Port 587 (TLS)...")
 
                 # Try Port 587 (TLS)
-                with smtplib.SMTP('smtp.gmail.com', 587, timeout=10) as server:
+                with smtplib.SMTP(gmail_ip, 587, timeout=15) as server:
                     server.starttls()
                     server.login(clean_email, clean_pwd)
                     server.send_message(msg)
@@ -527,15 +531,19 @@ async def send_admin_email_code(email: str, code: str, title: str, subtitle: str
             msg.attach(MIMEText(html_body, "html"))
 
             def _send_smtp():
+                import socket
+                # Resolve Gmail SMTP to IPv4 explicitly (Render may fail on IPv6)
+                gmail_ip = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
+                print(f"[ADMIN SMTP] Resolved smtp.gmail.com -> {gmail_ip} (IPv4)")
                 try:
-                    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as server:
+                    with smtplib.SMTP_SSL(gmail_ip, 465, timeout=15) as server:
                         server.login(clean_email, clean_pwd)
                         server.send_message(msg)
                         return
                 except Exception as ssl_err:
                     print(f"[ADMIN SMTP SSL NOTICE] Port 465 failed ({ssl_err}), trying Port 587 (TLS)...")
 
-                with smtplib.SMTP("smtp.gmail.com", 587, timeout=10) as server:
+                with smtplib.SMTP(gmail_ip, 587, timeout=15) as server:
                     server.starttls()
                     server.login(clean_email, clean_pwd)
                     server.send_message(msg)
@@ -1010,6 +1018,50 @@ async def debug_smtp_check():
         "smtp_password_set": bool(smtp_password),
         "smtp_password_length": len(smtp_password) if smtp_password else 0,
     }
+
+@app.get("/api/debug/smtp-test")
+async def debug_smtp_test():
+    """Temporary diagnostic: actually try to connect to Gmail SMTP and report result."""
+    import socket
+    results = {}
+    
+    # DNS resolution
+    try:
+        ipv4 = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
+        results["dns_ipv4"] = ipv4
+    except Exception as e:
+        results["dns_ipv4_error"] = str(e)
+        return results
+    
+    # Test port 465 SSL
+    try:
+        smtp_email = os.getenv("SMTP_EMAIL", "").strip().strip('"').strip("'")
+        smtp_password = os.getenv("SMTP_PASSWORD", "").strip().strip('"').strip("'").replace(" ", "")
+        
+        def _try_465():
+            with smtplib.SMTP_SSL(ipv4, 465, timeout=15) as server:
+                server.login(smtp_email, smtp_password)
+                return "connected_and_logged_in"
+        
+        result_465 = await asyncio.to_thread(_try_465)
+        results["port_465"] = result_465
+    except Exception as e:
+        results["port_465_error"] = str(e)
+    
+    # Test port 587 TLS
+    try:
+        def _try_587():
+            with smtplib.SMTP(ipv4, 587, timeout=15) as server:
+                server.starttls()
+                server.login(smtp_email, smtp_password)
+                return "connected_and_logged_in"
+        
+        result_587 = await asyncio.to_thread(_try_587)
+        results["port_587"] = result_587
+    except Exception as e:
+        results["port_587_error"] = str(e)
+    
+    return results
 
 @app.post("/api/admin/setup/request")
 async def admin_setup_request(request: AdminSetupRequest):
