@@ -999,6 +999,18 @@ async def get_admin_setup_status():
         if cursor: cursor.close()
         if conn: conn.close()
 
+@app.get("/api/debug/smtp-check")
+async def debug_smtp_check():
+    """Temporary diagnostic: check if SMTP env vars are loaded."""
+    smtp_email = os.getenv("SMTP_EMAIL")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    return {
+        "smtp_email_set": bool(smtp_email),
+        "smtp_email_value": smtp_email[:5] + "***" if smtp_email else None,
+        "smtp_password_set": bool(smtp_password),
+        "smtp_password_length": len(smtp_password) if smtp_password else 0,
+    }
+
 @app.post("/api/admin/setup/request")
 async def admin_setup_request(request: AdminSetupRequest):
     """Initiate Super Admin first-time setup with 6-digit email OTP verification."""
