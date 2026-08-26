@@ -29,6 +29,10 @@ sympto_aid/ios/Flutter/ephemeral/
 sympto_aid/windows/flutter/ephemeral/
 sympto_aid/macos/Flutter/ephemeral/
 
+# Big binaries / builds
+*.apk
+sympto_backend/downloads/*.apk
+
 # Temp files
 *.tmp
 *.bak

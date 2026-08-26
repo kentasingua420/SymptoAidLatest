@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SymptoAid — AI-Powered Personal Health Companion</title>
+  <meta name="description" content="Download SymptoAid for Android. Free AI-powered symptom checker, emergency triage, offline medical library, and prescription tracker.">
+  <link rel="icon" type="image/png" href="logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ==========================================================================
+       Navigation Bar
+       ========================================================================== -->
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <!-- Left: Brand Logo & Title -->
+      <a href="#" class="brand">
+        <img src="logo.png" alt="SymptoAid Logo" class="brand-logo">
+        <span class="brand-name">Sympto<span>Aid</span></span>
+      </a>
+
+      <!-- Center: Navigation Links -->
+      <nav class="nav-center">
+        <ul class="nav-links">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#offline">Offline Library</a></li>
+          <li><a href="#install">How to Install</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+
+      <!-- Right: Download Button CTA -->
+      <div class="nav-right">
+        <a href="/download/app" class="nav-cta" id="nav-download-btn">
+          <svg class="nav-cta-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Download APK</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==========================================================================
+       Hero Section
+       ========================================================================== -->
+  <section class="hero">
+    <div class="hero-glow"></div>
+    <div class="container hero-grid">
+      <div class="hero-content">
+        <div class="badge-tag">
+          <svg class="badge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3c0 4.5-3.5 8-8 8 4.5 0 8 3.5 8 8 0-4.5 3.5-8 8-8-4.5 0-8-3.5-8-8z"></path>
+            <circle cx="19" cy="5" r="1.5" fill="#0052CC" stroke="none"></circle>
+            <circle cx="5" cy="19" r="1" fill="#0052CC" stroke="none"></circle>
+          </svg>
+          Powered by Gemini AI & machine learning
+        </div>
+
+        <h1 class="hero-title">
+          Your personal <br>
+          <span class="gradient-text">AI health<br>companion</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          Instant symptom assessment, clinical triage, offline medical advice and prescription tracking — right in your pocket. Free for Android.
+        </p>
+
+        <div class="hero-actions">
+          <a href="/download/app" class="btn-download" id="hero-download-btn">
+            <svg viewBox="0 0 24 24">
+              <path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.551 0 .9993.4482.9993.9993 0 .5511-.4483.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9994.4482.9994.9993 0 .5511-.4483.9997-.9994.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.152-.5676.416.416 0 00-.5676.152l-2.0223 3.503C15.5802 7.747 13.8407 7.218 12 7.218s-3.5802.529-5.137 1.7327L4.8407 5.4476a.416.416 0 00-.5676-.152.416.416 0 00-.152.5676l1.9973 3.4592C2.688 10.741 0 14.595 0 19.125h24c0-4.53-2.688-8.384-6.1185-9.8036"/>
+            </svg>
+            <div class="btn-download-text">
+              <small>Direct Download</small>
+              <span>Download for Android (.APK)</span>
+            </div>
+          </a>
+
+          <button class="btn-outline" id="open-guide-btn">
+            How to install
+          </button>
+        </div>
+
+        <div class="hero-meta">
+          <div class="hero-meta-item">
+            <svg class="meta-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="8 12 11 15 16 9"></polyline>
+            </svg>
+            <span>v1.0.0 Stable</span>
+          </div>
+          <div class="hero-meta-item">
+            <svg class="meta-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="8 12 11 15 16 9"></polyline>
+            </svg>
+            <span>Android 8.0+</span>
+          </div>
+          <div class="hero-meta-item">
+            <svg class="meta-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="8 12 11 15 16 9"></polyline>
+            </svg>
+            <span>Free & no ads</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- App Mockup Visual -->
+      <div class="hero-visual">
+        <div class="float-card badge-1">
+          <div class="float-icon green">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <polyline points="9 12 11 14 15 10"></polyline>
+            </svg>
+          </div>
+          <div>
+            <div class="float-text">Offline ready</div>
+            <div class="float-sub">Works without WiFi</div>
+          </div>
+        </div>
+
+        <div class="float-card badge-2">
+          <div class="float-icon blue">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="float-text">Gemini 2.5 AI</div>
+            <div class="float-sub">Real-time triage</div>
+          </div>
+        </div>
+
+        <div class="phone-card">
+          <div class="phone-notch"></div>
+          <div class="app-mockup-header">
+            <div class="app-mockup-brand">
+              <img src="logo.png" alt="SymptoAid Logo" class="mockup-avatar">
+              <div style="display: flex; flex-direction: column;">
+                <span style="font-size: 13px; font-weight: 800; color: #0A2540; line-height: 1.2;">SymptoAid AI</span>
+                <span style="font-size: 10px; color: #627D98; display: flex; align-items: center; gap: 4px; font-weight: 600;">
+                  <span style="width: 5px; height: 5px; background: #00875A; border-radius: 50%; display: inline-block;"></span>
+                  Online · Gemini 2.5
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="app-mockup-body">
+            <div class="mockup-chat-bubble user">
+              I have a bad headache and fever for 2 days. What should I do?
+            </div>
+
+            <div class="mockup-chat-bubble ai">
+              <div class="mockup-triage-badge">
+                <span style="width: 5px; height: 5px; background: #00875A; border-radius: 50%; display: inline-block;"></span>
+                GREEN TIER · MILD
+              </div>
+              <p style="font-size: 11.5px; color: #0A2540; margin-bottom: 8px; line-height: 1.4;">This appears consistent with a viral fever. Recommended care steps:</p>
+
+              <div class="mockup-rec-box">
+                <strong style="display: flex; align-items: center; gap: 5px; color: #0052CC;">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                  </svg>
+                  Suggested OTC
+                </strong>
+                Paracetamol 500mg every 4–6 hrs as needed.
+              </div>
+
+              <div class="mockup-rec-box">
+                <strong style="display: flex; align-items: center; gap: 5px; color: #0052CC;">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M18 8h1a4 4 0 0 1 0 8h-1"></path>
+                    <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path>
+                    <line x1="6" y1="1" x2="6" y2="4"></line>
+                    <line x1="10" y1="1" x2="10" y2="4"></line>
+                    <line x1="14" y1="1" x2="14" y2="4"></line>
+                  </svg>
+                  Dietary advice
+                </strong>
+                Warm broths and oral rehydration; avoid heavy fatty meals.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       Core Features Grid
+       ========================================================================== -->
+  <section class="section" id="features">
+    <div class="container">
+      <div class="section-header">
+        <div class="badge-tag">Smart Healthcare</div>
+        <h2 class="section-title">Built for Everyday Health Confidence</h2>
+        <p class="section-desc">Designed with medical AI reasoning, offline accessibility, and personal health tracking.</p>
+      </div>
+
+      <div class="features-grid">
+        <!-- Feature 1: AI Clinical Triage -->
+        <div class="feature-card theme-blue">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
+            </svg>
+          </div>
+          <h3>AI Clinical Triage</h3>
+          <p>Google Gemini 2.5 paired with a local Random Forest ML engine trained on Kaggle clinical datasets. Categorizes symptoms into Green, Yellow, or Red triage tiers.</p>
+          <span class="feature-pill">Real-Time AI</span>
+        </div>
+
+        <!-- Feature 2: 100% Offline Library -->
+        <div class="feature-card theme-emerald" id="offline">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+              <polyline points="15 9 17 11 21 7"></polyline>
+            </svg>
+          </div>
+          <h3>100% Offline Library</h3>
+          <p>No internet, no problem. A built-in offline medical library covers 20+ common conditions with complete triage assessments, OTC suggestions, and dietary advice.</p>
+          <span class="feature-pill">Works Offline</span>
+        </div>
+
+        <!-- Feature 3: Interactive Quick Replies -->
+        <div class="feature-card theme-amber">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.5 2.5">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </div>
+          <h3>Interactive Quick Replies</h3>
+          <p>Vague symptoms? The assistant asks targeted follow-ups with pain rating sliders (1–10), Yes/No buttons, and multi-choice chips for clinical clarity.</p>
+          <span class="feature-pill">Interactive UI</span>
+        </div>
+
+        <!-- Feature 4: Prescription & Med Tracker -->
+        <div class="feature-card theme-navy">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"></path>
+              <path d="m8.5 8.5 7 7"></path>
+            </svg>
+          </div>
+          <h3>Prescription & Med Tracker</h3>
+          <p>Digitally store doctor prescriptions, upload prescription photos, and log medication dosage intervals so treatment plans are never lost.</p>
+          <span class="feature-pill">Prescription Vault</span>
+        </div>
+
+        <!-- Feature 5: Clinical PDF Export -->
+        <div class="feature-card theme-blue">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+          </div>
+          <h3>Clinical PDF Export</h3>
+          <p>Generate a clean, printable PDF report containing your patient profile, past consultation logs, and triage history to show your doctor.</p>
+          <span class="feature-pill">Printable Reports</span>
+        </div>
+
+        <!-- Feature 6: Multilingual Support -->
+        <div class="feature-card theme-emerald">
+          <div class="feature-icon-wrapper">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+          </div>
+          <h3>Multilingual Support</h3>
+          <p>Consult comfortably in English, Tagalog, Bisaya (Cebuano), Taglish, or Bisaya-English mix with natural language understanding.</p>
+          <span class="feature-pill">Local Dialects</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       How to Install (Sideloading Guide)
+       ========================================================================== -->
+  <section class="section install-section" id="install">
+    <div class="container">
+      <div class="section-header">
+        <div class="badge-tag">Easy Setup</div>
+        <h2 class="section-title">How to Install on Android</h2>
+        <p class="section-desc">Installing via direct APK takes less than 1 minute. Follow these 4 simple steps:</p>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <h4>Download APK</h4>
+          <p>Tap the <strong>Download APK</strong> button on this page to save the <code>SymptoAid.apk</code> file to your device.</p>
+          <span class="step-tip">Safe & Clean</span>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <h4>Open Downloaded File</h4>
+          <p>Tap the notification or go to your <strong>Downloads</strong> folder and tap on <code>SymptoAid.apk</code>.</p>
+          <span class="step-tip">Tap to open</span>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <h4>Allow Install</h4>
+          <p>If prompted with <em>"Install unknown apps"</em>, tap <strong>Settings</strong> $\rightarrow$ toggle <strong>Allow from this source</strong>.</p>
+          <span class="step-tip">Standard Android prompt</span>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">4</div>
+          <h4>Open & Start</h4>
+          <p>Tap <strong>Install</strong>, then open SymptoAid! Create your free account and start your symptom check.</p>
+          <span class="step-tip">Ready to use</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       FAQ Section
+       ========================================================================== -->
+  <section class="section" id="faq">
+    <div class="container">
+      <div class="section-header">
+        <div class="badge-tag">Got Questions?</div>
+        <h2 class="section-title">Frequently Asked Questions</h2>
+        <p class="section-desc">Everything you need to know about downloading and using SymptoAid.</p>
+      </div>
+
+      <div class="faq-list">
+        <div class="faq-item">
+          <div class="faq-question">
+            <span>Is SymptoAid free to use?</span>
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </div>
+          <div class="faq-answer">
+            Yes! SymptoAid is 100% free with no ads, subscriptions, or hidden charges.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <div class="faq-question">
+            <span>Why is SymptoAid downloaded as an APK?</span>
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </div>
+          <div class="faq-answer">
+            To provide direct, instant access to all users without waiting for app store approval delays. You can download and install the official release directly from this page.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <div class="faq-question">
+            <span>Does it work without an internet connection?</span>
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </div>
+          <div class="faq-answer">
+            Yes! SymptoAid includes an offline medical library covering common conditions (fever, cough, colds, diarrhea, headache, etc.) that delivers assessments even in areas with zero cellular service.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <div class="faq-question">
+            <span>Is my health data secure?</span>
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </div>
+          <div class="faq-answer">
+            Your data is encrypted and protected with Bcrypt hashing and rolling history limits. You have full control to wipe your chat history and database logs at any time.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       Download CTA Banner
+       ========================================================================== -->
+  <section class="container">
+    <div class="cta-banner">
+      <h2>Ready to Take Charge of Your Health?</h2>
+      <p>Get instant clinical assessments, personalized dietary recommendations, and offline guidance whenever you need it.</p>
+      <a href="/download/app" class="btn-download">
+        <svg viewBox="0 0 24 24">
+          <path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.551 0 .9993.4482.9993.9993 0 .5511-.4483.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9994.4482.9994.9993 0 .5511-.4483.9997-.9994.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.152-.5676.416.416 0 00-.5676.152l-2.0223 3.503C15.5802 7.747 13.8407 7.218 12 7.218s-3.5802.529-5.137 1.7327L4.8407 5.4476a.416.416 0 00-.5676-.152.416.416 0 00-.152.5676l1.9973 3.4592C2.688 10.741 0 14.595 0 19.125h24c0-4.53-2.688-8.384-6.1185-9.8036"/>
+        </svg>
+        <div class="btn-download-text">
+          <small>Free Download</small>
+          <span>Download SymptoAid (.APK)</span>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       Footer
+       ========================================================================== -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <img src="logo.png" alt="SymptoAid Logo" style="width: 32px; height: 32px; border-radius: 8px;">
+          <span>Sympto<span>Aid</span></span>
+        </div>
+        <ul class="footer-links">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#offline">Offline Library</a></li>
+          <li><a href="#install">Installation Guide</a></li>
+          <li><a href="/download/app">Download APK</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-bottom">
+        <p>© 2026 SymptoAid • University of Cebu Capstone Project. All rights reserved.</p>
+        <p style="font-size: 11px; max-width: 500px; color: #94A3B8;">
+          Medical Disclaimer: SymptoAid provides supportive health guidance and triage recommendations. It is not a substitute for professional medical diagnosis or emergency services.
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==========================================================================
+       Install Guide Modal
+       ========================================================================== -->
+  <div class="modal-overlay" id="install-modal">
+    <div class="modal-content">
+      <button class="modal-close-btn" id="close-modal-btn">✕</button>
+      <h3 style="font-size: 22px; font-weight: 800; color: #0A2540; margin-bottom: 8px;">How to Install SymptoAid (.APK)</h3>
+      <p style="font-size: 14px; color: #627D98; margin-bottom: 24px;">Android devices may ask for permission before installing apps downloaded outside of Google Play. Follow these quick steps:</p>
+
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+        <div style="display: flex; gap: 14px; align-items: flex-start;">
+          <div style="width: 28px; height: 28px; background: #0052CC; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0;">1</div>
+          <div>
+            <strong style="color: #0A2540; font-size: 14px;">Tap Download APK</strong>
+            <p style="font-size: 13px; color: #627D98; margin-top: 2px;">Tap the download button on this page. If Chrome asks <em>"File might be harmful"</em>, tap <strong>Download anyway</strong>.</p>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 14px; align-items: flex-start;">
+          <div style="width: 28px; height: 28px; background: #0052CC; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0;">2</div>
+          <div>
+            <strong style="color: #0A2540; font-size: 14px;">Allow Unknown Sources</strong>
+            <p style="font-size: 13px; color: #627D98; margin-top: 2px;">When opening the file, tap <strong>Settings</strong> $\rightarrow$ enable <strong>Allow from this source</strong>.</p>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 14px; align-items: flex-start;">
+          <div style="width: 28px; height: 28px; background: #0052CC; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0;">3</div>
+          <div>
+            <strong style="color: #0A2540; font-size: 14px;">Tap Install & Open</strong>
+            <p style="font-size: 13px; color: #627D98; margin-top: 2px;">Tap <strong>Install</strong>. Once complete, tap <strong>Open</strong> to start using SymptoAid!</p>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top: 28px; text-align: center;">
+        <a href="/download/app" class="btn-download" style="width: 100%; justify-content: center;">
+          <div class="btn-download-text" style="align-items: center;">
+            <span>Start Download Now (.APK)</span>
+          </div>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -26,6 +26,17 @@ load_dotenv()
 
 app = FastAPI(title="SymptoAid Backend")
 
+# --- CORS MIDDLEWARE (Required for Production Web & API Access) ---
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # Ensure admin_dashboard directory exists so FastAPI doesn't crash on startup
 os.makedirs("admin_dashboard", exist_ok=True)
 app.mount("/admin", StaticFiles(directory="admin_dashboard", html=True), name="admin")
@@ -2297,3 +2308,42 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
+
+# --- APK DOWNLOAD ENDPOINT ---
+@app.get("/download/app")
+async def download_apk():
+    downloads_dir = "downloads"
+    os.makedirs(downloads_dir, exist_ok=True)
+    
+    apk_candidates = [
+        os.path.join(downloads_dir, "SymptoAid.apk"),
+        os.path.join(downloads_dir, "app-release.apk"),
+        os.path.join(downloads_dir, "symptoaid-v1.0.apk"),
+    ]
+    
+    for path in apk_candidates:
+        if os.path.exists(path):
+            return FileResponse(
+                path=path,
+                filename="SymptoAid.apk",
+                media_type="application/vnd.android.package-archive"
+            )
+            
+    for f in os.listdir(downloads_dir):
+        if f.endswith(".apk"):
+            return FileResponse(
+                path=os.path.join(downloads_dir, f),
+                filename="SymptoAid.apk",
+                media_type="application/vnd.android.package-archive"
+            )
+
+    raise HTTPException(
+        status_code=404, 
+        detail="SymptoAid APK is currently being compiled or uploaded. Please check back shortly!"
+    )
+
+# --- PUBLIC LANDING SITE MOUNT ---
+# Must be mounted at the bottom so API routes and /admin take priority
+os.makedirs("public_site", exist_ok=True)
+app.mount("/", StaticFiles(directory="public_site", html=True), name="public")
+
