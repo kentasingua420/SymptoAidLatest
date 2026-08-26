@@ -309,6 +309,74 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.image import MIMEImage
 from email.utils import formataddr
 
+# --- Email Delivery Helper (Resend HTTP API primary, SMTP fallback) ---
+async def _send_via_resend(to_email: str, subject: str, html_body: str) -> bool:
+    """Send email via Resend HTTP API. Works on Render (uses HTTPS, not SMTP)."""
+    api_key = os.getenv("RESEND_API_KEY")
+    if not api_key:
+        return False
+    try:
+        import httpx
+        sender = os.getenv("RESEND_FROM", "SymptoAid <onboarding@resend.dev>")
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post("https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"from": sender, "to": [to_email], "subject": subject, "html": html_body})
+        if r.status_code == 200:
+            print(f"[OK] Email sent via Resend to {to_email}")
+            return True
+        print(f"[RESEND] Status {r.status_code}: {r.text}")
+        return False
+    except Exception as e:
+        print(f"[RESEND ERROR] {e}")
+        return False
+
+async def _send_via_smtp(to_email: str, subject: str, html_body: str, plain_text: str) -> bool:
+    """Send email via Gmail SMTP. Works on local dev but blocked on Render free tier."""
+    sender_email = os.getenv("SMTP_EMAIL")
+    sender_password = os.getenv("SMTP_PASSWORD")
+    if not sender_email or not sender_password:
+        return False
+    try:
+        import socket
+        clean_email = sender_email.strip().strip('"').strip("'")
+        clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = formataddr(("SymptoAid", clean_email))
+        msg["To"] = to_email
+        msg.attach(MIMEText(plain_text, "plain"))
+        msg.attach(MIMEText(html_body, "html"))
+        def _send():
+            gmail_ip = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
+            try:
+                with smtplib.SMTP_SSL(gmail_ip, 465, timeout=15) as s:
+                    s.login(clean_email, clean_pwd)
+                    s.send_message(msg)
+                    return
+            except Exception:
+                pass
+            with smtplib.SMTP(gmail_ip, 587, timeout=15) as s:
+                s.starttls()
+                s.login(clean_email, clean_pwd)
+                s.send_message(msg)
+        await asyncio.to_thread(_send)
+        print(f"[OK] Email sent via SMTP to {to_email}")
+        return True
+    except Exception as e:
+        print(f"[SMTP ERROR] {e}")
+        return False
+
+async def deliver_email(to_email: str, subject: str, html_body: str, plain_text: str = "") -> bool:
+    """Try Resend HTTP API first, then SMTP fallback. Returns True if delivered."""
+    if await _send_via_resend(to_email, subject, html_body):
+        return True
+    if await _send_via_smtp(to_email, subject, html_body, plain_text or subject):
+        return True
+    print(f"[WARNING] All email methods failed for {to_email}")
+    return False
+
+
 # --- SECURE AUTHENTICATION ENDPOINTS ---
 @app.post("/api/send-verification-code")
 async def send_verification_code(request: EmailRequest):
@@ -325,16 +393,10 @@ async def send_verification_code(request: EmailRequest):
     sender_email = os.getenv("SMTP_EMAIL")
     sender_password = os.getenv("SMTP_PASSWORD")
     
-    print(f"--- SMTP DEBUG ---")
-    print(f"  SMTP_EMAIL loaded: '{sender_email}'")
-    print(f"  SMTP_PASSWORD loaded: {'YES (hidden)' if sender_password else 'NO / EMPTY'}")
-    
-    if sender_email and sender_password:
-        try:
-            # Build spaced-out code digits for the styled display
-            spaced_code = " ".join(list(code))
+    # Build spaced-out code digits for the styled display
+    spaced_code = " ".join(list(code))
 
-            html_body = f"""\
+    html_body = f"""\
 <!DOCTYPE html>
 <html>
 <head>
@@ -349,7 +411,6 @@ async def send_verification_code(request: EmailRequest):
           <!-- Blue Header -->
           <tr>
             <td align="center" style="background: linear-gradient(135deg, #0052CC 0%, #0066FF 100%);padding:36px 24px 28px;">
-              <img src="cid:symptoaid_logo" alt="SymptoAid Logo" width="64" height="64" style="border-radius:14px;margin-bottom:12px;display:block;" />
               <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:800;letter-spacing:-0.3px;">SymptoAid</h1>
               <p style="margin:4px 0 0;color:rgba(255,255,255,0.85);font-size:13px;font-weight:500;">Your AI Health Companion</p>
             </td>
@@ -397,66 +458,19 @@ async def send_verification_code(request: EmailRequest):
 </body>
 </html>"""
 
-            msg = MIMEMultipart("related")
-            alternative_part = MIMEMultipart("alternative")
-            msg.attach(alternative_part)
-            # Make each new code a distinct Gmail conversation.
-            msg['Subject'] = f"Your SymptoAid Verification Code ({datetime.now().strftime('%H:%M')})"
-            msg['From'] = formataddr(('SymptoAid', sender_email.strip()))
-            msg['To'] = request.email
+    plain_text = f"Hello!\n\nYour SymptoAid verification code is: {code}\n\nThis code will expire in 10 minutes.\n\nStay healthy,\nThe SymptoAid Team"
 
-            plain_text = f"Hello!\n\nYour SymptoAid verification code is: {code}\n\nThis code will expire in 10 minutes.\n\nStay healthy,\nThe SymptoAid Team"
-            alternative_part.attach(MIMEText(plain_text, "plain"))
-            alternative_part.attach(MIMEText(html_body, "html"))
-
-            logo_path = os.path.join(os.path.dirname(__file__), "..", "sympto_aid", "assets", "logo.png")
-            if os.path.exists(logo_path):
-                with open(logo_path, "rb") as logo_file:
-                    logo_image = MIMEImage(logo_file.read(), _subtype="png")
-                logo_image.add_header("Content-ID", "<symptoaid_logo>")
-                logo_image.add_header("Content-Disposition", "inline", filename="logo.png")
-                msg.attach(logo_image)
-
-            def _send_smtp():
-                import socket
-                clean_email = sender_email.strip().strip('"').strip("'")
-                clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
-                # Resolve Gmail SMTP to IPv4 explicitly (Render may fail on IPv6)
-                gmail_ip = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
-                print(f"[SMTP] Resolved smtp.gmail.com -> {gmail_ip} (IPv4)")
-                # Try Port 465 (SSL)
-                try:
-                    with smtplib.SMTP_SSL(gmail_ip, 465, timeout=15) as server:
-                        server.login(clean_email, clean_pwd)
-                        server.send_message(msg)
-                        return
-                except Exception as ssl_err:
-                    print(f"[SMTP SSL NOTICE] Port 465 failed ({ssl_err}), trying Port 587 (TLS)...")
-
-                # Try Port 587 (TLS)
-                with smtplib.SMTP(gmail_ip, 587, timeout=15) as server:
-                    server.starttls()
-                    server.login(clean_email, clean_pwd)
-                    server.send_message(msg)
-
-            await asyncio.to_thread(_send_smtp)
-            print(f"[OK] REAL EMAIL SENT TO: {request.email}")
-        except Exception as e:
-            print(f"[NOTICE] SMTP unreachable ({e}). Registration OTP code for {request.email} is: {code}")
-    else:
-        # Fallback for testing if credentials aren't set yet
-        print(f"\n==========================================")
-        print(f" SIMULATED EMAIL TO: {request.email}")
-        print(f" OTP VERIFICATION CODE: {code}")
-        print(f" (Add SMTP_EMAIL and SMTP_PASSWORD to .env for real emails)")
-        print(f"==========================================\n")
+    email_sent = await deliver_email(
+        to_email=request.email,
+        subject=f"Your SymptoAid Verification Code ({datetime.now().strftime('%H:%M')})",
+        html_body=html_body,
+        plain_text=plain_text,
+    )
         
-    return {"status": "success", "message": "Verification code sent."}
+    return {"status": "success", "message": "Verification code sent.", "email_delivered": email_sent}
 
-async def send_admin_email_code(email: str, code: str, title: str, subtitle: str):
-    """Helper to dispatch administrative 2FA / Password Reset codes via SMTP."""
-    sender_email = os.getenv("SMTP_EMAIL")
-    sender_password = os.getenv("SMTP_PASSWORD")
+async def send_admin_email_code(email: str, code: str, title: str, subtitle: str) -> bool:
+    """Helper to dispatch administrative 2FA / Password Reset codes. Returns True if delivered."""
     spaced_code = " ".join(list(code))
 
     html_body = f"""\
@@ -518,42 +532,14 @@ async def send_admin_email_code(email: str, code: str, title: str, subtitle: str
 </body>
 </html>
 """
-    if sender_email and sender_password:
-        try:
-            clean_email = sender_email.strip().strip('"').strip("'")
-            clean_pwd = sender_password.strip().strip('"').strip("'").replace(" ", "")
+    plain_text = f"{title}\n\nYour 6-digit verification code is: {code}\n\nThis code expires in 10 minutes."
 
-            msg = MIMEMultipart("alternative")
-            msg["Subject"] = f"SymptoAid Admin - {title} ({datetime.now().strftime('%H:%M')})"
-            msg["From"] = formataddr(("SymptoAid Admin", clean_email))
-            msg["To"] = email
-            msg.attach(MIMEText(f"{title}\n\nYour 6-digit verification code is: {code}\n\nThis code expires in 10 minutes.", "plain"))
-            msg.attach(MIMEText(html_body, "html"))
-
-            def _send_smtp():
-                import socket
-                # Resolve Gmail SMTP to IPv4 explicitly (Render may fail on IPv6)
-                gmail_ip = socket.getaddrinfo('smtp.gmail.com', None, socket.AF_INET)[0][4][0]
-                print(f"[ADMIN SMTP] Resolved smtp.gmail.com -> {gmail_ip} (IPv4)")
-                try:
-                    with smtplib.SMTP_SSL(gmail_ip, 465, timeout=15) as server:
-                        server.login(clean_email, clean_pwd)
-                        server.send_message(msg)
-                        return
-                except Exception as ssl_err:
-                    print(f"[ADMIN SMTP SSL NOTICE] Port 465 failed ({ssl_err}), trying Port 587 (TLS)...")
-
-                with smtplib.SMTP(gmail_ip, 587, timeout=15) as server:
-                    server.starttls()
-                    server.login(clean_email, clean_pwd)
-                    server.send_message(msg)
-
-            await asyncio.to_thread(_send_smtp)
-            print(f"[OK] Admin security email sent to {email}")
-        except Exception as e:
-            print(f"[NOTICE] Admin email send note for {email} ({e}). OTP is: {code}")
-    else:
-        print(f"[WARNING] SMTP_EMAIL or SMTP_PASSWORD is not configured on the server! OTP for {email} is: {code}")
+    return await deliver_email(
+        to_email=email,
+        subject=f"SymptoAid Admin - {title} ({datetime.now().strftime('%H:%M')})",
+        html_body=html_body,
+        plain_text=plain_text,
+    )
 
 @app.post("/api/verify-code")
 async def verify_code(request: VerifyOTPRequest):
