@@ -370,6 +370,30 @@
             transform: translateY(-1px);
         }
 
+        .btn-primary:disabled {
+            opacity: 0.85;
+            cursor: not-allowed;
+            transform: none !important;
+            box-shadow: 0 2px 8px rgba(0, 82, 204, 0.2);
+            background: linear-gradient(135deg, #0047B3 0%, #1D4ED8 100%);
+        }
+
+        .btn-spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2.5px solid rgba(255, 255, 255, 0.35);
+            border-radius: 50%;
+            border-top-color: #ffffff;
+            animation: btnSpin 0.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+            margin-right: 4px;
+        }
+
+        @keyframes btnSpin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
         .btn-secondary {
             width: 100%;
             padding: 11px;
@@ -972,7 +996,7 @@
 
             const btn = document.getElementById('passwordLoginBtn');
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking...';
+            btn.innerHTML = '<span class="btn-spinner"></span> <span>Signing In...</span>';
 
             try {
                 const res = await fetch('/api/admin/login', {
@@ -1038,7 +1062,7 @@
 
             const btn = document.getElementById('setupBtn');
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending Code...';
+            btn.innerHTML = '<span class="btn-spinner"></span> <span>Sending Code...</span>';
 
             try {
                 const res = await fetch('/api/admin/setup/request', {
