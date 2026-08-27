@@ -2336,29 +2336,37 @@ async def download_apk():
     downloads_dir = os.path.join(base_dir, "downloads")
     os.makedirs(downloads_dir, exist_ok=True)
     
-    apk_candidates = [
+    search_paths = [
         os.path.join(downloads_dir, "SymptoAid.apk"),
-        os.path.join(downloads_dir, "app-release.apk"),
-        os.path.join(downloads_dir, "symptoaid-v1.0.apk"),
-        os.path.join("downloads", "SymptoAid.apk"),
+        os.path.join(base_dir, "downloads", "SymptoAid.apk"),
+        os.path.join(base_dir, "sympto_backend", "downloads", "SymptoAid.apk"),
+        os.path.join(base_dir, "..", "downloads", "SymptoAid.apk"),
+        os.path.join(base_dir, "..", "sympto_backend", "downloads", "SymptoAid.apk"),
+        os.path.join(os.getcwd(), "downloads", "SymptoAid.apk"),
+        os.path.join(os.getcwd(), "sympto_backend", "downloads", "SymptoAid.apk"),
     ]
     
-    for path in apk_candidates:
-        if os.path.exists(path):
+    for path in search_paths:
+        if os.path.exists(path) and os.path.getsize(path) > 1000000: # > 1MB
             return FileResponse(
                 path=path,
                 filename="SymptoAid.apk",
                 media_type="application/vnd.android.package-archive"
             )
-            
-    if os.path.exists(downloads_dir):
-        for f in os.listdir(downloads_dir):
-            if f.endswith(".apk"):
-                return FileResponse(
-                    path=os.path.join(downloads_dir, f),
-                    filename="SymptoAid.apk",
-                    media_type="application/vnd.android.package-archive"
-                )
+
+    # Recursive fallback search
+    for root_search in [base_dir, os.path.dirname(base_dir), os.getcwd()]:
+        if os.path.exists(root_search):
+            for root, _, files in os.walk(root_search):
+                for f in files:
+                    if f.endswith(".apk") and not f.startswith("."):
+                        full_p = os.path.join(root, f)
+                        if os.path.getsize(full_p) > 1000000:
+                            return FileResponse(
+                                path=full_p,
+                                filename="SymptoAid.apk",
+                                media_type="application/vnd.android.package-archive"
+                            )
 
     raise HTTPException(
         status_code=404, 
