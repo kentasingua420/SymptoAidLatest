@@ -30,11 +30,17 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _isOffline = false;
 
+  int _dailyLimit = 30;
+  int _usedToday = 0;
+  int _remainingToday = 30;
+  int _usagePercentage = 100;
+
   @override
   void initState() {
     super.initState();
     _loadMessages();
     _initConnectivity();
+    _fetchDailyUsage();
   }
 
   Future<void> _initConnectivity() async {
@@ -102,6 +108,32 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         );
       }
+    }
+  }
+
+  Future<void> _fetchDailyUsage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    if (userId == 0) return;
+
+    try {
+      final res = await http.get(
+        Uri.parse('$backendUrl/api/user/daily-usage?user_id=$userId'),
+      ).timeout(const Duration(seconds: 15));
+
+      if (res.statusCode == 200) {
+        final dynamic rawData = jsonDecode(res.body);
+        if (mounted && rawData is Map) {
+          setState(() {
+            _dailyLimit = (rawData['daily_limit'] as num?)?.toInt() ?? 30;
+            _usedToday = (rawData['used_today'] as num?)?.toInt() ?? 0;
+            _remainingToday = (rawData['remaining'] as num?)?.toInt() ?? 30;
+            _usagePercentage = (rawData['percentage'] as num?)?.toInt() ?? 100;
+          });
+        }
+      }
+    } catch (_) {
+      // Retain previous or default values on transient error
     }
   }
 
@@ -193,6 +225,18 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _handleSubmitted(String text) async {
     if (text.trim().isEmpty || _isLoading) return;
+
+    if (!_isOffline && _remainingToday <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Daily AI check limit reached (30/30). Limit resets at midnight (12:00 AM)."),
+          backgroundColor: Color(0xFFEF4444),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
     final requestId = ++_activeRequestId;
     _isCancelled = false;
     _textController.clear();
@@ -277,6 +321,16 @@ class _ChatScreenState extends State<ChatScreen> {
         final Map<String, dynamic> data = (rawData is Map<String, dynamic>)
             ? rawData
             : (rawData is Map ? Map<String, dynamic>.from(rawData) : {});
+
+        if (data['usage'] != null && data['usage'] is Map) {
+          final dynamic u = data['usage'];
+          setState(() {
+            _dailyLimit = (u['daily_limit'] as num?)?.toInt() ?? 30;
+            _usedToday = (u['used_today'] as num?)?.toInt() ?? 0;
+            _remainingToday = (u['remaining'] as num?)?.toInt() ?? 30;
+            _usagePercentage = (u['percentage'] as num?)?.toInt() ?? 100;
+          });
+        }
 
         final dynamic rawRecs = data['recommendations'];
         final Map<String, dynamic> recs = (rawRecs is Map<String, dynamic>)
@@ -490,6 +544,91 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Widget _buildDailyUsageBanner() {
+    final Color ringColor = _usagePercentage > 50
+        ? const Color(0xFF22C55E) // Bright Green
+        : (_usagePercentage > 20
+            ? const Color(0xFFF59E0B) // Amber
+            : const Color(0xFFEF4444)); // Red
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF18181B), // Dark zinc background matching screenshot
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF27272A), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "Gemini Models",
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade400,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              Text(
+                "$_remainingToday/$_dailyLimit remaining",
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                "Daily Limit Remaining",
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    "$_usagePercentage%",
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      value: _usagePercentage / 100.0,
+                      strokeWidth: 2.5,
+                      backgroundColor: const Color(0xFF3F3F46),
+                      valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -650,6 +789,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
+          _buildDailyUsageBanner(),
           // ── Offline Banner ────────────────────────────────────────────────
           if (_isOffline)
             Container(

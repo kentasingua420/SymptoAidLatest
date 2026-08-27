@@ -1737,10 +1737,74 @@ async def delete_prescription(prescription_id: int):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
+# --- USER DAILY AI USAGE ENDPOINT ---
+@app.get("/api/user/daily-usage")
+async def get_user_daily_usage(user_id: int):
+    """Retrieve today's AI symptom check usage and remaining quota for a user (30/day limit)."""
+    daily_limit = 30
+    used_today = 0
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT COUNT(*) as count FROM user_activity_logs 
+            WHERE user_id = %s AND activity = 'SYMPTOM_CHECK' AND DATE(created_at) = CURRENT_DATE()
+        """, (user_id,))
+        row = cursor.fetchone()
+        if row:
+            used_today = int(row["count"])
+    except Exception as e:
+        print(f"[USAGE QUERY ERROR] {e}")
+    finally:
+        if 'cursor' in locals() and cursor: cursor.close()
+        if 'conn' in locals() and conn: conn.close()
+
+    remaining = max(0, daily_limit - used_today)
+    percentage = int((remaining / daily_limit) * 100)
+    return {
+        "daily_limit": daily_limit,
+        "used_today": used_today,
+        "remaining": remaining,
+        "percentage": percentage
+    }
+
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # Added 'email' key here to match expectations if database lookup fails
+    # 0. Check Daily 30-Check Limit Per User
+    daily_limit = 30
+    used_today = 0
+    try:
+        conn_limit = get_db_connection()
+        cursor_limit = conn_limit.cursor(dictionary=True)
+        cursor_limit.execute("""
+            SELECT COUNT(*) as count FROM user_activity_logs 
+            WHERE user_id = %s AND activity = 'SYMPTOM_CHECK' AND DATE(created_at) = CURRENT_DATE()
+        """, (request.user_id,))
+        limit_row = cursor_limit.fetchone()
+        if limit_row:
+            used_today = int(limit_row["count"])
+        if used_today >= daily_limit:
+            return {
+                "triage_tier": "LIMIT_REACHED",
+                "severity_score": 0,
+                "reply": "⚠️ **Daily Limit Reached (30/30)**\n\nYou have used all 30 AI symptom checks for today. Your daily limit resets at midnight (12:00 AM).\n\nIf you are experiencing severe or worsening symptoms, please contact emergency services (911) or visit the nearest clinic.",
+                "clarifying_questions": [],
+                "behavioral_insight": "Daily assessment quota exhausted.",
+                "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
+                "usage": {
+                    "daily_limit": daily_limit,
+                    "used_today": used_today,
+                    "remaining": 0,
+                    "percentage": 0
+                }
+            }
+    except Exception as e:
+        print(f"[LIMIT CHECK ERROR] {e}")
+    finally:
+        if 'cursor_limit' in locals() and cursor_limit: cursor_limit.close()
+        if 'conn_limit' in locals() and conn_limit: conn_limit.close()
+
     profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
     
     # 1. Fetch User Profile
@@ -1858,6 +1922,15 @@ async def check_symptoms(request: SymptomRequest):
         log_id = cursor_log.lastrowid
         ai_data['log_id'] = log_id
         
+        # Record into user_activity_logs for daily usage limit tracking
+        try:
+            cursor_log.execute("""
+                INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details)
+                VALUES (%s, %s, %s, 'SYMPTOM_CHECK', %s)
+            """, (user_id, profile.get('email', ''), profile.get('full_name', 'User'), symptoms[:200]))
+        except Exception as act_err:
+            print(f"[ACTIVITY LOG NOTICE] {act_err}")
+
         # --- AUTO CLEANUP (ROLLING 5 LIMIT) ---
         # Deletes any older messages for this user so only the 5 newest remain in the database.
         cursor_log.execute("""
@@ -1888,6 +1961,15 @@ async def check_symptoms(request: SymptomRequest):
     finally:
         if 'cursor_log' in locals(): cursor_log.close()
         if 'conn_log' in locals(): conn_log.close()
+
+    new_used = used_today + 1
+    new_remaining = max(0, daily_limit - new_used)
+    ai_data["usage"] = {
+        "daily_limit": daily_limit,
+        "used_today": new_used,
+        "remaining": new_remaining,
+        "percentage": int((new_remaining / daily_limit) * 100)
+    }
         
     return ai_data
 
