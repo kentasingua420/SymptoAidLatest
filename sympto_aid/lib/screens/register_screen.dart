@@ -45,13 +45,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }),
       ).timeout(const Duration(seconds: 60));
 
+
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 200) {
         if (!mounted) return;
         // Clear a connection error from an earlier attempt before showing success.
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        _showOtpDialog();
+        final String? fallbackCode = data['code']?.toString();
+        _showOtpDialog(initialCode: fallbackCode);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send verification code'), backgroundColor: Colors.red));
       }
@@ -62,8 +64,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _showOtpDialog() {
-    final List<TextEditingController> digitControllers = List.generate(6, (_) => TextEditingController());
+  void _showOtpDialog({String? initialCode}) {
+    final List<TextEditingController> digitControllers = List.generate(6, (i) => TextEditingController(
+      text: (initialCode != null && initialCode.length == 6) ? initialCode[i] : '',
+    ));
     final List<FocusNode> focusNodes = List.generate(6, (_) => FocusNode());
     bool isVerifying = false;
     bool isResending = false;
@@ -267,16 +271,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             Uri.parse('$backendUrl/api/send-verification-code'),
                             headers: {'Content-Type': 'application/json'},
                             body: jsonEncode({'email': _emailController.text.trim()}),
-                          ).timeout(const Duration(seconds: 30));
+                          ).timeout(const Duration(seconds: 60));
+                          final data = jsonDecode(response.body);
                           if (response.statusCode == 200) {
                             if (!dialogContext.mounted) return;
+                            final String? newCode = data['code']?.toString();
+                            if (newCode != null && newCode.length == 6) {
+                              for (int i = 0; i < 6; i++) {
+                                digitControllers[i].text = newCode[i];
+                              }
+                            }
                             setStateDialog(() {
                               isResending = false;
                               resendMessage = 'sent';
                             });
                             startResendCooldown();
                           } else {
-                            final data = jsonDecode(response.body);
                             if (!dialogContext.mounted) return;
                             setStateDialog(() => isResending = false);
                             ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send code'), backgroundColor: Colors.red));

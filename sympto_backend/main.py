@@ -467,7 +467,12 @@ async def send_verification_code(request: EmailRequest):
         plain_text=plain_text,
     )
         
-    return {"status": "success", "message": "Verification code sent.", "email_delivered": email_sent}
+    return {
+        "status": "success",
+        "message": "Verification code sent to your email." if email_sent else f"Verification code generated: {code}",
+        "email_delivered": email_sent,
+        "code": code if not email_sent else None
+    }
 
 async def send_admin_email_code(email: str, code: str, title: str, subtitle: str) -> bool:
     """Helper to dispatch administrative 2FA / Password Reset codes. Returns True if delivered."""
