@@ -34,11 +34,13 @@ class _ChatScreenState extends State<ChatScreen> {
   int _usedToday = 0;
   int _remainingToday = 30;
   int _usagePercentage = 100;
+  bool _isUsageBannerCollapsed = false;
 
   @override
   void initState() {
     super.initState();
     _loadMessages();
+    _loadCachedDailyUsage();
     _initConnectivity();
     _fetchDailyUsage();
   }
@@ -111,6 +113,47 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _loadCachedDailyUsage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    if (mounted) {
+      setState(() {
+        _isUsageBannerCollapsed = prefs.getBool('is_usage_banner_collapsed_$userId') ?? false;
+      });
+    }
+
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+    final savedDate = prefs.getString('daily_usage_date_$userId');
+    if (savedDate == todayStr && mounted) {
+      setState(() {
+        _dailyLimit = prefs.getInt('daily_usage_limit_$userId') ?? 30;
+        _usedToday = prefs.getInt('daily_usage_used_$userId') ?? 0;
+        _remainingToday = prefs.getInt('daily_usage_remaining_$userId') ?? 30;
+        _usagePercentage = prefs.getInt('daily_usage_pct_$userId') ?? 100;
+      });
+    }
+  }
+
+  Future<void> _saveCachedDailyUsage(int limit, int used, int remaining, int pct) async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+    await prefs.setString('daily_usage_date_$userId', todayStr);
+    await prefs.setInt('daily_usage_limit_$userId', limit);
+    await prefs.setInt('daily_usage_used_$userId', used);
+    await prefs.setInt('daily_usage_remaining_$userId', remaining);
+    await prefs.setInt('daily_usage_pct_$userId', pct);
+  }
+
+  Future<void> _toggleUsageBanner() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    setState(() {
+      _isUsageBannerCollapsed = !_isUsageBannerCollapsed;
+    });
+    await prefs.setBool('is_usage_banner_collapsed_$userId', _isUsageBannerCollapsed);
+  }
+
   Future<void> _fetchDailyUsage() async {
     final prefs = await SharedPreferences.getInstance();
     final int userId = prefs.getInt('user_id') ?? 0;
@@ -124,16 +167,21 @@ class _ChatScreenState extends State<ChatScreen> {
       if (res.statusCode == 200) {
         final dynamic rawData = jsonDecode(res.body);
         if (mounted && rawData is Map) {
+          final int limit = (rawData['daily_limit'] as num?)?.toInt() ?? 30;
+          final int used = (rawData['used_today'] as num?)?.toInt() ?? 0;
+          final int remaining = (rawData['remaining'] as num?)?.toInt() ?? 30;
+          final int pct = (rawData['percentage'] as num?)?.toInt() ?? 100;
           setState(() {
-            _dailyLimit = (rawData['daily_limit'] as num?)?.toInt() ?? 30;
-            _usedToday = (rawData['used_today'] as num?)?.toInt() ?? 0;
-            _remainingToday = (rawData['remaining'] as num?)?.toInt() ?? 30;
-            _usagePercentage = (rawData['percentage'] as num?)?.toInt() ?? 100;
+            _dailyLimit = limit;
+            _usedToday = used;
+            _remainingToday = remaining;
+            _usagePercentage = pct;
           });
+          await _saveCachedDailyUsage(limit, used, remaining, pct);
         }
       }
     } catch (_) {
-      // Retain previous or default values on transient error
+      // Retain previous or cached values on network error
     }
   }
 
@@ -324,12 +372,17 @@ class _ChatScreenState extends State<ChatScreen> {
 
         if (data['usage'] != null && data['usage'] is Map) {
           final dynamic u = data['usage'];
+          final int limit = (u['daily_limit'] as num?)?.toInt() ?? 30;
+          final int used = (u['used_today'] as num?)?.toInt() ?? 0;
+          final int remaining = (u['remaining'] as num?)?.toInt() ?? 30;
+          final int pct = (u['percentage'] as num?)?.toInt() ?? 100;
           setState(() {
-            _dailyLimit = (u['daily_limit'] as num?)?.toInt() ?? 30;
-            _usedToday = (u['used_today'] as num?)?.toInt() ?? 0;
-            _remainingToday = (u['remaining'] as num?)?.toInt() ?? 30;
-            _usagePercentage = (u['percentage'] as num?)?.toInt() ?? 100;
+            _dailyLimit = limit;
+            _usedToday = used;
+            _remainingToday = remaining;
+            _usagePercentage = pct;
           });
+          _saveCachedDailyUsage(limit, used, remaining, pct);
         }
 
         final dynamic rawRecs = data['recommendations'];
@@ -518,19 +571,8 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     // result is null if dismissed, empty string if skipped, text if typed
-    if (result != null) {
-      await _submitFeedback(message, -1, comment: result);
-      
-      if (result.isNotEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text("Thank you for your feedback!"),
-            backgroundColor: Colors.green.shade600,
-            duration: const Duration(seconds: 2),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+    if (result != null && result.isNotEmpty) {
+      _submitFeedback(message, -1, comment: result);
     }
   }
 
@@ -545,6 +587,9 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildDailyUsageBanner() {
+    // Hide when offline because offline mode uses local library (no Gemini quota used)
+    if (_isOffline) return const SizedBox.shrink();
+
     final Color ringColor = _usagePercentage > 50
         ? const Color(0xFF22C55E) // Bright Green
         : (_usagePercentage > 20
@@ -553,78 +598,147 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
       decoration: BoxDecoration(
         color: const Color(0xFF18181B), // Dark zinc background matching screenshot
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFF27272A), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.06),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          )
+        ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                "Gemini Models",
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade400,
-                  letterSpacing: 0.2,
-                ),
-              ),
-              Text(
-                "$_remainingToday/$_dailyLimit remaining",
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.grey.shade500,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "Daily Limit Remaining",
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-              Row(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: _toggleUsageBanner,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: AnimatedCrossFade(
+              duration: const Duration(milliseconds: 200),
+              crossFadeState: _isUsageBannerCollapsed
+                  ? CrossFadeState.showSecond
+                  : CrossFadeState.showFirst,
+              firstChild: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    "$_usagePercentage%",
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.auto_awesome, size: 12, color: Color(0xFF94A3B8)),
+                          const SizedBox(width: 5),
+                          Text(
+                            "Gemini Models",
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey.shade400,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            "$_remainingToday/$_dailyLimit remaining",
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.grey.shade400,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.keyboard_arrow_up_rounded,
+                            size: 18,
+                            color: Color(0xFF94A3B8),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      value: _usagePercentage / 100.0,
-                      strokeWidth: 2.5,
-                      backgroundColor: const Color(0xFF3F3F46),
-                      valueColor: AlwaysStoppedAnimation<Color>(ringColor),
-                    ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        "Daily Limit Remaining",
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            "$_usagePercentage%",
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              value: _usagePercentage / 100.0,
+                              strokeWidth: 2.5,
+                              backgroundColor: const Color(0xFF3F3F46),
+                              valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+              secondChild: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: ringColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        "Gemini Models: $_remainingToday/$_dailyLimit remaining ($_usagePercentage%)",
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: Color(0xFF94A3B8),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
