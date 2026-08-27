@@ -309,7 +309,45 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.image import MIMEImage
 from email.utils import formataddr
 
-# --- Email Delivery Helper (Resend HTTP API primary, SMTP fallback) ---
+# --- Email Delivery Helpers (Brevo HTTP primary, Resend, SMTP fallback) ---
+async def _send_via_brevo(to_email: str, subject: str, html_body: str, plain_text: str = "") -> bool:
+    """Send email via Brevo (Sendinblue) HTTP API. Works on Render for ALL recipient emails (300/day free)."""
+    api_key = os.getenv("BREVO_API_KEY", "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")
+    if not api_key:
+        return False
+    try:
+        import httpx
+        sender_email = os.getenv("BREVO_SENDER_EMAIL", "kentasingua420@gmail.com")
+        sender_name = os.getenv("BREVO_SENDER_NAME", "SymptoAid Health")
+        
+        payload = {
+            "sender": {"name": sender_name, "email": sender_email},
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "htmlContent": html_body,
+        }
+        if plain_text:
+            payload["textContent"] = plain_text
+
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": api_key.strip(),
+                    "Content-Type": "application/json",
+                    "Accept": "application/json"
+                },
+                json=payload
+            )
+        if r.status_code in (200, 201, 202):
+            print(f"[OK] Email delivered via Brevo to {to_email}")
+            return True
+        print(f"[BREVO] Status {r.status_code}: {r.text}")
+        return False
+    except Exception as e:
+        print(f"[BREVO ERROR] {e}")
+        return False
+
 async def _send_via_resend(to_email: str, subject: str, html_body: str) -> bool:
     """Send email via Resend HTTP API. Works on Render (uses HTTPS, not SMTP)."""
     api_key = os.getenv("RESEND_API_KEY")
@@ -368,7 +406,9 @@ async def _send_via_smtp(to_email: str, subject: str, html_body: str, plain_text
         return False
 
 async def deliver_email(to_email: str, subject: str, html_body: str, plain_text: str = "") -> bool:
-    """Try Resend HTTP API first, then SMTP fallback. Returns True if delivered."""
+    """Try Brevo first (delivers to ALL emails), then Resend, then SMTP fallback."""
+    if await _send_via_brevo(to_email, subject, html_body, plain_text):
+        return True
     if await _send_via_resend(to_email, subject, html_body):
         return True
     if await _send_via_smtp(to_email, subject, html_body, plain_text or subject):
