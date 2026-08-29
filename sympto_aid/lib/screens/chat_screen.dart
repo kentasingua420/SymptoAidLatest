@@ -30,9 +30,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _isOffline = false;
 
-  int _dailyLimit = 30;
+  int _dailyLimit = 3;
   int _usedToday = 0;
-  int _remainingToday = 30;
+  int _remainingToday = 3;
   int _usagePercentage = 100;
   bool _isUsageBannerCollapsed = false;
 
@@ -276,10 +276,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (!_isOffline && _remainingToday <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Daily AI check limit reached (30/30). Limit resets at midnight (12:00 AM)."),
-          backgroundColor: Color(0xFFEF4444),
-          duration: Duration(seconds: 4),
+        SnackBar(
+          content: Text("Daily AI check limit reached ($_dailyLimit/$_dailyLimit). Limit resets at midnight (12:00 AM)."),
+          backgroundColor: const Color(0xFFEF4444),
+          duration: const Duration(seconds: 4),
         ),
       );
       return;
