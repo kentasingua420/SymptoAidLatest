@@ -1780,8 +1780,8 @@ async def delete_prescription(prescription_id: int):
 # --- USER DAILY AI USAGE ENDPOINT ---
 @app.get("/api/user/daily-usage")
 async def get_user_daily_usage(user_id: int):
-    """Retrieve today's AI symptom check usage and remaining quota for a user (30/day limit)."""
-    daily_limit = 30
+    """Retrieve today's AI symptom check usage and remaining quota for a user (3/day test limit)."""
+    daily_limit = 3
     used_today = 0
     try:
         conn = get_db_connection()
@@ -1811,8 +1811,8 @@ async def get_user_daily_usage(user_id: int):
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # 0. Check Daily 30-Check Limit Per User
-    daily_limit = 30
+    # 0. Check Daily 3-Check Limit Per User (Testing Mode)
+    daily_limit = 3
     used_today = 0
     try:
         conn_limit = get_db_connection()
@@ -1828,7 +1828,7 @@ async def check_symptoms(request: SymptomRequest):
             return {
                 "triage_tier": "LIMIT_REACHED",
                 "severity_score": 0,
-                "reply": "⚠️ **Daily Limit Reached (30/30)**\n\nYou have used all 30 AI symptom checks for today. Your daily limit resets at midnight (12:00 AM).\n\nIf you are experiencing severe or worsening symptoms, please contact emergency services (911) or visit the nearest clinic.",
+                "reply": f"⚠️ **Daily Limit Reached ({daily_limit}/{daily_limit})**\n\nYou have used all {daily_limit} AI symptom checks for today. Your daily limit resets at midnight (12:00 AM).\n\nIf you are experiencing severe or worsening symptoms, please contact emergency services (911) or visit the nearest clinic.",
                 "clarifying_questions": [],
                 "behavioral_insight": "Daily assessment quota exhausted.",
                 "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
