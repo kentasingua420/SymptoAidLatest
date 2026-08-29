@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2.0">
 </head>
 <body>
 
@@ -24,7 +24,7 @@
         <span class="brand-name">Sympto<span>Aid</span></span>
       </a>
 
-      <!-- Center: Navigation Links -->
+      <!-- Right: Navigation Links -->
       <nav class="nav-center">
         <ul class="nav-links">
           <li><a href="#features">Features</a></li>
@@ -33,16 +33,6 @@
           <li><a href="#faq">FAQ</a></li>
         </ul>
       </nav>
-
-      <!-- Right: Admin Portal CTA -->
-      <div class="nav-right">
-        <a href="/admin_dashboard/login.html" class="nav-admin-btn" id="nav-admin-btn">
-          <svg class="nav-admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          </svg>
-          <span>Admin Portal</span>
-        </a>
-      </div>
     </div>
   </header>
 
@@ -394,24 +384,24 @@
        Download CTA Banner
        ========================================================================== -->
   <section class="container">
-    <div class="cta-banner">
-      <h2>Ready to Take Charge of Your Health?</h2>
-      <p>Get instant clinical assessments, personalized dietary recommendations, and offline guidance whenever you need it.</p>
-      <div class="cta-actions" style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;">
-        <a href="#" onclick="document.getElementById('hero-download-btn').scrollIntoView({behavior: 'smooth'}); return false;" class="btn-cta-white">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="18 15 12 9 6 15"></polyline>
-          </svg>
-          <span>Get SymptoAid for Android</span>
-        </a>
-        <button class="btn-cta-ghost" id="cta-guide-btn">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <div class="cta-banner" style="background: linear-gradient(135deg, #0A2540 0%, #0052CC 100%); border-radius: 28px; padding: 56px 36px; text-align: center; color: #FFFFFF; box-shadow: 0 20px 35px -10px rgba(0, 82, 204, 0.25); margin-bottom: 80px;">
+      <h2 style="font-size: 32px; font-weight: 800; color: #FFFFFF; margin-bottom: 12px; letter-spacing: -0.5px;">Ready to Take Charge of Your Health?</h2>
+      <p style="font-size: 16px; color: #E2E8F0; max-width: 540px; margin: 0 auto 30px; line-height: 1.6;">Get instant clinical assessments, personalized dietary recommendations, and offline guidance whenever you need it.</p>
+      <div style="display: flex; gap: 14px; justify-content: center; align-items: center; flex-wrap: wrap;">
+        <button id="cta-guide-btn" style="display: inline-flex; align-items: center; gap: 8px; background: #FFFFFF; color: #0052CC; padding: 14px 26px; border-radius: 14px; font-size: 14.5px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,0.15); transition: transform 0.2s ease;">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0052CC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="12" y1="16" x2="12" y2="12"></line>
             <line x1="12" y1="8" x2="12.01" y2="8"></line>
           </svg>
           <span>Installation Guide</span>
         </button>
+        <a href="#hero" onclick="document.getElementById('hero-download-btn').scrollIntoView({behavior: 'smooth'}); return false;" style="display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.15); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.35); padding: 14px 24px; border-radius: 14px; font-size: 14.5px; font-weight: 700; text-decoration: none; backdrop-filter: blur(8px); transition: all 0.2s ease;">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="18 15 12 9 6 15"></polyline>
+          </svg>
+          <span>Back to Download (.APK)</span>
+        </a>
       </div>
     </div>
   </section>
@@ -430,7 +420,7 @@
           <li><a href="#features">Features</a></li>
           <li><a href="#offline">Offline Library</a></li>
           <li><a href="#install">Installation Guide</a></li>
-          <li><a href="/admin_dashboard/login.html">Admin Portal</a></li>
+          <li><a href="#faq">FAQ</a></li>
         </ul>
       </div>
 
