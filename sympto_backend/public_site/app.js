@@ -27,14 +27,19 @@ document.addEventListener('DOMContentLoaded', () => {
   // --------------------------------------------------------------------------
   const modal = document.getElementById('install-modal');
   const openBtn = document.getElementById('open-guide-btn');
+  const ctaGuideBtn = document.getElementById('cta-guide-btn');
   const closeBtn = document.getElementById('close-modal-btn');
+  const gotItBtn = document.getElementById('modal-got-it-btn');
 
-  if (openBtn && modal) {
-    openBtn.addEventListener('click', () => {
+  const openModal = () => {
+    if (modal) {
       modal.classList.add('open');
       document.body.style.overflow = 'hidden';
-    });
-  }
+    }
+  };
+
+  if (openBtn) openBtn.addEventListener('click', openModal);
+  if (ctaGuideBtn) ctaGuideBtn.addEventListener('click', openModal);
 
   const closeModal = () => {
     if (modal) {
@@ -43,9 +48,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  if (closeBtn) {
-    closeBtn.addEventListener('click', closeModal);
-  }
+  if (closeBtn) closeBtn.addEventListener('click', closeModal);
+  if (gotItBtn) gotItBtn.addEventListener('click', closeModal);
 
   if (modal) {
     modal.addEventListener('click', (e) => {

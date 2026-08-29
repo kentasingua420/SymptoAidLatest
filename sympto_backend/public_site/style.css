@@ -141,6 +141,37 @@ body {
   z-index: 2;
 }
 
+.nav-admin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: #F1F5F9;
+  color: #0A2540 !important;
+  border: 1px solid #CBD5E1;
+  padding: 8px 18px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1;
+  text-decoration: none;
+  transition: all 0.2s ease;
+}
+
+.nav-admin-btn:hover {
+  background: #E2E8F0;
+  color: #0052CC !important;
+  border-color: #94A3B8;
+  transform: translateY(-1px);
+}
+
+.nav-admin-icon {
+  width: 14px;
+  height: 14px;
+  stroke: #0052CC;
+}
+
 .nav-cta {
   display: inline-flex;
   align-items: center;
@@ -790,15 +821,47 @@ body {
   margin: 0 auto 32px;
 }
 
-.cta-banner .btn-download {
+.btn-cta-white {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   background: white;
-  color: var(--primary);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+  color: var(--primary) !important;
+  padding: 14px 28px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
 }
 
-.cta-banner .btn-download:hover {
+.btn-cta-white:hover {
   background: #F8FAFC;
-  color: var(--primary-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.2);
+}
+
+.btn-cta-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.15);
+  color: white !important;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 14px 26px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  backdrop-filter: blur(8px);
+}
+
+.btn-cta-ghost:hover {
+  background: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.6);
+  transform: translateY(-2px);
 }
 
 /* --------------------------------------------------------------------------
