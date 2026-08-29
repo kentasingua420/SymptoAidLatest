@@ -1780,8 +1780,8 @@ async def delete_prescription(prescription_id: int):
 # --- USER DAILY AI USAGE ENDPOINT ---
 @app.get("/api/user/daily-usage")
 async def get_user_daily_usage(user_id: int):
-    """Retrieve today's AI symptom check usage and remaining quota for a user (3/day test limit)."""
-    daily_limit = 3
+    """Retrieve today's AI symptom check usage and remaining quota for a user (15/day limit)."""
+    daily_limit = 15
     used_today = 0
     try:
         conn = get_db_connection()
@@ -1811,8 +1811,8 @@ async def get_user_daily_usage(user_id: int):
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # 0. Check Daily 3-Check Limit Per User (Testing Mode)
-    daily_limit = 3
+    # 0. Check Daily 15-Check Limit Per User
+    daily_limit = 15
     used_today = 0
     try:
         conn_limit = get_db_connection()
