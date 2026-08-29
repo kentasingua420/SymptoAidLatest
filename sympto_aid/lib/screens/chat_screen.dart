@@ -30,9 +30,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _isOffline = false;
 
-  int _dailyLimit = 3;
+  int _dailyLimit = 15;
   int _usedToday = 0;
-  int _remainingToday = 3;
+  int _remainingToday = 15;
   int _usagePercentage = 100;
   bool _isUsageBannerCollapsed = false;
 
@@ -126,9 +126,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final savedDate = prefs.getString('daily_usage_date_$userId');
     if (savedDate == todayStr && mounted) {
       setState(() {
-        _dailyLimit = prefs.getInt('daily_usage_limit_$userId') ?? 30;
+        _dailyLimit = prefs.getInt('daily_usage_limit_$userId') ?? 15;
         _usedToday = prefs.getInt('daily_usage_used_$userId') ?? 0;
-        _remainingToday = prefs.getInt('daily_usage_remaining_$userId') ?? 30;
+        _remainingToday = prefs.getInt('daily_usage_remaining_$userId') ?? 15;
         _usagePercentage = prefs.getInt('daily_usage_pct_$userId') ?? 100;
       });
     }
