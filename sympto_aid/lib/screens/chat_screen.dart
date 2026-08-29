@@ -275,13 +275,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.trim().isEmpty || _isLoading) return;
 
     if (!_isOffline && _remainingToday <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Daily AI check limit reached ($_dailyLimit/$_dailyLimit). Limit resets at midnight (12:00 AM)."),
-          backgroundColor: const Color(0xFFEF4444),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      _showDailyLimitSnackBar();
       return;
     }
 
@@ -574,6 +568,66 @@ class _ChatScreenState extends State<ChatScreen> {
     if (result != null && result.isNotEmpty) {
       _submitFeedback(message, -1, comment: result);
     }
+  }
+
+  void _showDailyLimitSnackBar() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        elevation: 8,
+        backgroundColor: const Color(0xFF18181B), // Dark zinc matching gauge
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFF27272A), width: 1.2),
+        ),
+        duration: const Duration(seconds: 4),
+        content: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF4444).withOpacity(0.18),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.lock_clock_rounded,
+                color: Color(0xFFEF4444),
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Daily Limit Reached ($_dailyLimit/$_dailyLimit)",
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    "Quota resets at 12:00 AM • Offline library still active",
+                    style: TextStyle(
+                      color: Colors.grey.shade400,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // --- NEW: MATCHING DASHBOARD COLORS ---
@@ -970,6 +1024,28 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
 
           // --- MODERN INPUT AREA ---
+          if (!_isOffline && _remainingToday <= 0)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+              color: const Color(0xFFFEF2F2),
+              child: Row(
+                children: [
+                  const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFFDC2626)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      "Daily limit reached ($_dailyLimit/$_dailyLimit). Resets tonight at 12:00 AM.",
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB91C1C),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             decoration: BoxDecoration(
               color: Colors.white,
@@ -990,8 +1066,14 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: TextField(
                         controller: _textController, 
                         onSubmitted: _handleSubmitted, 
-                        decoration: const InputDecoration(
-                          hintText: 'Describe your symptoms...',
+                        decoration: InputDecoration(
+                          hintText: (!_isOffline && _remainingToday <= 0)
+                              ? 'Daily limit reached (resets at 12:00 AM)...'
+                              : 'Describe your symptoms...',
+                          hintStyle: TextStyle(
+                            color: (!_isOffline && _remainingToday <= 0) ? Colors.grey.shade400 : Colors.grey.shade500,
+                            fontSize: 13.5,
+                          ),
                           border: InputBorder.none,
                           focusedBorder: InputBorder.none,
                           enabledBorder: InputBorder.none,
@@ -1016,7 +1098,10 @@ class _ChatScreenState extends State<ChatScreen> {
                           )
                         : Container(
                             key: const ValueKey('send'),
-                            decoration: const BoxDecoration(color: Color(0xFF0052CC), shape: BoxShape.circle),
+                            decoration: BoxDecoration(
+                              color: (!_isOffline && _remainingToday <= 0) ? Colors.grey.shade400 : const Color(0xFF0052CC),
+                              shape: BoxShape.circle,
+                            ),
                             child: IconButton(
                               icon: const Icon(Icons.send_rounded),
                               color: Colors.white,
