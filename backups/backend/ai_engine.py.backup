@@ -155,7 +155,7 @@ async def call_gemini_analysis(symptoms_text: str, profile: dict, history_text: 
     }}
     """
     
-    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
     response = None
     last_error = None
 
@@ -303,7 +303,7 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     }}
     """
 
-    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
     full_text = ""
     last_error = None
 
