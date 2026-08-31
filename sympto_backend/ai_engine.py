@@ -12,11 +12,13 @@ load_dotenv()
 
 # --- 1. GEMINI CLIENT SETUP ---
 GEMINI_KEYS = [
-    k for k in [
+    k.strip() for k in [
         os.getenv("GEMINI_API_KEY"),
         os.getenv("GEMINI_API_KEY_2"),
         os.getenv("GEMINI_API_KEY_3"),
-    ] if k and k != "PASTE_YOUR_2ND_KEY_HERE" and k != "PASTE_YOUR_3RD_KEY_HERE"
+        os.getenv("GEMINI_API_KEY_4"),
+        os.getenv("GEMINI_API_KEY_5"),
+    ] if k and not k.startswith("PASTE_YOUR_")
 ]
 if not GEMINI_KEYS:
     raise RuntimeError("No valid Gemini API keys found in .env!")
