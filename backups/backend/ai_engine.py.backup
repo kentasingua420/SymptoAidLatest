@@ -1,0 +1,358 @@
+import os
+import json
+import re
+import asyncio
+from dotenv import load_dotenv
+from google import genai
+from sklearn.ensemble import RandomForestClassifier
+import numpy as np
+import pandas as pd
+
+load_dotenv()
+
+# --- 1. GEMINI CLIENT SETUP ---
+GEMINI_KEYS = [
+    k for k in [
+        os.getenv("GEMINI_API_KEY"),
+        os.getenv("GEMINI_API_KEY_2"),
+        os.getenv("GEMINI_API_KEY_3"),
+    ] if k and k != "PASTE_YOUR_2ND_KEY_HERE" and k != "PASTE_YOUR_3RD_KEY_HERE"
+]
+if not GEMINI_KEYS:
+    raise RuntimeError("No valid Gemini API keys found in .env!")
+
+gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
+print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation.")
+
+# --- 2. ML ENGINE (Kaggle Dataset) ---
+print("Loading Kaggle Dataset and Training ML Engine...")
+SYMPTOMS = []
+ml_model = None
+
+try:
+    df = pd.read_csv("dataset.csv")
+    df = df.fillna('None') 
+
+    all_symptoms = set()
+    for col in df.columns[1:]:
+        for symptom in df[col].unique():
+            if symptom != 'None':
+                all_symptoms.add(str(symptom).strip().replace('_', ' '))
+                
+    SYMPTOMS = list(all_symptoms)
+
+    training_data = []
+    training_labels = []
+
+    for index, row in df.iterrows():
+        disease = row['Disease'].strip()
+        row_symptoms = [str(val).strip().replace('_', ' ') for val in row[1:] if val != 'None']
+        features = [1 if sym in row_symptoms else 0 for sym in SYMPTOMS]
+
+        training_data.append(features)
+        training_labels.append(disease)
+
+    ml_model = RandomForestClassifier(n_estimators=100, random_state=42)
+    ml_model.fit(training_data, training_labels)
+    print(f"SUCCESS: Model trained on {len(SYMPTOMS)} symptoms and {len(set(training_labels))} diseases!")
+
+except FileNotFoundError:
+    print("WARNING: 'dataset.csv' not found. Using fallback ML model.")
+    SYMPTOMS = ["fever", "cough", "headache", "watery eyes", "chest pain"]
+    training_data = np.array([[1, 1, 1, 0, 0], [0, 1, 0, 0, 0], [1, 0, 1, 0, 0], [0, 0, 1, 1, 0], [0, 0, 0, 0, 1]])
+    training_labels = ["Flu", "Common Cold", "Viral Infection", "Allergies", "Cardiac Emergency"]
+    ml_model = RandomForestClassifier(n_estimators=100, random_state=42)
+    ml_model.fit(training_data, training_labels)
+
+# --- 3. HELPER FUNCTIONS ---
+def extract_symptom_features(text: str):
+    text = text.lower()
+    features = [1 if sym in text else 0 for sym in SYMPTOMS]
+    return np.array([features])
+
+def detect_user_language(text: str) -> str:
+    lower_text = text.lower()
+    tagalog_keywords = {
+        "kamusta", "sakit", "gamot", "lagnat", "ubo", "sakit ng ulo", "hindi", "po", "opo", "salamat", "kung", "puso", "tatae", "pagduduwal", "pila", "nasaan", "kailangan", "pagkain", "inom", "baka", "saan"
+    }
+    bisaya_keywords = {
+        "kumusta", "unsa", "naay", "dili", "sakit", "ubo", "lami", "daghang", "salamat", "pwede", "kaon", "likay", "panahon", "hilabihan", "panuhot", "hilantad", "buhat", "asa", "ngano", "kulang", "gaw", "ulo", "sakit sa ulo"
+    }
+
+    tagalog_matches = sum(1 for word in tagalog_keywords if word in lower_text)
+    bisaya_matches = sum(1 for word in bisaya_keywords if word in lower_text)
+
+    if tagalog_matches > bisaya_matches and tagalog_matches >= 1:
+        return "Tagalog"
+    if bisaya_matches > tagalog_matches and bisaya_matches >= 1:
+        return "Bisaya"
+    return "English"
+
+async def call_gemini_analysis(symptoms_text: str, profile: dict, history_text: str, language_preference: str) -> dict:
+    # ML Prediction
+    features = extract_symptom_features(symptoms_text)
+    predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
+    detected_language = detect_user_language(symptoms_text)
+    
+    language_instruction = f"Strict Language Rule: You MUST reply entirely in {language_preference}."
+    if language_preference == "Auto Detect":
+        language_instruction = f"""
+    Strict Language Rule: You MUST match the language and tone of the user's input. (DETECTED: {detected_language})
+    - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
+    - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
+    - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.
+    - If the user types purely in Cebuano (Bisaya), reply entirely in Cebuano.
+    - If the user types purely in Tagalog, reply entirely in Tagalog.
+    - If the user types purely in English, reply entirely in English.
+        """
+
+    p = profile or {}
+    prof_name = p.get('full_name', 'Unknown')
+    prof_gender = p.get('gender', 'Not specified')
+    prof_age = p.get('age', 'Not specified')
+    prof_height = p.get('height', 'Not specified')
+    prof_weight = p.get('weight', 'Not specified')
+    prof_bmi = p.get('bmi', 'Not specified')
+    prof_allergies = p.get('allergies', 'None')
+    prof_chronic = p.get('chronic_condition', 'None')
+    prof_meds = p.get('current_medications', 'None')
+
+    prompt = f"""
+    You are a continuous personal health assistant for a returning patient.
+    {language_instruction}
+
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+
+    PATIENT RECENT HISTORY LOGS (Last 5 Entries):
+    {history_text}
+
+    CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
+    LOCAL ML PREDICTION: {predicted_disease}
+
+    CRITICAL INSTRUCTIONS:
+    1. ALWAYS read the PATIENT RECENT HISTORY LOGS first before responding.
+    2. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
+    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs.
+    4. CONVERSATIONAL DIAGNOSIS RULE:
+       - If the user provides a VAGUE or INCOMPLETE symptom (e.g., "I have a fever", "My stomach hurts"), you MUST ask clarifying questions in your reply (e.g., duration, severity scale). In this case, DO NOT provide OTC medications, foods, or lifestyle changes yet (leave the arrays empty).
+       - CRITICAL FOR VAGUE SYMPTOMS: You MUST output your questions in the 'clarifying_questions' JSON array so the frontend can render buttons. Set 'type' to "slider" (for severity 1-10), "yes_no" (for boolean questions), or "multiple_choice" (include an "options" array).
+       - If the user provides SUFFICIENT DETAIL (e.g., "I have a bad fever for 3 days", "severe stomach pain"), THEN provide the full diagnosis, OTC medications, dietary advice, and lifestyle changes (and leave clarifying_questions empty).
+    5. Always assign a triage tier based on the FULL picture (current message + history combined).
+    6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
+
+    You MUST respond ONLY with a raw JSON object. No markdown backticks.
+    {{
+      "triage_tier": "GREEN" or "YELLOW" or "RED",
+      "severity_score": 1,
+      "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
+      "clarifying_questions": [
+          {{"id": 1, "question_text": "How long have you felt this?", "type": "multiple_choice", "options": ["Just started", "1-2 days", "More than 3 days"]}},
+          {{"id": 2, "question_text": "Rate your pain from 1 to 10", "type": "slider", "min": 1, "max": 10}},
+          {{"id": 3, "question_text": "Are you experiencing nausea?", "type": "yes_no"}}
+      ],
+      "behavioral_insight": "Analyze patterns across history logs. If same symptom appears multiple times across different dates, flag it as recurring. If no pattern, state 'No recurring patterns detected.'",
+      "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
+    }}
+    """
+    
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+    response = None
+    last_error = None
+
+    for client_index, api_client in enumerate(gemini_clients):
+        for model_name in models_to_try:
+            for attempt in range(2):
+                try:
+                    response = await api_client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt
+                    )
+                    break  
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e)
+                    if "503" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} overloaded (attempt {attempt + 1}/2), retrying...")
+                        await asyncio.sleep(2)
+                    elif "429" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} rate limited, trying next model...")
+                        await asyncio.sleep(2)
+                        break  
+                    elif "404" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
+                        break  
+                    else:
+                        print(f"[Key {client_index+1}] {model_name} error: {e}, trying next model...")
+                        break  
+            if response:
+                break
+        if response:
+            print(f"[OK] Responded using Key {client_index+1}, Model: {model_name}")
+            break
+
+    if not response:
+        raise last_error
+
+    raw_text = response.text.strip()
+    json_match = re.search(r'\{.*\}', raw_text, re.DOTALL)
+    clean_json = json_match.group(0) if json_match else raw_text 
+        
+    try:
+        data = json.loads(clean_json)
+    except Exception:
+        # Clean trailing commas or common JSON syntax artifacts
+        cleaned = re.sub(r',\s*([\}\]])', r'\1', clean_json)
+        try:
+            data = json.loads(cleaned)
+        except Exception:
+            data = {
+                "triage_tier": "UNKNOWN",
+                "severity_score": 0,
+                "reply": raw_text,
+                "clarifying_questions": [],
+                "behavioral_insight": "No recurring patterns detected.",
+                "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
+            }
+
+    if not isinstance(data, dict):
+        data = {"reply": str(data)}
+    data.setdefault("triage_tier", "UNKNOWN")
+    data.setdefault("severity_score", 0)
+    data.setdefault("reply", raw_text)
+    data.setdefault("clarifying_questions", [])
+    data.setdefault("behavioral_insight", "No recurring patterns detected.")
+    if not isinstance(data.get("recommendations"), dict):
+        data["recommendations"] = {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
+    else:
+        data["recommendations"].setdefault("otc_medications", [])
+        data["recommendations"].setdefault("foods_to_eat", [])
+        data["recommendations"].setdefault("foods_to_avoid", [])
+        data["recommendations"].setdefault("lifestyle_changes", [])
+
+    return data
+
+
+async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text: str, language_preference: str):
+    """
+    Async generator that streams the AI reply token by token.
+    Yields plain text chunks, then a final special JSON line with metadata.
+    """
+    # Run ML prediction synchronously (it's fast)
+    features = extract_symptom_features(symptoms_text)
+    predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
+    detected_language = detect_user_language(symptoms_text)
+
+    language_instruction = f"Strict Language Rule: You MUST reply entirely in {language_preference}."
+    if language_preference == "Auto Detect":
+        language_instruction = f"""
+    Strict Language Rule: You MUST match the language and tone of the user's input. (DETECTED: {detected_language})
+    - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
+    - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
+    - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.
+    - If the user types purely in Cebuano (Bisaya), reply entirely in Cebuano.
+    - If the user types purely in Tagalog, reply entirely in Tagalog.
+    - If the user types purely in English, reply entirely in English.
+        """
+
+    p = profile or {}
+    prof_name = p.get('full_name', 'Unknown')
+    prof_gender = p.get('gender', 'Not specified')
+    prof_age = p.get('age', 'Not specified')
+    prof_height = p.get('height', 'Not specified')
+    prof_weight = p.get('weight', 'Not specified')
+    prof_bmi = p.get('bmi', 'Not specified')
+    prof_allergies = p.get('allergies', 'None')
+    prof_chronic = p.get('chronic_condition', 'None')
+    prof_meds = p.get('current_medications', 'None')
+
+    prompt = f"""
+    You are a continuous personal health assistant for a returning patient.
+    {language_instruction}
+
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+
+    PATIENT RECENT HISTORY LOGS (Last 5 Entries):
+    {history_text}
+
+    CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
+    LOCAL ML PREDICTION: {predicted_disease}
+
+    CRITICAL INSTRUCTIONS:
+    1. ALWAYS read the PATIENT RECENT HISTORY LOGS first before responding.
+    2. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
+    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs.
+    4. CONVERSATIONAL DIAGNOSIS RULE:
+       - If the user provides a VAGUE or INCOMPLETE symptom (e.g., "I have a fever", "My stomach hurts"), you MUST ask clarifying questions in your reply (e.g., duration, severity scale). In this case, DO NOT provide OTC medications, foods, or lifestyle changes yet (leave the arrays empty).
+       - CRITICAL FOR VAGUE SYMPTOMS: You MUST output your questions in the 'clarifying_questions' JSON array so the frontend can render buttons. Set 'type' to "slider" (for severity 1-10), "yes_no" (for boolean questions), or "multiple_choice" (include an "options" array).
+       - If the user provides SUFFICIENT DETAIL (e.g., "I have a bad fever for 3 days", "severe stomach pain"), THEN provide the full diagnosis, OTC medications, dietary advice, and lifestyle changes (and leave clarifying_questions empty).
+    5. Always assign a triage tier based on the FULL picture (current message + history combined).
+    6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
+
+    You MUST respond ONLY with a raw JSON object. No markdown backticks.
+    {{
+      "triage_tier": "GREEN" or "YELLOW" or "RED",
+      "severity_score": 1,
+      "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
+      "clarifying_questions": [
+          {{"id": 1, "question_text": "How long have you felt this?", "type": "multiple_choice", "options": ["Just started", "1-2 days", "More than 3 days"]}},
+          {{"id": 2, "question_text": "Rate your pain from 1 to 10", "type": "slider", "min": 1, "max": 10}},
+          {{"id": 3, "question_text": "Are you experiencing nausea?", "type": "yes_no"}}
+      ],
+      "behavioral_insight": "Analyze patterns across history logs. If same symptom appears multiple times across different dates, flag it as recurring. If no pattern, state 'No recurring patterns detected.'",
+      "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
+    }}
+    """
+
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+    full_text = ""
+    last_error = None
+
+    for client_index, api_client in enumerate(gemini_clients):
+        for model_name in models_to_try:
+            for attempt in range(2):
+                try:
+                    # Use streaming generate_content
+                    async for chunk in await api_client.aio.models.generate_content_stream(
+                        model=model_name,
+                        contents=prompt
+                    ):
+                        if chunk.text:
+                            full_text += chunk.text
+                            yield ("text", chunk.text)
+                    print(f"[OK] Streamed using Key {client_index+1}, Model: {model_name}")
+                    # Parse the full accumulated JSON after streaming completes
+                    json_match = re.search(r'\{.*\}', full_text.strip(), re.DOTALL)
+                    clean_json = json_match.group(0) if json_match else full_text.strip()
+                    try:
+                        parsed = json.loads(clean_json)
+                    except Exception:
+                        cleaned = re.sub(r',\s*([\}\]])', r'\1', clean_json)
+                        try:
+                            parsed = json.loads(cleaned)
+                        except Exception:
+                            parsed = {"reply": full_text.strip(), "triage_tier": "UNKNOWN", "severity_score": 0, "clarifying_questions": [], "recommendations": {}}
+                    yield ("metadata", parsed)
+                    return
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e)
+                    if "503" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} overloaded (attempt {attempt+1}/2), retrying...")
+                        await asyncio.sleep(2)
+                    elif "429" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} rate limited, trying next model...")
+                        await asyncio.sleep(2)
+                        break
+                    elif "404" in err_str:
+                        print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
+                        break
+                    else:
+                        print(f"[Key {client_index+1}] {model_name} stream error: {e}, trying next...")
+                        break
+            if full_text:
+                break
+        if full_text:
+            break
+
+    if not full_text:
+        raise last_error
