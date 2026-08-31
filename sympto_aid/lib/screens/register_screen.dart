@@ -54,6 +54,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         final String? fallbackCode = data['code']?.toString();
         _showOtpDialog(initialCode: fallbackCode);
+      } else if (response.statusCode == 409 || (data['detail'] != null && data['detail'].toString().toLowerCase().contains('already registered'))) {
+        if (!mounted) return;
+        _showAlreadyRegisteredDialog(_emailController.text.trim());
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send verification code'), backgroundColor: Colors.red));
       }
@@ -62,6 +65,122 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _showAlreadyRegisteredDialog(String email) {
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        backgroundColor: Colors.white,
+        elevation: 8,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Icon Badge
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFFEE2E2), width: 2),
+                ),
+                child: const Icon(
+                  Icons.account_circle_rounded,
+                  color: Color(0xFFEF4444),
+                  size: 36,
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // Title
+              const Text(
+                'Account Already Exists',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0A2540),
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Description
+              RichText(
+                textAlign: TextAlign.center,
+                text: TextSpan(
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Color(0xFF64748B),
+                    height: 1.5,
+                  ),
+                  children: [
+                    const TextSpan(text: "The email "),
+                    TextSpan(
+                      text: email,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0A2540),
+                      ),
+                    ),
+                    const TextSpan(text: " is already registered with SymptoAid. Would you like to log in instead?"),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // Primary Action: Log In Instead
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(dialogCtx);
+                    Navigator.pop(context, email);
+                  },
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: const Text(
+                    'Log In to Account',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0052CC),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+
+              // Secondary Action: Use Different Email
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF64748B),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  child: const Text(
+                    'Use a Different Email',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _showOtpDialog({String? initialCode}) {
@@ -395,11 +514,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ),
           ),
         );
+      } else if (response.statusCode == 409 || (data['detail'] != null && data['detail'].toString().toLowerCase().contains('already registered'))) {
+        if (!mounted) return;
+        Navigator.pop(context); // Close OTP dialog
+        _showAlreadyRegisteredDialog(_emailController.text.trim());
       } else {
+        if (!mounted) return;
         Navigator.pop(context); 
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Registration failed'), backgroundColor: Colors.red));
       }
     } catch (e) {
+      if (!mounted) return;
       Navigator.pop(context); 
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
     }

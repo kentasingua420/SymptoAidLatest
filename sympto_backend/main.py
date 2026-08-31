@@ -419,15 +419,39 @@ async def deliver_email(to_email: str, subject: str, html_body: str, plain_text:
 
 # --- SECURE AUTHENTICATION ENDPOINTS ---
 @app.post("/api/send-verification-code")
-async def send_verification_code(request: EmailRequest):
+async def send_verification_code(request: EmailRequest, check_existing: bool = True):
+    email = request.email.strip().lower()
+
+    # 1. For registration, verify email does not already exist
+    if check_existing:
+        conn = None
+        cursor = None
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+            existing_user = cursor.fetchone()
+            if existing_user:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This email address is already registered. Please log in or use a different email."
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            print(f"[VERIFY CODE DB CHECK ERROR] {e}")
+        finally:
+            if cursor: cursor.close()
+            if conn: conn.close()
+
     code = str(random.randint(100000, 999999))
-    otp_store[request.email] = {
+    otp_store[email] = {
         "code": code,
         "expires_at": time.time() + 600
     }
     
     print(f"\n==========================================")
-    print(f" OTP VERIFICATION CODE for {request.email}: {code}")
+    print(f" OTP VERIFICATION CODE for {email}: {code}")
     print(f"==========================================\n")
     
     sender_email = os.getenv("SMTP_EMAIL")
@@ -501,7 +525,7 @@ async def send_verification_code(request: EmailRequest):
     plain_text = f"Hello!\n\nYour SymptoAid verification code is: {code}\n\nThis code will expire in 10 minutes.\n\nStay healthy,\nThe SymptoAid Team"
 
     email_sent = await deliver_email(
-        to_email=request.email,
+        to_email=email,
         subject=f"Your SymptoAid Verification Code ({datetime.now().strftime('%H:%M')})",
         html_body=html_body,
         plain_text=plain_text,
@@ -602,24 +626,28 @@ async def verify_code(request: VerifyOTPRequest):
 @app.post("/api/request-password-reset")
 async def request_password_reset(request: EmailRequest):
     """Send a verification code to reset a forgotten password."""
+    email = request.email.strip().lower()
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT id FROM users WHERE email = %s", (request.email,))
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
         if not cursor.fetchone():
             raise HTTPException(status_code=404, detail="No account found for this email.")
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
-        if 'cursor' in locals(): cursor.close()
-        if 'conn' in locals(): conn.close()
+        if 'cursor' in locals() and cursor: cursor.close()
+        if 'conn' in locals() and conn: conn.close()
 
-    return await send_verification_code(request)
+    return await send_verification_code(request, check_existing=False)
 
 @app.post("/api/reset-forgotten-password")
 async def reset_forgotten_password(request: ForgotPasswordResetRequest):
     """Reset password using the verification code sent to email."""
-    otp_data = otp_store.get(request.email)
+    email = request.email.strip().lower()
+    otp_data = otp_store.get(email)
     if not otp_data or time.time() > otp_data["expires_at"]:
         raise HTTPException(status_code=400, detail="Verification code expired or not found.")
     if otp_data["code"] != request.code:
@@ -629,9 +657,10 @@ async def reset_forgotten_password(request: ForgotPasswordResetRequest):
         conn = get_db_connection()
         cursor = conn.cursor()
         new_hash = bcrypt.hashpw(request.new_password.encode('utf-8'), bcrypt.gensalt())
-        cursor.execute("UPDATE users SET password_hash = %s WHERE email = %s", (new_hash.decode('utf-8'), request.email))
+        cursor.execute("UPDATE users SET password_hash = %s WHERE email = %s", (new_hash.decode('utf-8'), email))
         conn.commit()
-        del otp_store[request.email]
+        if email in otp_store:
+            del otp_store[email]
         return {"status": "success", "message": "Password reset successfully."}
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
@@ -641,12 +670,23 @@ async def reset_forgotten_password(request: ForgotPasswordResetRequest):
 
 @app.post("/api/register")
 async def register(request: RegisterRequest):
+    email = request.email.strip().lower()
+    conn = None
+    cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         
+        # 1. Double check if email already exists
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        if cursor.fetchone():
+            raise HTTPException(
+                status_code=409,
+                detail="This email address is already registered. Please log in to your account."
+            )
+
         hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt())
-        cursor.execute("INSERT INTO users (email, password_hash) VALUES (%s, %s)", (request.email, hashed_password.decode('utf-8')))
+        cursor.execute("INSERT INTO users (email, password_hash) VALUES (%s, %s)", (email, hashed_password.decode('utf-8')))
         
         conn.commit()
         user_id = cursor.lastrowid
@@ -663,11 +703,15 @@ async def register(request: RegisterRequest):
 
         conn.commit()
         return {"status": "success", "user_id": user_id, "message": "User registered securely"}
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
+        if getattr(err, 'errno', 0) == 1062 or 'duplicate' in str(err).lower():
+            raise HTTPException(status_code=409, detail="This email address is already registered. Please log in to your account.")
         raise HTTPException(status_code=400, detail=f"Database error: {err}")
     finally:
-        if 'cursor' in locals(): cursor.close()
-        if 'conn' in locals(): conn.close()
+        if cursor: cursor.close()
+        if conn: conn.close()
 
 @app.post("/api/login")
 async def login(request: LoginRequest):

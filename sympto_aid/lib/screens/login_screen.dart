@@ -691,7 +691,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: ElevatedButton(
                         onPressed: _isLoading ? null : _login,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0052CC), // Rich Blue
+                          backgroundColor: const Color(0xFF0052CC),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           elevation: 1,
@@ -706,7 +706,14 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 24),
               TextButton(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const RegisterScreen())),
+                onPressed: () async {
+                  final returnedEmail = await Navigator.push<String>(context, MaterialPageRoute(builder: (context) => const RegisterScreen()));
+                  if (returnedEmail != null && returnedEmail.isNotEmpty && mounted) {
+                    setState(() {
+                      _emailController.text = returnedEmail;
+                    });
+                  }
+                },
                 child: const Text('New User? Create an account here.', style: TextStyle(color: Color(0xFF0052CC), fontWeight: FontWeight.w600)),
               )
             ],
