@@ -612,7 +612,8 @@ async def send_admin_email_code(email: str, code: str, title: str, subtitle: str
 
 @app.post("/api/verify-code")
 async def verify_code(request: VerifyOTPRequest):
-    data = otp_store.get(request.email)
+    email = request.email.strip().lower()
+    data = otp_store.get(email)
     if not data:
         raise HTTPException(status_code=400, detail="No verification code found or already verified.")
     if time.time() > data["expires_at"]:
@@ -620,7 +621,8 @@ async def verify_code(request: VerifyOTPRequest):
     if data["code"] != request.code:
         raise HTTPException(status_code=400, detail="Invalid verification code.")
     
-    del otp_store[request.email]
+    if email in otp_store:
+        del otp_store[email]
     return {"status": "success", "message": "Email verified."}
 
 @app.post("/api/request-password-reset")
@@ -715,10 +717,13 @@ async def register(request: RegisterRequest):
 
 @app.post("/api/login")
 async def login(request: LoginRequest):
+    email = request.email.strip().lower()
+    conn = None
+    cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, password_hash, pin_hash, account_status, deletion_scheduled_at FROM users WHERE email = %s", (request.email,))
+        cursor.execute("SELECT id, password_hash, pin_hash, account_status, deletion_scheduled_at FROM users WHERE email = %s", (email,))
         user = cursor.fetchone()
         
         if user:
@@ -770,12 +775,12 @@ async def login(request: LoginRequest):
                                 "requires_2fa": False
                             }
                         else:
-                            # New / Different device: trigger 6-digit email OTP
-                            await send_verification_code(EmailRequest(email=request.email))
+                            # New / Different device: trigger 6-digit email OTP (bypass existing email check)
+                            await send_verification_code(EmailRequest(email=email), check_existing=False)
                             return {
                                 "status": "requires_2fa",
                                 "user_id": user["id"],
-                                "email": request.email,
+                                "email": email,
                                 "has_pin": has_pin,
                                 "message": "New device detected. A verification code has been sent to your email."
                             }
@@ -785,25 +790,30 @@ async def login(request: LoginRequest):
                 pass 
             
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
-        if 'cursor' in locals(): cursor.close()
-        if 'conn' in locals(): conn.close()
+        if cursor: cursor.close()
+        if conn: conn.close()
 
 @app.post("/api/login/verify-2fa")
 async def verify_2fa_login(request: Verify2FALoginRequest):
     """Verify the 6-digit OTP sent to email for a new device login and save device as trusted."""
-    otp_data = otp_store.get(request.email)
+    email = request.email.strip().lower()
+    otp_data = otp_store.get(email)
     if not otp_data or time.time() > otp_data["expires_at"]:
         raise HTTPException(status_code=400, detail="Verification code expired or not found.")
     if otp_data["code"] != request.code:
         raise HTTPException(status_code=400, detail="Invalid verification code.")
 
+    conn = None
+    cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, pin_hash FROM users WHERE email = %s", (request.email,))
+        cursor.execute("SELECT id, pin_hash FROM users WHERE email = %s", (email,))
         user = cursor.fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="User account not found.")
@@ -817,7 +827,8 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
         conn.commit()
 
         # Clear OTP
-        del otp_store[request.email]
+        if email in otp_store:
+            del otp_store[email]
 
         has_pin = user["pin_hash"] is not None and user["pin_hash"] != ""
         return {
@@ -826,11 +837,13 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
             "message": "Device verified and trusted successfully.",
             "has_pin": has_pin
         }
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
-        if 'cursor' in locals(): cursor.close()
-        if 'conn' in locals(): conn.close()
+        if cursor: cursor.close()
+        if conn: conn.close()
 
 # --- PASSWORD VERIFICATION & CHANGE ENDPOINTS ---
 @app.post("/api/verify-current-password")
