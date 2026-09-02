@@ -673,6 +673,9 @@ async def reset_forgotten_password(request: ForgotPasswordResetRequest):
 @app.post("/api/register")
 async def register(request: RegisterRequest):
     email = request.email.strip().lower()
+    raw_pw = request.password.strip() if request.password else ""
+    if not raw_pw:
+        raise HTTPException(status_code=400, detail="Password cannot be empty.")
     conn = None
     cursor = None
     try:
@@ -687,7 +690,7 @@ async def register(request: RegisterRequest):
                 detail="This email address is already registered. Please log in to your account."
             )
 
-        hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt())
+        hashed_password = bcrypt.hashpw(raw_pw.encode('utf-8'), bcrypt.gensalt())
         cursor.execute("INSERT INTO users (email, password_hash) VALUES (%s, %s)", (email, hashed_password.decode('utf-8')))
         
         conn.commit()
@@ -718,6 +721,7 @@ async def register(request: RegisterRequest):
 @app.post("/api/login")
 async def login(request: LoginRequest):
     email = request.email.strip().lower()
+    raw_pw = request.password or ""
     conn = None
     cursor = None
     try:
@@ -726,9 +730,14 @@ async def login(request: LoginRequest):
         cursor.execute("SELECT id, password_hash, pin_hash, account_status, deletion_scheduled_at FROM users WHERE email = %s", (email,))
         user = cursor.fetchone()
         
-        if user:
+        if user and user.get("password_hash"):
             try:
-                if bcrypt.checkpw(request.password.encode('utf-8'), user["password_hash"].encode('utf-8')):
+                stored_hash = user["password_hash"].encode('utf-8')
+                pw_matches = (
+                    bcrypt.checkpw(raw_pw.encode('utf-8'), stored_hash) or
+                    bcrypt.checkpw(raw_pw.strip().encode('utf-8'), stored_hash)
+                )
+                if pw_matches:
                     status = user.get("account_status") or "ACTIVE"
                     scheduled_at = user.get("deletion_scheduled_at")
                     
