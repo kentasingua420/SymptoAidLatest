@@ -7,6 +7,7 @@ import 'package:intl_phone_field/intl_phone_field.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
 import 'pin_screen.dart';
+import 'verification_success_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -503,14 +504,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
         if (!mounted) return;
         Navigator.pop(context); 
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Account Verified & Created!')));
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (context) => PinScreen(
-              mode: 'setup',
+            builder: (context) => VerificationSuccessScreen(
               userId: data['user_id'],
-              requireTermsAcceptance: true,
             ),
           ),
         );
