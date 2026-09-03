@@ -725,11 +725,15 @@ Version: 1.0''';
         final data = jsonDecode(response.body);
         _lockoutLevel = (_lockoutLevel < 3) ? _lockoutLevel + 1 : 3;
         await prefs.setInt('${keyPrefix}_lockout_level', _lockoutLevel);
-        int lockoutSecs = 300;
-        if (_lockoutLevel == 2) {
-          lockoutSecs = 900;
-        } else if (_lockoutLevel >= 3) {
-          lockoutSecs = 1800; // Capped at 30 minutes
+        int lockoutSecs = (data['lockout_seconds'] is num) ? (data['lockout_seconds'] as num).toInt() : 0;
+        if (lockoutSecs <= 0) {
+          if (_lockoutLevel == 2) {
+            lockoutSecs = 900;
+          } else if (_lockoutLevel >= 3) {
+            lockoutSecs = 1800; // Capped at 30 minutes
+          } else {
+            lockoutSecs = 300;
+          }
         }
         final lockUntil = DateTime.now().millisecondsSinceEpoch + (lockoutSecs * 1000);
         await prefs.setInt('${keyPrefix}_lockout_until', lockUntil);

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from fpdf import FPDF
 from dotenv import load_dotenv 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import shutil
 import uuid
@@ -742,9 +742,12 @@ async def login(request: LoginRequest):
     if lock_info and lock_info.get("locked_until", 0) > now:
         remaining = int(lock_info["locked_until"] - now)
         minutes = max(1, (remaining + 59) // 60)
-        raise HTTPException(
+        return JSONResponse(
             status_code=429,
-            detail=f"Too many failed login attempts. Account locked. Please try again in {minutes} minute(s)."
+            content={
+                "detail": f"Too many failed login attempts. Account locked. Please try again in {minutes} minute(s).",
+                "lockout_seconds": remaining
+            }
         )
 
     conn = None
@@ -844,9 +847,12 @@ async def login(request: LoginRequest):
             entry["locked_until"] = now + duration
             entry["attempts"] = 0
             minutes = duration // 60
-            raise HTTPException(
+            return JSONResponse(
                 status_code=429,
-                detail=f"Too many failed attempts. You have been locked out for {minutes} minutes."
+                content={
+                    "detail": f"Too many failed attempts. You have been locked out for {minutes} minutes.",
+                    "lockout_seconds": duration
+                }
             )
         else:
             attempts_left = 5 - entry["attempts"]
@@ -1076,9 +1082,12 @@ async def verify_pin(request: PinRequest):
     if lock_info and lock_info.get("locked_until", 0) > now:
         remaining = int(lock_info["locked_until"] - now)
         minutes = max(1, (remaining + 59) // 60)
-        raise HTTPException(
+        return JSONResponse(
             status_code=429,
-            detail=f"Too many failed PIN attempts. Locked out. Please try again in {minutes} minute(s)."
+            content={
+                "detail": f"Too many failed PIN attempts. Locked out. Please try again in {minutes} minute(s).",
+                "lockout_seconds": remaining
+            }
         )
 
     try:
@@ -1110,9 +1119,12 @@ async def verify_pin(request: PinRequest):
             entry["locked_until"] = now + duration
             entry["attempts"] = 0
             minutes = duration // 60
-            raise HTTPException(
+            return JSONResponse(
                 status_code=429,
-                detail=f"Too many failed PIN attempts. You have been locked out for {minutes} minutes."
+                content={
+                    "detail": f"Too many failed PIN attempts. You have been locked out for {minutes} minutes.",
+                    "lockout_seconds": duration
+                }
             )
         else:
             attempts_left = 3 - entry["attempts"]
