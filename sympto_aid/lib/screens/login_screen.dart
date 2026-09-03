@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
-import 'dashboard_screen.dart';
 import 'register_screen.dart';
 import 'pin_screen.dart';
 
@@ -21,7 +21,88 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _isPasswordVisible = false;
 
+  // Progressive Lockout (5 attempts -> 5m, 15m, 30m)
+  bool _isLocked = false;
+  int _lockSecondsLeft = 0;
+  Timer? _lockoutTimer;
+  int _failedAttempts = 0;
+  int _lockoutLevel = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkExistingLockout();
+  }
+
+  @override
+  void dispose() {
+    _lockoutTimer?.cancel();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkExistingLockout() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lockoutUntil = prefs.getInt('login_lockout_until') ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _failedAttempts = prefs.getInt('login_failed_attempts') ?? 0;
+    _lockoutLevel = prefs.getInt('login_lockout_level') ?? 0;
+
+    if (lockoutUntil > now) {
+      final remaining = ((lockoutUntil - now) / 1000).ceil();
+      _startLockoutCountdown(remaining);
+    } else if (lockoutUntil > 0) {
+      await prefs.remove('login_lockout_until');
+      _failedAttempts = 0;
+      await prefs.setInt('login_failed_attempts', 0);
+      if (mounted) setState(() => _isLocked = false);
+    }
+  }
+
+  void _startLockoutCountdown(int seconds) {
+    _lockoutTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _isLocked = true;
+      _lockSecondsLeft = seconds;
+    });
+
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_lockSecondsLeft <= 1) {
+        timer.cancel();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('login_lockout_until');
+        await prefs.setInt('login_failed_attempts', 0);
+        setState(() {
+          _isLocked = false;
+          _lockSecondsLeft = 0;
+          _failedAttempts = 0;
+        });
+      } else {
+        setState(() {
+          _lockSecondsLeft--;
+        });
+      }
+    });
+  }
+
+  String _formatLockoutTime(int totalSeconds) {
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
   Future<void> _login() async {
+    if (_isLocked) {
+      _showError('Account locked. Please wait ${_formatLockoutTime(_lockSecondsLeft)} before trying again.');
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -42,6 +123,16 @@ class _LoginScreenState extends State<LoginScreen> {
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 200) {
+        // Successful authentication: clear all lockout counters
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('login_failed_attempts');
+        await prefs.remove('login_lockout_level');
+        await prefs.remove('login_lockout_until');
+        _failedAttempts = 0;
+        _lockoutLevel = 0;
+        _isLocked = false;
+        _lockoutTimer?.cancel();
+
         final String status = data['status'] ?? '';
         final int userId = data['user_id'] ?? 0;
 
@@ -127,8 +218,46 @@ class _LoginScreenState extends State<LoginScreen> {
         }
 
         await _completeLogin(userId, data['has_pin'] ?? false);
+      } else if (response.statusCode == 429) {
+        // Backend active lockout triggered
+        final prefs = await SharedPreferences.getInstance();
+        _lockoutLevel = (_lockoutLevel < 3) ? _lockoutLevel + 1 : 3;
+        await prefs.setInt('login_lockout_level', _lockoutLevel);
+        int lockoutSecs = 300;
+        if (_lockoutLevel == 2) {
+          lockoutSecs = 900;
+        } else if (_lockoutLevel >= 3) {
+          lockoutSecs = 1800; // Capped at 30 minutes
+        }
+        final lockUntil = DateTime.now().millisecondsSinceEpoch + (lockoutSecs * 1000);
+        await prefs.setInt('login_lockout_until', lockUntil);
+        await prefs.setInt('login_failed_attempts', 0);
+        _startLockoutCountdown(lockoutSecs);
+        _showError(data['detail'] ?? 'Too many failed attempts. Locked out for ${lockoutSecs ~/ 60} minutes.');
       } else {
-        _showError(data['detail'] ?? 'Login failed');
+        // Incorrect password or invalid credentials
+        final prefs = await SharedPreferences.getInstance();
+        _failedAttempts++;
+        await prefs.setInt('login_failed_attempts', _failedAttempts);
+
+        if (_failedAttempts >= 5) {
+          _lockoutLevel = (_lockoutLevel < 3) ? _lockoutLevel + 1 : 3;
+          await prefs.setInt('login_lockout_level', _lockoutLevel);
+          int lockoutSecs = 300; // Level 1 = 5m
+          if (_lockoutLevel == 2) {
+            lockoutSecs = 900;  // Level 2 = 15m
+          } else if (_lockoutLevel >= 3) {
+            lockoutSecs = 1800; // Level 3+ = 30m (stays at 30m)
+          }
+          final lockUntil = DateTime.now().millisecondsSinceEpoch + (lockoutSecs * 1000);
+          await prefs.setInt('login_lockout_until', lockUntil);
+          await prefs.setInt('login_failed_attempts', 0);
+          _startLockoutCountdown(lockoutSecs);
+          _showError('Too many failed attempts. You are locked out for ${lockoutSecs ~/ 60} minutes.');
+        } else {
+          final attemptsLeft = 5 - _failedAttempts;
+          _showError('Incorrect credentials. $attemptsLeft attempt(s) remaining before lockout.');
+        }
       }
     } catch (e) {
       _showError('Cannot connect to server. Ensure the backend is running.');
@@ -662,6 +791,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 20),
                     TextField(
                       controller: _passwordController,
+                      readOnly: _isLocked,
                       decoration: InputDecoration(
                         labelText: 'Password',
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -684,21 +814,56 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: const Text('Forgot Password?', style: TextStyle(color: Color(0xFF0052CC), fontWeight: FontWeight.w700)),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
+
+                    // Active Lockout Indicator Card
+                    if (_isLocked) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_clock_rounded, color: Color(0xFFDC2626), size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Too many failed attempts.\nTry again in ${_formatLockoutTime(_lockSecondsLeft)}',
+                                style: const TextStyle(
+                                  color: Color(0xFF991B1B),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
                     SizedBox(
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: _isLoading ? null : _login,
+                        onPressed: (_isLoading || _isLocked) ? null : _login,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0052CC),
+                          backgroundColor: _isLocked ? Colors.grey.shade400 : const Color(0xFF0052CC),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          elevation: 1,
+                          elevation: _isLocked ? 0 : 1,
                         ),
-                        child: _isLoading 
-                          ? const CircularProgressIndicator(color: Colors.white) 
-                          : const Text('Login', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        child: _isLoading
+                            ? const CircularProgressIndicator(color: Colors.white)
+                            : Text(
+                                _isLocked ? 'Locked (${_formatLockoutTime(_lockSecondsLeft)})' : 'Login',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
                       ),
                     ),
                   ],

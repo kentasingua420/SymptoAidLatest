@@ -31,8 +31,10 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
   bool _isConfirming = false;
   bool _isLoading = false;
   int _wrongAttempts = 0;
+  int _lockoutLevel = 0;
   bool _isLocked = false;
   int _lockSecondsLeft = 0;
+  Timer? _lockoutTimer;
 
   late AnimationController _shakeController;
   late Animation<double> _shakeAnimation;
@@ -45,6 +47,7 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     super.initState();
     if (widget.mode == 'verify') {
       _clearIncompleteSession();
+      _checkExistingPinLockout();
     }
     _shakeController = AnimationController(
       vsync: this,
@@ -57,8 +60,67 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
 
   @override
   void dispose() {
+    _lockoutTimer?.cancel();
     _shakeController.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkExistingPinLockout() async {
+    final prefs = await SharedPreferences.getInstance();
+    final keyPrefix = 'pin_${widget.userId}';
+    final lockoutUntil = prefs.getInt('${keyPrefix}_lockout_until') ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _wrongAttempts = prefs.getInt('${keyPrefix}_failed_attempts') ?? 0;
+    _lockoutLevel = prefs.getInt('${keyPrefix}_lockout_level') ?? 0;
+
+    if (lockoutUntil > now) {
+      final remaining = ((lockoutUntil - now) / 1000).ceil();
+      _startLockoutCountdown(remaining);
+    } else if (lockoutUntil > 0) {
+      await prefs.remove('${keyPrefix}_lockout_until');
+      _wrongAttempts = 0;
+      await prefs.setInt('${keyPrefix}_failed_attempts', 0);
+      if (mounted) setState(() => _isLocked = false);
+    }
+  }
+
+  void _startLockoutCountdown(int seconds) {
+    _lockoutTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _isLocked = true;
+      _lockSecondsLeft = seconds;
+    });
+
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_lockSecondsLeft <= 1) {
+        timer.cancel();
+        final prefs = await SharedPreferences.getInstance();
+        final keyPrefix = 'pin_${widget.userId}';
+        await prefs.remove('${keyPrefix}_lockout_until');
+        await prefs.setInt('${keyPrefix}_failed_attempts', 0);
+        setState(() {
+          _isLocked = false;
+          _lockSecondsLeft = 0;
+          _wrongAttempts = 0;
+          _pin = '';
+        });
+      } else {
+        setState(() {
+          _lockSecondsLeft--;
+        });
+      }
+    });
+  }
+
+  String _formatLockoutTime(int totalSeconds) {
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
   void _onDigit(String digit) {
@@ -633,6 +695,7 @@ Version: 1.0''';
   }
 
   Future<void> _verifyPin() async {
+    if (_isLocked) return;
     setState(() => _isLoading = true);
     try {
       final response = await http.post(
@@ -640,30 +703,79 @@ Version: 1.0''';
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'user_id': widget.userId, 'pin': _pin}),
       );
+
+      final prefs = await SharedPreferences.getInstance();
+      final keyPrefix = 'pin_${widget.userId}';
+
       if (response.statusCode == 200) {
+        // Success: clear lockout counters and attempt records
+        await prefs.remove('${keyPrefix}_failed_attempts');
+        await prefs.remove('${keyPrefix}_lockout_level');
+        await prefs.remove('${keyPrefix}_lockout_until');
+        _wrongAttempts = 0;
+        _lockoutLevel = 0;
+        _isLocked = false;
+        _lockoutTimer?.cancel();
+
         if (!mounted) return;
         await _completePinAuthentication();
         if (!mounted) return;
         await _proceedAfterAuth();
-      } else {
-        _wrongAttempts++;
+      } else if (response.statusCode == 429) {
+        final data = jsonDecode(response.body);
+        _lockoutLevel = (_lockoutLevel < 3) ? _lockoutLevel + 1 : 3;
+        await prefs.setInt('${keyPrefix}_lockout_level', _lockoutLevel);
+        int lockoutSecs = 300;
+        if (_lockoutLevel == 2) {
+          lockoutSecs = 900;
+        } else if (_lockoutLevel >= 3) {
+          lockoutSecs = 1800; // Capped at 30 minutes
+        }
+        final lockUntil = DateTime.now().millisecondsSinceEpoch + (lockoutSecs * 1000);
+        await prefs.setInt('${keyPrefix}_lockout_until', lockUntil);
+        await prefs.setInt('${keyPrefix}_failed_attempts', 0);
         _triggerShake();
         setState(() => _pin = '');
-        if (_wrongAttempts >= 5) {
-          _startLockout();
-        } else if (_wrongAttempts >= 3) {
+        _startLockoutCountdown(lockoutSecs);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(data['detail'] ?? 'Too many attempts. Locked out for ${lockoutSecs ~/ 60} minutes.'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ));
+        }
+      } else {
+        _wrongAttempts++;
+        await prefs.setInt('${keyPrefix}_failed_attempts', _wrongAttempts);
+        _triggerShake();
+        setState(() => _pin = '');
+
+        if (_wrongAttempts >= 3) {
+          _lockoutLevel = (_lockoutLevel < 3) ? _lockoutLevel + 1 : 3;
+          await prefs.setInt('${keyPrefix}_lockout_level', _lockoutLevel);
+          int lockoutSecs = 300; // Level 1 = 5m
+          if (_lockoutLevel == 2) {
+            lockoutSecs = 900;  // Level 2 = 15m
+          } else if (_lockoutLevel >= 3) {
+            lockoutSecs = 1800; // Level 3+ = 30m (stays at 30m)
+          }
+          final lockUntil = DateTime.now().millisecondsSinceEpoch + (lockoutSecs * 1000);
+          await prefs.setInt('${keyPrefix}_lockout_until', lockUntil);
+          await prefs.setInt('${keyPrefix}_failed_attempts', 0);
+          _startLockoutCountdown(lockoutSecs);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('Incorrect PIN. ${5 - _wrongAttempts} attempt(s) left before lockout.'),
-              backgroundColor: Colors.orange,
+              content: Text('Too many failed attempts. Locked out for ${lockoutSecs ~/ 60} minutes.'),
+              backgroundColor: Colors.red,
               behavior: SnackBarBehavior.floating,
             ));
           }
         } else {
+          final attemptsLeft = 3 - _wrongAttempts;
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('Incorrect PIN. Please try again.'),
-              backgroundColor: Colors.red,
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('Incorrect PIN. $attemptsLeft attempt(s) left before lockout.'),
+              backgroundColor: attemptsLeft == 1 ? Colors.orange : Colors.red,
               behavior: SnackBarBehavior.floating,
             ));
           }
@@ -675,20 +787,6 @@ Version: 1.0''';
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  void _startLockout() {
-    setState(() { _isLocked = true; _lockSecondsLeft = 30; });
-    Future.doWhile(() async {
-      await Future.delayed(const Duration(seconds: 1));
-      if (!mounted) return false;
-      setState(() => _lockSecondsLeft--);
-      if (_lockSecondsLeft <= 0) {
-        setState(() { _isLocked = false; _wrongAttempts = 0; _pin = ''; });
-        return false;
-      }
-      return true;
-    });
   }
 
   void _triggerShake() {
@@ -756,7 +854,7 @@ Version: 1.0''';
               const SizedBox(height: 10),
               Text(
                 _isLocked
-                    ? 'Too many attempts. Try again in $_lockSecondsLeft seconds.'
+                    ? 'Too many failed attempts. Try again in ${_formatLockoutTime(_lockSecondsLeft)}'
                     : _subtitle,
                 textAlign: TextAlign.center,
                 style: TextStyle(

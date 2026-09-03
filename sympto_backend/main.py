@@ -303,6 +303,19 @@ otp_store = {}
 admin_otp_store = {}
 admin_sessions = {}
 
+# Progressive Lockout Trackers (Email / UserId -> {attempts, level, locked_until})
+login_lockouts = {}
+pin_lockouts = {}
+
+def get_progressive_lockout_seconds(level: int) -> int:
+    """Progressive lockout escalation: Level 1 = 5m, Level 2 = 15m, Level 3+ = 30m."""
+    if level <= 1:
+        return 300   # 5 minutes
+    elif level == 2:
+        return 900   # 15 minutes
+    else:
+        return 1800  # 30 minutes
+
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -722,6 +735,18 @@ async def register(request: RegisterRequest):
 async def login(request: LoginRequest):
     email = request.email.strip().lower()
     raw_pw = request.password or ""
+    now = time.time()
+
+    # 1. Check if email is under active lockout
+    lock_info = login_lockouts.get(email)
+    if lock_info and lock_info.get("locked_until", 0) > now:
+        remaining = int(lock_info["locked_until"] - now)
+        minutes = max(1, (remaining + 59) // 60)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed login attempts. Account locked. Please try again in {minutes} minute(s)."
+        )
+
     conn = None
     cursor = None
     try:
@@ -738,6 +763,10 @@ async def login(request: LoginRequest):
                     bcrypt.checkpw(raw_pw.strip().encode('utf-8'), stored_hash)
                 )
                 if pw_matches:
+                    # Successful login: reset failed attempts and lockout level
+                    if email in login_lockouts:
+                        del login_lockouts[email]
+
                     status = user.get("account_status") or "ACTIVE"
                     scheduled_at = user.get("deletion_scheduled_at")
                     
@@ -798,7 +827,33 @@ async def login(request: LoginRequest):
             except ValueError:
                 pass 
             
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        # Record failed attempt for progressive lockout (5 failures -> 5m, 15m, 30m)
+        if email not in login_lockouts:
+            login_lockouts[email] = {"attempts": 0, "level": 0, "locked_until": 0}
+
+        entry = login_lockouts[email]
+        if entry["locked_until"] > 0 and entry["locked_until"] <= now:
+            entry["attempts"] = 0
+            entry["locked_until"] = 0
+
+        entry["attempts"] += 1
+
+        if entry["attempts"] >= 5:
+            entry["level"] = entry["level"] + 1 if entry["level"] < 3 else 3
+            duration = get_progressive_lockout_seconds(entry["level"])
+            entry["locked_until"] = now + duration
+            entry["attempts"] = 0
+            minutes = duration // 60
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed attempts. You have been locked out for {minutes} minutes."
+            )
+        else:
+            attempts_left = 5 - entry["attempts"]
+            raise HTTPException(
+                status_code=401,
+                detail=f"Invalid credentials. {attempts_left} attempt(s) remaining before lockout."
+            )
     except HTTPException:
         raise
     except mysql.connector.Error as err:
@@ -1012,16 +1067,61 @@ async def set_pin(request: PinRequest):
 
 @app.post("/api/pin/verify")
 async def verify_pin(request: PinRequest):
-    """Verify the user's PIN."""
+    """Verify the user's PIN with progressive lockout (3 attempts -> 5m, 15m, 30m)."""
+    now = time.time()
+    user_id = request.user_id
+
+    # 1. Check if user is currently locked out from PIN entry
+    lock_info = pin_lockouts.get(user_id)
+    if lock_info and lock_info.get("locked_until", 0) > now:
+        remaining = int(lock_info["locked_until"] - now)
+        minutes = max(1, (remaining + 59) // 60)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed PIN attempts. Locked out. Please try again in {minutes} minute(s)."
+        )
+
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT pin_hash FROM users WHERE id = %s", (request.user_id,))
+        cursor.execute("SELECT pin_hash FROM users WHERE id = %s", (user_id,))
         user = cursor.fetchone()
         if user and user['pin_hash']:
             if bcrypt.checkpw(request.pin.encode('utf-8'), user['pin_hash'].encode('utf-8')):
+                # Success: clear failed attempts and lockout level
+                if user_id in pin_lockouts:
+                    del pin_lockouts[user_id]
                 return {"status": "success", "message": "PIN correct"}
-        raise HTTPException(status_code=401, detail="Incorrect PIN")
+        
+        # Record failed attempt (3 failures -> 5m, 15m, 30m)
+        if user_id not in pin_lockouts:
+            pin_lockouts[user_id] = {"attempts": 0, "level": 0, "locked_until": 0}
+
+        entry = pin_lockouts[user_id]
+        if entry["locked_until"] > 0 and entry["locked_until"] <= now:
+            entry["attempts"] = 0
+            entry["locked_until"] = 0
+
+        entry["attempts"] += 1
+
+        if entry["attempts"] >= 3:
+            entry["level"] = entry["level"] + 1 if entry["level"] < 3 else 3
+            duration = get_progressive_lockout_seconds(entry["level"])
+            entry["locked_until"] = now + duration
+            entry["attempts"] = 0
+            minutes = duration // 60
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed PIN attempts. You have been locked out for {minutes} minutes."
+            )
+        else:
+            attempts_left = 3 - entry["attempts"]
+            raise HTTPException(
+                status_code=401,
+                detail=f"Incorrect PIN. {attempts_left} attempt(s) remaining before lockout."
+            )
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
