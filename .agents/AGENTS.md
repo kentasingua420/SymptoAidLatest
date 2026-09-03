@@ -57,3 +57,18 @@
 - **Gemini Model Routing:** In `ai_engine.py`, `models_to_try` MUST use valid Gemini flash model names (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-flash`). Never use placeholder or 404-prone model names.
 - **Detailed Reference:** See `.agents/AI_CHAT_STREAMING_FIX.md` for full troubleshooting instructions.
 
+## APK Release & Website Download Deployment Rule
+
+**CRITICAL: Whenever rebuilding the Flutter APK for production, you MUST sync the output binary to `sympto_backend/downloads/SymptoAid.apk`.**
+
+- The landing website (`https://symptoaid.onrender.com`) serves the mobile app APK directly from `sympto_backend/downloads/SymptoAid.apk`.
+- If you only run `flutter build apk --release`, the new binary stays isolated in `sympto_aid/build/app/outputs/flutter-apk/app-release.apk`, and the website will continue serving the outdated APK from yesterday.
+- **Mandatory 4-Step Release Workflow:**
+  1. Bump `version` in `sympto_aid/pubspec.yaml` (e.g. `version: 1.0.2+3`).
+  2. Run `flutter build apk --release` in `sympto_aid`.
+  3. Copy the compiled APK to the backend downloads folder:
+     `Copy-Item -Path "sympto_aid\build\app\outputs\flutter-apk\app-release.apk" -Destination "sympto_backend\downloads\SymptoAid.apk" -Force`
+  4. Commit & push `sympto_backend/downloads/SymptoAid.apk` and `pubspec.yaml` to GitHub so Render automatically deploys the updated APK.
+- **Detailed Reference:** See `.agents/APK_DEPLOYMENT_GUIDE.md` for full troubleshooting steps.
+
+
