@@ -11,6 +11,10 @@ class AppUpdateService {
   static bool _isChecking = false;
   static bool _hasPromptedThisSession = false;
 
+  /// Notifier storing details of an available update for UI components (e.g. Dashboard banner).
+  static final ValueNotifier<Map<String, dynamic>?> availableUpdateNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+
   /// Check server for available updates.
   /// Set [silent] = true for background checks on app launch.
   /// Set [silent] = false when user taps "Check for Updates" manually.
@@ -19,7 +23,6 @@ class AppUpdateService {
     bool silent = true,
   }) async {
     if (_isChecking) return;
-    if (silent && _hasPromptedThisSession) return;
 
     _isChecking = true;
 
@@ -38,18 +41,31 @@ class AppUpdateService {
             data['release_notes'] ?? 'General performance and security improvements.';
 
         if (serverVersionCode > currentAppVersionCode) {
-          _hasPromptedThisSession = true;
-          if (context.mounted) {
-            _showUpdateDialog(
-              context,
-              versionName: serverVersionName,
-              versionCode: serverVersionCode,
-              downloadPath: downloadPath,
-              releaseNotes: releaseNotes,
-              forceUpdate: forceUpdate,
-            );
+          final updateMap = {
+            'version_name': serverVersionName,
+            'version_code': serverVersionCode,
+            'download_path': downloadPath,
+            'release_notes': releaseNotes,
+            'force_update': forceUpdate,
+          };
+          availableUpdateNotifier.value = updateMap;
+
+          // Only show popup modal if not yet shown this session, or if manually triggered
+          if (!silent || !_hasPromptedThisSession) {
+            _hasPromptedThisSession = true;
+            if (context.mounted) {
+              _showUpdateDialog(
+                context,
+                versionName: serverVersionName,
+                versionCode: serverVersionCode,
+                downloadPath: downloadPath,
+                releaseNotes: releaseNotes,
+                forceUpdate: forceUpdate,
+              );
+            }
           }
         } else {
+          availableUpdateNotifier.value = null;
           if (!silent && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -86,6 +102,20 @@ class AppUpdateService {
     } finally {
       _isChecking = false;
     }
+  }
+
+  /// Open the update dialog for the currently available update.
+  static void promptAvailableUpdate(BuildContext context) {
+    final info = availableUpdateNotifier.value;
+    if (info == null) return;
+    _showUpdateDialog(
+      context,
+      versionName: info['version_name'] ?? '',
+      versionCode: info['version_code'] ?? 0,
+      downloadPath: info['download_path'] ?? '/download/app',
+      releaseNotes: info['release_notes'] ?? '',
+      forceUpdate: info['force_update'] ?? false,
+    );
   }
 
   /// Show the Update Dialog

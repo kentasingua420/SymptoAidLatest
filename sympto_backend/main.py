@@ -2680,11 +2680,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.3",
-        "version_code": 4,
+        "version_name": "1.0.4",
+        "version_code": 5,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added long-press deletion in Medical History, clean PDF export filtering, and AI clinical memory retention."
+        "release_notes": "Added Dashboard in-app update prompt & banner, plus medical consultation controls."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---
