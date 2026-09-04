@@ -60,6 +60,16 @@ CREATE TABLE symptom_logs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- TABLE: hidden_symptom_logs (Hides consultations from user view while preserving AI memory)
+CREATE TABLE hidden_symptom_logs (
+    user_id INT NOT NULL,
+    log_id INT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, log_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (log_id) REFERENCES symptom_logs(id) ON DELETE CASCADE
+);
+
 -- TABLE: doctor_prescriptions
 CREATE TABLE doctor_prescriptions (
     prescription_id INT AUTO_INCREMENT PRIMARY KEY,

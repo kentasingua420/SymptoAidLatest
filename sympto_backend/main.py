@@ -1804,19 +1804,53 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
+def _ensure_hidden_logs_table(cursor):
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS hidden_symptom_logs (
+            user_id INT NOT NULL,
+            log_id INT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, log_id)
+        )
+    """)
+
+class HideLogRequest(BaseModel):
+    user_id: int
+
+# --- HIDE INDIVIDUAL CONSULTATION FROM USER VIEW ---
+@app.post("/api/history/hide/{log_id}")
+async def hide_history_log(log_id: int, request: HideLogRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _ensure_hidden_logs_table(cursor)
+        cursor.execute(
+            "INSERT IGNORE INTO hidden_symptom_logs (user_id, log_id) VALUES (%s, %s)",
+            (request.user_id, log_id)
+        )
+        conn.commit()
+        return {"status": "success", "message": "Log removed from user view."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
 # --- HISTORY FETCH ENDPOINT ---
 @app.get("/api/history/{user_id}")
 async def get_history(user_id: int):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
+        _ensure_hidden_logs_table(cursor)
         cursor.execute(
-            """SELECT id, symptoms, ai_response, triage_tier, severity_score, 
-                      otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes, 
-                      created_at 
-               FROM symptom_logs 
-               WHERE user_id = %s 
-               ORDER BY created_at DESC""", 
+            """SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.severity_score, 
+                      sl.otc_medications, sl.foods_to_eat, sl.foods_to_avoid, sl.lifestyle_changes, 
+                      sl.created_at 
+               FROM symptom_logs sl
+               LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
+               WHERE sl.user_id = %s AND hsl.log_id IS NULL
+               ORDER BY sl.created_at DESC""", 
             (user_id,)
         )
         logs = cursor.fetchall()
@@ -2342,8 +2376,15 @@ async def export_medical_report(user_id: int):
         db_profile = cursor.fetchone()
         if db_profile: profile = db_profile
         
-        # 2. Fetch All Historical Logs
-        cursor.execute("SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC", (user_id,))
+        # 2. Fetch All Historical Logs (excluding user-hidden records)
+        _ensure_hidden_logs_table(cursor)
+        cursor.execute("""
+            SELECT sl.symptoms, sl.triage_tier, sl.created_at 
+            FROM symptom_logs sl
+            LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
+            WHERE sl.user_id = %s AND hsl.log_id IS NULL
+            ORDER BY sl.created_at DESC
+        """, (user_id,))
         logs = cursor.fetchall()
         
     except Exception as e:
@@ -2639,11 +2680,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.2",
-        "version_code": 3,
+        "version_name": "1.0.3",
+        "version_code": 4,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added In-App Direct Updates (OTA), progressive lockout security, and system stability improvements."
+        "release_notes": "Added long-press deletion in Medical History, clean PDF export filtering, and AI clinical memory retention."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

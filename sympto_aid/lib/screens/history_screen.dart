@@ -31,13 +31,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     if (userId == null) return;
 
+    final hiddenIds = prefs.getStringList('hidden_history_ids_$userId') ?? [];
+
     try {
       final response = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        final List<dynamic> allLogs = data['history'] ?? [];
+        final filteredLogs = allLogs.where((log) {
+          final idStr = log['id']?.toString() ?? '';
+          return !hiddenIds.contains(idStr);
+        }).toList();
+
         if (mounted) {
           setState(() {
-            _historyLogs = data['history'] ?? [];
+            _historyLogs = filteredLogs;
             _isLoading = false;
           });
         }
@@ -46,6 +54,123 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load history.')));
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteLog(Map<String, dynamic> log, int index) async {
+    final symptom = log['symptoms']?.toString() ?? 'consultation';
+    final logId = log['id'];
+    if (logId == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626), size: 24),
+            ),
+            const SizedBox(width: 12),
+            const Text(
+              'Delete Record',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540)),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Are you sure you want to remove "$symptom" from your Medical History view?',
+              style: const TextStyle(fontSize: 14, color: Colors.black87, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Row(
+                children: const [
+                  Icon(Icons.shield_outlined, color: Color(0xFF16A34A), size: 20),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Your AI health profile and clinical memory will be safely preserved.',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFF15803D), fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w600)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              elevation: 0,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      // Optimistic removal from UI
+      setState(() {
+        _historyLogs.removeAt(index);
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Consultation removed from Medical History.'),
+          backgroundColor: Color(0xFF0A2540),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      // Save locally to SharedPreferences & push to backend
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final int? userId = prefs.getInt('user_id');
+        if (userId != null) {
+          final hiddenIds = prefs.getStringList('hidden_history_ids_$userId') ?? [];
+          final idStr = logId.toString();
+          if (!hiddenIds.contains(idStr)) {
+            hiddenIds.add(idStr);
+            await prefs.setStringList('hidden_history_ids_$userId', hiddenIds);
+          }
+
+          // Backend hide sync
+          await http.post(
+            Uri.parse('$backendUrl/api/history/hide/$logId'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'user_id': userId}),
+          );
+        }
+      } catch (e) {
+        debugPrint('Failed to sync hide log with backend: $e');
       }
     }
   }
@@ -571,91 +696,143 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 16),
-                            padding: const EdgeInsets.all(20),
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(16),
                               boxShadow: [
-                                BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.04),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 4),
+                                )
                               ],
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      log['created_at']?.toString() ?? '',
-                                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.bold),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: _getTierColor(tier).withOpacity(0.1),
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: Text(
-                                        tier,
-                                        style: TextStyle(color: _getTierColor(tier), fontSize: 12, fontWeight: FontWeight.bold),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const Divider(height: 24),
-                                const Text('Reported Symptom:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '"${log['symptoms'] ?? ''}"',
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontStyle: FontStyle.italic),
-                                ),
-                                const SizedBox(height: 16),
-                                const Text('AI Diagnosis:', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                                const SizedBox(height: 4),
-                                Text(
-                                  log['ai_response']?.toString() ?? '',
-                                  style: TextStyle(fontSize: 14, color: Colors.grey.shade800, height: 1.4),
-                                  maxLines: 4,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 14),
-
-                                // View Full Chat Details Button
-                                InkWell(
-                                  onTap: () => _showFullDetailsModal(context, log),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF1F5F9),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: const [
-                                        Icon(Icons.medical_information_outlined, size: 16, color: Color(0xFF0052CC)),
-                                        SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            'View Full Details (OTC, Diet & Lifestyle)',
+                            child: Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(16),
+                                onLongPress: () => _confirmDeleteLog(log, index),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            log['created_at']?.toString() ?? '',
                                             style: TextStyle(
-                                              fontSize: 12.5,
+                                              color: Colors.grey.shade600,
+                                              fontSize: 12,
                                               fontWeight: FontWeight.bold,
-                                              color: Color(0xFF0052CC),
                                             ),
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                decoration: BoxDecoration(
+                                                  color: _getTierColor(tier).withOpacity(0.1),
+                                                  borderRadius: BorderRadius.circular(20),
+                                                ),
+                                                child: Text(
+                                                  tier,
+                                                  style: TextStyle(
+                                                    color: _getTierColor(tier),
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              GestureDetector(
+                                                onTap: () => _confirmDeleteLog(log, index),
+                                                child: Container(
+                                                  padding: const EdgeInsets.all(4),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.grey.shade100,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  child: const Icon(
+                                                    Icons.delete_outline_rounded,
+                                                    size: 16,
+                                                    color: Color(0xFF94A3B8),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      const Divider(height: 24),
+                                      const Text('Reported Symptom:', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '"${log['symptoms'] ?? ''}"',
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF0A2540),
+                                          fontStyle: FontStyle.italic,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      const Text('AI Diagnosis:', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        log['ai_response']?.toString() ?? '',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.grey.shade800,
+                                          height: 1.4,
+                                        ),
+                                        maxLines: 4,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 14),
+
+                                      // View Full Chat Details Button
+                                      InkWell(
+                                        onTap: () => _showFullDetailsModal(context, log),
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: const [
+                                              Icon(Icons.medical_information_outlined, size: 16, color: Color(0xFF0052CC)),
+                                              SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'View Full Details (OTC, Diet & Lifestyle)',
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Color(0xFF0052CC),
+                                                  ),
+                                                  textAlign: TextAlign.center,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              SizedBox(width: 4),
+                                              Icon(Icons.chevron_right, size: 16, color: Color(0xFF0052CC)),
+                                            ],
                                           ),
                                         ),
-                                        SizedBox(width: 4),
-                                        Icon(Icons.chevron_right, size: 16, color: Color(0xFF0052CC)),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
                           );
                         },
