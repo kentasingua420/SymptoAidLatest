@@ -2634,6 +2634,18 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
+# --- IN-APP OTA VERSION CHECK ENDPOINT ---
+@app.get("/api/app-version")
+async def get_app_version():
+    """Returns current release version details for mobile in-app updates."""
+    return {
+        "version_name": "1.0.2",
+        "version_code": 3,
+        "download_url": "/download/app",
+        "force_update": False,
+        "release_notes": "Added In-App Direct Updates (OTA), progressive lockout security, and system stability improvements."
+    }
+
 # --- APK DOWNLOAD ENDPOINT ---
 @app.get("/download/app")
 async def download_apk():

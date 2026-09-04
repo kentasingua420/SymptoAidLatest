@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 import '../constants.dart';
+import '../services/app_update_service.dart';
 import 'login_screen.dart';
 import 'pin_screen.dart';
 import 'onboarding_screen.dart';
@@ -1684,6 +1685,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.person_remove_outlined,
               onTap: _showDeleteAccountDialog,
               isDestructive: true,
+            ),
+            const SizedBox(height: 32),
+
+            const Text(
+              'About & Updates',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0A2540),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _buildSettingsItem(
+              title: 'Check for Updates',
+              icon: Icons.system_update_rounded,
+              onTap: () {
+                AppUpdateService.checkForUpdate(context, silent: false);
+              },
             ),
           ],
         ),

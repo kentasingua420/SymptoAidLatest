@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
+import '../services/app_update_service.dart';
 import 'register_screen.dart';
 import 'pin_screen.dart';
 
@@ -32,6 +33,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _checkExistingLockout();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        AppUpdateService.checkForUpdate(context, silent: true);
+      }
+    });
   }
 
   @override
