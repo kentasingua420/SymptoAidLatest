@@ -48,6 +48,11 @@ async def favicon():
         return FileResponse(favicon_path, media_type="image/png")
     raise HTTPException(status_code=404)
 
+@app.get("/api/ping")
+async def ping():
+    """Ultra-lightweight keep-alive endpoint for uptime monitors and app health checks."""
+    return {"status": "ok", "message": "pong"}
+
 # Ensure uploads directory exists
 os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
