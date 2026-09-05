@@ -223,15 +223,89 @@
             <section class="content-area page-content" id="page-ai" style="display: none;">
                 <div class="page-header">
                     <div>
-                        <h1>AI Monitoring & Feedback</h1>
-                        <p>Review the AI's triage accuracy and user satisfaction ratings.</p>
+                        <h1>AI Token &amp; Quota Engine</h1>
+                        <p>Real-time token usage, 5-account rotation pool, and triage accuracy monitoring.</p>
                     </div>
-                    <button class="btn-primary" onclick="fetchAiMonitoring()">
-                        <i class="fa-solid fa-rotate-right"></i> Refresh
-                    </button>
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <span id="aiResetCountdownBadge" style="background:#0284c7; color:#fff; font-weight:700; padding:8px 16px; border-radius:20px; font-size:12px; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(2,132,199,0.25);">
+                            <i class="fa-regular fa-clock fa-spin" style="animation-duration: 6s;"></i> <span id="aiCountdownText">Resets in --:--:--</span>
+                        </span>
+                        <button class="btn-primary" onclick="fetchAiMonitoring()">
+                            <i class="fa-solid fa-rotate-right"></i> Refresh
+                        </button>
+                    </div>
                 </div>
 
+                <!-- AI Master Pool Grid (4 Cards) -->
+                <div class="stats-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 24px;">
+                    <!-- Combined Daily Requests -->
+                    <div class="stat-card" style="flex-direction: column; align-items: flex-start; gap: 8px;">
+                        <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
+                            <div class="stat-label" style="margin:0;">COMBINED DAILY REQUESTS</div>
+                            <span id="statAiRequestsPercent" style="font-size:11px; font-weight:700; color:#0284c7; background:#e0f2fe; padding:2px 8px; border-radius:12px;">0%</span>
+                        </div>
+                        <h3 id="statAiTotalRequests" style="font-size:26px; font-weight:800; margin:4px 0;">-- / 7,500</h3>
+                        <div style="width:100%; height:6px; background:#e2e8f0; border-radius:3px; overflow:hidden;">
+                            <div id="aiRequestsProgressBar" style="width:0%; height:100%; background:#0284c7; transition:width 0.4s ease;"></div>
+                        </div>
+                        <div style="font-size:11px; color:#64748b;">5 accounts combined (1,500/day each)</div>
+                    </div>
+
+                    <!-- Tokens Consumed Today -->
+                    <div class="stat-card" style="flex-direction: column; align-items: flex-start; gap: 8px;">
+                        <div class="stat-label" style="margin:0;">TOKENS CONSUMED TODAY</div>
+                        <h3 id="statAiTotalTokens" style="font-size:26px; font-weight:800; margin:4px 0;">--</h3>
+                        <div style="font-size:11px; color:#64748b; display:flex; gap:12px;">
+                            <span>Prompt: <strong id="statAiPromptTokens" style="color:#0f172a;">--</strong></span>
+                            <span>Reply: <strong id="statAiReplyTokens" style="color:#0f172a;">--</strong></span>
+                        </div>
+                        <div style="font-size:11px; color:#64748b;">5,000,000 TPM limit pool</div>
+                    </div>
+
+                    <!-- System Health & Live RPM -->
+                    <div class="stat-card" style="flex-direction: column; align-items: flex-start; gap: 8px;">
+                        <div class="stat-label" style="margin:0;">SYSTEM STATUS &amp; LOAD</div>
+                        <div style="display:flex; align-items:center; gap:8px; margin:4px 0;">
+                            <span id="statAiStatusBadge" style="background:#dcfce7; color:#16a34a; font-weight:800; font-size:13px; padding:4px 12px; border-radius:16px;">🟢 OPTIMAL</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b;">
+                            Current Traffic: <strong id="statAiRpm" style="color:#0f172a;">0</strong> / 75 RPM
+                        </div>
+                        <div style="font-size:11px; color:#64748b;">Avg Latency: <strong id="statAiAvgLatency">-- ms</strong></div>
+                    </div>
+
+                    <!-- Connected Accounts -->
+                    <div class="stat-card" style="flex-direction: column; align-items: flex-start; gap: 8px;">
+                        <div class="stat-label" style="margin:0;">CONNECTED AI ACCOUNTS</div>
+                        <h3 id="statAiActiveAccounts" style="font-size:26px; font-weight:800; margin:4px 0;">5 / 5 Active</h3>
+                        <div style="font-size:11px; color:#10b981; font-weight:600;">
+                            <i class="fa-solid fa-arrows-rotate"></i> Smart Round-Robin Active
+                        </div>
+                        <div style="font-size:11px; color:#64748b;" id="statAiResetTz">Resets 12:00 AM PT / 3:00 PM PHT</div>
+                    </div>
+                </div>
+
+                <!-- Per-Account Quota Breakdown (5 Accounts) -->
+                <div style="margin-bottom: 24px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <h3 style="font-size:15px; font-weight:700; color:#0f172a;">
+                            <i class="fa-solid fa-layer-group" style="color:#0284c7; margin-right:8px;"></i>Per-Account Quota Breakdown (5 Google Accounts)
+                        </h3>
+                        <span style="font-size:12px; color:#64748b;">Each key has 1,500 daily requests &amp; 15 RPM</span>
+                    </div>
+                    <div id="aiKeysGrid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px;">
+                        <!-- Rendered dynamically by app.js -->
+                    </div>
+                </div>
+
+                <!-- Clinical Feedback Table -->
                 <div class="users-card" style="padding: 24px;">
+                    <div style="margin-bottom: 16px;">
+                        <h3 style="font-size: 15px; font-weight: 700; color: #0f172a;">
+                            <i class="fa-solid fa-heart-pulse" style="color:#10b981; margin-right:8px;"></i>Clinical Feedback &amp; Triage Accuracy
+                        </h3>
+                        <p style="font-size: 12px; color: #64748b; margin-top: 4px;">User satisfaction ratings and doctor/admin annotations on AI diagnoses.</p>
+                    </div>
                     <div style="overflow-x: auto;">
                         <table style="width: 100%; border-collapse: collapse; text-align: left;">
                             <thead>
@@ -351,6 +425,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=22"></script>
+    <script src="app.js?v=23"></script>
 </body>
 </html>

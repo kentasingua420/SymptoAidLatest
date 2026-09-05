@@ -6,7 +6,8 @@ import asyncio
 import tempfile
 import random
 import time
-from datetime import datetime, timedelta
+import calendar
+from datetime import datetime, timedelta, timezone
 from fpdf import FPDF
 from dotenv import load_dotenv 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
@@ -19,7 +20,7 @@ from pydantic import BaseModel
 import mysql.connector
 
 from database import get_db_connection
-from ai_engine import call_gemini_analysis, stream_gemini_analysis
+from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata
 
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv()
@@ -157,11 +158,110 @@ def log_important_user_activity(conn, user_id: int, activity: str, details: str 
     finally:
         if cursor: cursor.close()
 
+def ensure_ai_token_usage_table():
+    """Create the ai_token_usage table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ai_token_usage (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                key_index INT NOT NULL DEFAULT 0,
+                model_name VARCHAR(100) NOT NULL,
+                prompt_tokens INT NOT NULL DEFAULT 0,
+                candidates_tokens INT NOT NULL DEFAULT 0,
+                total_tokens INT NOT NULL DEFAULT 0,
+                response_ms INT NOT NULL DEFAULT 0,
+                status VARCHAR(50) DEFAULT 'SUCCESS',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ai_usage_created (created_at),
+                INDEX idx_ai_usage_key (key_index)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"AI token usage table setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def record_ai_token_usage(usage_dict: dict, status: str = "SUCCESS"):
+    """Persists token usage and response latency from Gemini generation calls."""
+    if not usage_dict:
+        return
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO ai_token_usage 
+            (key_index, model_name, prompt_tokens, candidates_tokens, total_tokens, response_ms, status, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+        """, (
+            usage_dict.get("key_index", 0),
+            usage_dict.get("model_name", "gemini-2.5-flash"),
+            usage_dict.get("prompt_tokens", 0),
+            usage_dict.get("candidates_tokens", 0),
+            usage_dict.get("total_tokens", 0),
+            usage_dict.get("response_ms", 0),
+            status
+        ))
+        conn.commit()
+    except Exception as e:
+        print(f"Failed to record AI token usage: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def get_pacific_quota_window():
+    """
+    Calculates the exact daily Google Gemini quota window based on Midnight Pacific Time (PT).
+    Returns seconds_since_start, seconds_until_reset, countdown_formatted, and PHT reset time.
+    """
+    now_utc = datetime.now(timezone.utc)
+    year = now_utc.year
+    c = calendar.Calendar(firstweekday=calendar.SUNDAY)
+    march_sundays = [d for d in c.itermonthdays(year, 3) if d != 0 and calendar.weekday(year, 3, d) == calendar.SUNDAY]
+    dst_start = datetime(year, 3, march_sundays[1], 10, 0, tzinfo=timezone.utc) # 2 AM PST = 10 AM UTC
+    nov_sundays = [d for d in c.itermonthdays(year, 11) if d != 0 and calendar.weekday(year, 11, d) == calendar.SUNDAY]
+    dst_end = datetime(year, 11, nov_sundays[0], 9, 0, tzinfo=timezone.utc) # 2 AM PDT = 9 AM UTC
+
+    is_dst = dst_start <= now_utc < dst_end
+    pt_offset = timedelta(hours=-7) if is_dst else timedelta(hours=-8)
+    tz_label = "PDT (UTC-7)" if is_dst else "PST (UTC-8)"
+
+    now_pt = (now_utc + pt_offset).replace(tzinfo=None)
+    today_midnight_pt = datetime(now_pt.year, now_pt.month, now_pt.day, 0, 0, 0)
+    next_midnight_pt = today_midnight_pt + timedelta(days=1)
+
+    window_start_utc = (today_midnight_pt - pt_offset).replace(tzinfo=timezone.utc)
+    next_reset_utc = (next_midnight_pt - pt_offset).replace(tzinfo=timezone.utc)
+
+    seconds_since_start = max(0, int((now_utc - window_start_utc).total_seconds()))
+    seconds_until_reset = max(0, int((next_reset_utc - now_utc).total_seconds()))
+    pht_reset = next_reset_utc + timedelta(hours=8)
+
+    hours = seconds_until_reset // 3600
+    mins = (seconds_until_reset % 3600) // 60
+    secs = seconds_until_reset % 60
+
+    return {
+        "seconds_since_start": seconds_since_start,
+        "seconds_until_reset": seconds_until_reset,
+        "countdown_formatted": f"{hours:02d}h {mins:02d}m {secs:02d}s",
+        "reset_pht": pht_reset.strftime("%I:%M %p PHT"),
+        "tz_label": tz_label
+    }
+
 @app.on_event("startup")
 async def on_startup():
     ensure_user_activity_log_table()
     ensure_user_trusted_devices_table()
     ensure_admin_table()
+    ensure_ai_token_usage_table()
 
 # 4. Data Models
 class RegisterRequest(BaseModel):
@@ -2214,6 +2314,8 @@ async def check_symptoms(request: SymptomRequest):
             history_text=history_text,
             language_preference=request.language_preference
         )
+        if "_usage" in ai_data:
+            record_ai_token_usage(ai_data["_usage"])
     except Exception as e:
         print(f"\n--- AI CRASH REPORT ---")
         print(f"Error: {e}")
@@ -2390,6 +2492,8 @@ async def check_symptoms_stream(request: SymptomRequest):
 
         try:
             ai_data = await ai_task
+            if "_usage" in ai_data:
+                record_ai_token_usage(ai_data["_usage"])
         except Exception as e:
             print(f"Stream AI error: {e}")
             yield f"data: {json.dumps({'type': 'error', 'message': 'AI is temporarily busy. Please try again.'})}\n\n"
@@ -2635,6 +2739,159 @@ async def get_all_announcements(authorization: str = Header(None)):
         if 'conn' in locals(): conn.close()
 
 # --- AI MONITORING ENDPOINTS ---
+@app.get("/api/admin/ai-quota")
+async def get_ai_quota_monitor(authorization: str = Header(None)):
+    """Provides real-time token, RPM, and quota consumption across all 5 Gemini accounts."""
+    verify_admin_token(authorization)
+    
+    quota_win = get_pacific_quota_window()
+    keys_meta = get_gemini_keys_metadata()
+    active_keys_count = sum(1 for k in keys_meta if k.get("is_active"))
+    
+    # 1,500 daily requests per active Google account project
+    daily_request_limit = max(1, active_keys_count) * 1500
+    rpm_limit = max(1, active_keys_count) * 15
+    tpm_limit = max(1, active_keys_count) * 1000000
+
+    conn = None
+    cursor = None
+    usage_by_key = {}
+    recent_rpm_by_key = {}
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # 1. Query today's usage within current Pacific quota window
+        cursor.execute("""
+            SELECT 
+                key_index,
+                COUNT(*) AS total_requests,
+                COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                COALESCE(SUM(candidates_tokens), 0) AS candidates_tokens,
+                COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                COALESCE(AVG(response_ms), 0) AS avg_response_ms,
+                MAX(created_at) AS last_used
+            FROM ai_token_usage
+            WHERE created_at >= NOW() - INTERVAL %s SECOND AND status = 'SUCCESS'
+            GROUP BY key_index
+        """, (quota_win["seconds_since_start"],))
+        rows = cursor.fetchall() or []
+        for r in rows:
+            usage_by_key[int(r["key_index"])] = r
+
+        # 2. Query requests in last 60 seconds (RPM check)
+        cursor.execute("""
+            SELECT key_index, COUNT(*) AS count_last_minute
+            FROM ai_token_usage
+            WHERE created_at >= NOW() - INTERVAL 60 SECOND AND status = 'SUCCESS'
+            GROUP BY key_index
+        """)
+        rpm_rows = cursor.fetchall() or []
+        for r in rpm_rows:
+            recent_rpm_by_key[int(r["key_index"])] = r["count_last_minute"]
+
+    except Exception as e:
+        print(f"Error querying ai_token_usage: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+    # Aggregate master metrics
+    total_requests_today = 0
+    total_tokens_today = 0
+    prompt_tokens_today = 0
+    candidates_tokens_today = 0
+    total_rpm = sum(recent_rpm_by_key.values())
+    sum_latency = 0
+    latency_count = 0
+
+    key_list = []
+    for meta in keys_meta:
+        idx = meta["key_index"]
+        data_for_key = usage_by_key.get(idx, {})
+        req_count = int(data_for_key.get("total_requests", 0))
+        p_tokens = int(data_for_key.get("prompt_tokens", 0))
+        c_tokens = int(data_for_key.get("candidates_tokens", 0))
+        t_tokens = int(data_for_key.get("total_tokens", 0))
+        avg_ms = int(data_for_key.get("avg_response_ms", 0))
+        last_dt = data_for_key.get("last_used")
+        rpm = int(recent_rpm_by_key.get(idx, 0))
+
+        total_requests_today += req_count
+        total_tokens_today += t_tokens
+        prompt_tokens_today += p_tokens
+        candidates_tokens_today += c_tokens
+        if avg_ms > 0:
+            sum_latency += avg_ms
+            latency_count += 1
+
+        # Key health status
+        key_limit = 1500
+        req_pct = round((req_count / key_limit) * 100, 1)
+        if not meta.get("is_active"):
+            key_status = "NOT_CONFIGURED"
+        elif req_count >= key_limit:
+            key_status = "EXHAUSTED"
+        elif req_pct >= 85:
+            key_status = "CAUTION"
+        else:
+            key_status = "OPTIMAL"
+
+        key_list.append({
+            "key_index": idx,
+            "key_number": meta["key_number"],
+            "env_var": meta["env_var"],
+            "masked_key": meta["masked_key"],
+            "is_active": meta["is_active"],
+            "requests_today": req_count,
+            "daily_limit": key_limit,
+            "requests_percentage": req_pct,
+            "tokens_today": t_tokens,
+            "prompt_tokens": p_tokens,
+            "candidates_tokens": c_tokens,
+            "rpm_last_minute": rpm,
+            "rpm_limit": 15,
+            "avg_response_ms": avg_ms,
+            "last_used": last_dt.strftime("%Y-%m-%d %I:%M:%S %p") if last_dt else "Never",
+            "status": key_status
+        })
+
+    master_pct = round((total_requests_today / daily_request_limit) * 100, 1)
+    if master_pct >= 90:
+        master_status = "CRITICAL"
+    elif master_pct >= 70:
+        master_status = "CAUTION"
+    else:
+        master_status = "OPTIMAL"
+
+    avg_latency_overall = int(sum_latency / latency_count) if latency_count > 0 else 0
+
+    return {
+        "status": "success",
+        "quota_window": {
+            "seconds_until_reset": quota_win["seconds_until_reset"],
+            "countdown_formatted": quota_win["countdown_formatted"],
+            "reset_pht": quota_win["reset_pht"],
+            "tz_label": quota_win["tz_label"]
+        },
+        "master_pool": {
+            "total_accounts_configured": active_keys_count,
+            "total_requests_today": total_requests_today,
+            "daily_request_limit": daily_request_limit,
+            "requests_percentage": master_pct,
+            "total_tokens_today": total_tokens_today,
+            "prompt_tokens_today": prompt_tokens_today,
+            "candidates_tokens_today": candidates_tokens_today,
+            "active_rpm": total_rpm,
+            "rpm_limit": rpm_limit,
+            "tpm_limit": tpm_limit,
+            "avg_response_ms": avg_latency_overall,
+            "status": master_status
+        },
+        "keys": key_list
+    }
+
 @app.get("/api/admin/ai-monitoring")
 async def get_ai_monitoring(authorization: str = Header(None)):
     verify_admin_token(authorization)

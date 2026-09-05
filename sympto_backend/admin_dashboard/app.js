@@ -513,9 +513,178 @@ async function deleteAnnouncement(id) {
 }
 
 // =============================================
+// AI QUOTA & TOKEN ENGINE MONITORING
+// =============================================
+let aiResetCountdownInterval = null;
+
+function startAiResetCountdown(secondsUntilReset, resetPht) {
+    if (aiResetCountdownInterval) clearInterval(aiResetCountdownInterval);
+    const targetTime = Date.now() + (secondsUntilReset * 1000);
+
+    function tick() {
+        const leftSec = Math.max(0, Math.ceil((targetTime - Date.now()) / 1000));
+        const hours = Math.floor(leftSec / 3600);
+        const mins = Math.floor((leftSec % 3600) / 60);
+        const secs = leftSec % 60;
+        const formatted = `${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+        
+        const badge = document.getElementById('aiCountdownText');
+        if (badge) {
+            badge.innerText = `Resets in ${formatted} (${resetPht})`;
+        }
+
+        if (leftSec <= 0) {
+            clearInterval(aiResetCountdownInterval);
+            fetchAiQuota();
+        }
+    }
+
+    tick();
+    aiResetCountdownInterval = setInterval(tick, 1000);
+}
+
+async function fetchAiQuota() {
+    try {
+        const res = await fetch('/api/admin/ai-quota', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status !== 'success') return;
+
+        // 1. Quota Window & Reset Countdown
+        if (data.quota_window) {
+            startAiResetCountdown(data.quota_window.seconds_until_reset, data.quota_window.reset_pht);
+            const tzEl = document.getElementById('statAiResetTz');
+            if (tzEl) tzEl.innerText = `Resets Midnight PT (${data.quota_window.reset_pht})`;
+        }
+
+        // 2. Master Pool Metrics
+        const master = data.master_pool;
+        if (master) {
+            const reqEl = document.getElementById('statAiTotalRequests');
+            if (reqEl) reqEl.innerText = `${master.total_requests_today.toLocaleString()} / ${master.daily_request_limit.toLocaleString()}`;
+
+            const pctEl = document.getElementById('statAiRequestsPercent');
+            if (pctEl) pctEl.innerText = `${master.requests_percentage}%`;
+
+            const barEl = document.getElementById('aiRequestsProgressBar');
+            if (barEl) {
+                barEl.style.width = `${Math.min(100, master.requests_percentage)}%`;
+                if (master.requests_percentage >= 90) barEl.style.background = '#ef4444';
+                else if (master.requests_percentage >= 70) barEl.style.background = '#f59e0b';
+                else barEl.style.background = '#0284c7';
+            }
+
+            const tokEl = document.getElementById('statAiTotalTokens');
+            if (tokEl) tokEl.innerText = master.total_tokens_today.toLocaleString();
+
+            const pTokEl = document.getElementById('statAiPromptTokens');
+            if (pTokEl) pTokEl.innerText = master.prompt_tokens_today.toLocaleString();
+
+            const cTokEl = document.getElementById('statAiReplyTokens');
+            if (cTokEl) cTokEl.innerText = master.candidates_tokens_today.toLocaleString();
+
+            const statusBadge = document.getElementById('statAiStatusBadge');
+            if (statusBadge) {
+                if (master.status === 'CRITICAL') {
+                    statusBadge.innerHTML = '🔴 QUOTA CRITICAL';
+                    statusBadge.style.background = '#fee2e2';
+                    statusBadge.style.color = '#dc2626';
+                } else if (master.status === 'CAUTION') {
+                    statusBadge.innerHTML = '🟡 HIGH TRAFFIC';
+                    statusBadge.style.background = '#fef3c7';
+                    statusBadge.style.color = '#d97706';
+                } else {
+                    statusBadge.innerHTML = '🟢 OPTIMAL';
+                    statusBadge.style.background = '#dcfce7';
+                    statusBadge.style.color = '#16a34a';
+                }
+            }
+
+            const rpmEl = document.getElementById('statAiRpm');
+            if (rpmEl) rpmEl.innerText = master.active_rpm;
+
+            const latEl = document.getElementById('statAiAvgLatency');
+            if (latEl) latEl.innerText = master.avg_response_ms ? `${master.avg_response_ms} ms` : '—';
+
+            const accEl = document.getElementById('statAiActiveAccounts');
+            if (accEl) accEl.innerText = `${master.total_accounts_configured} / 5 Active`;
+        }
+
+        // 3. Per-Account Grid
+        const grid = document.getElementById('aiKeysGrid');
+        if (grid && data.keys) {
+            grid.innerHTML = data.keys.map(k => {
+                const pct = k.requests_percentage || 0;
+                let barColor = '#0284c7';
+                let badgeBg = '#dcfce7';
+                let badgeColor = '#16a34a';
+                let statusText = '🟢 Active';
+
+                if (!k.is_active) {
+                    statusText = '⚪ Inactive';
+                    badgeBg = '#f1f5f9';
+                    badgeColor = '#94a3b8';
+                    barColor = '#cbd5e1';
+                } else if (k.status === 'EXHAUSTED' || pct >= 100) {
+                    barColor = '#ef4444';
+                    badgeBg = '#fee2e2';
+                    badgeColor = '#dc2626';
+                    statusText = '🔴 Exhausted';
+                } else if (pct >= 75) {
+                    barColor = '#f59e0b';
+                    badgeBg = '#fef3c7';
+                    badgeColor = '#d97706';
+                    statusText = '🟡 High Traffic';
+                }
+
+                return `
+                    <div class="stat-card" style="flex-direction: column; align-items: flex-start; padding: 16px; gap: 8px; border-left: 4px solid ${barColor};">
+                        <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
+                            <span style="font-weight:700; font-size:13px; color:#0f172a;">
+                                <i class="fa-brands fa-google" style="color:#0284c7; margin-right:4px;"></i> Account ${k.key_number}
+                            </span>
+                            <span style="background:${badgeBg}; color:${badgeColor}; font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px;">
+                                ${statusText}
+                            </span>
+                        </div>
+                        
+                        <div style="font-family:monospace; font-size:11px; color:#64748b; background:#f8fafc; padding:3px 6px; border-radius:4px; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:1px solid #e2e8f0;">
+                            ${k.masked_key}
+                        </div>
+
+                        <div style="width:100%; margin-top:2px;">
+                            <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;">
+                                <span style="color:#64748b;">Daily Requests</span>
+                                <strong style="color:#0f172a;">${k.requests_today.toLocaleString()} / 1,500 <span style="color:#64748b; font-weight:400;">(${pct}%)</span></strong>
+                            </div>
+                            <div style="width:100%; height:5px; background:#e2e8f0; border-radius:3px; overflow:hidden;">
+                                <div style="width:${Math.min(100, pct)}%; height:100%; background:${barColor}; transition:width 0.3s ease;"></div>
+                            </div>
+                        </div>
+
+                        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; width:100%; font-size:11px; color:#64748b; border-top:1px solid #f1f5f9; padding-top:6px; margin-top:2px;">
+                            <div>Tokens: <strong style="color:#0f172a;">${k.tokens_today.toLocaleString()}</strong></div>
+                            <div>RPM: <strong style="color:#0f172a;">${k.rpm_last_minute}</strong> / 15</div>
+                            <div style="grid-column: span 2; font-size:10px; color:#94a3b8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                Last: ${k.last_used}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (e) {
+        console.error("AI Quota Fetch Error:", e);
+    }
+}
+
+// =============================================
 // AI MONITORING
 // =============================================
 async function fetchAiMonitoring() {
+    fetchAiQuota();
     const tbody = document.getElementById('aiMonitoringBody');
     tbody.innerHTML = `<tr><td colspan="7" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading data...</td></tr>`;
 

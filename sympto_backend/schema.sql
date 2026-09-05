@@ -128,3 +128,18 @@ CREATE TABLE admins (
     is_active BOOLEAN DEFAULT TRUE,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+-- TABLE: ai_token_usage (AI Token & Request Quota Tracking)
+CREATE TABLE ai_token_usage (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    key_index INT NOT NULL DEFAULT 0,
+    model_name VARCHAR(100) NOT NULL,
+    prompt_tokens INT NOT NULL DEFAULT 0,
+    candidates_tokens INT NOT NULL DEFAULT 0,
+    total_tokens INT NOT NULL DEFAULT 0,
+    response_ms INT NOT NULL DEFAULT 0,
+    status VARCHAR(50) DEFAULT 'SUCCESS',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ai_usage_created (created_at),
+    INDEX idx_ai_usage_key (key_index)
+);
