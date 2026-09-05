@@ -311,6 +311,8 @@ admin_sessions = {}
 # Progressive Lockout Trackers (Email / UserId -> {attempts, level, locked_until})
 login_lockouts = {}
 pin_lockouts = {}
+admin_login_lockouts = {}
+admin_pin_lockouts = {}
 
 def get_progressive_lockout_seconds(level: int) -> int:
     """Progressive lockout escalation: Level 1 = 5m, Level 2 = 15m, Level 3+ = 30m."""
@@ -1363,12 +1365,27 @@ async def admin_setup_verify(request: AdminVerifySetupRequest):
 
 @app.post("/api/admin/pin-login")
 async def admin_pin_login(request: AdminPinLoginRequest):
-    """Fast PIN login for Admin - Directly unlocks dashboard without email code."""
+    """Fast PIN login for Admin - with progressive lockout (3 attempts -> 5m, 15m, 30m)."""
     pin = request.pin.strip()
     identifier = (request.identifier or "").strip()
+    lock_key = identifier.lower() if identifier else "admin_master"
+    now = time.time()
     
     if not pin:
         raise HTTPException(status_code=400, detail="Security PIN is required.")
+
+    # 1. Check active PIN lockout
+    lock_info = admin_pin_lockouts.get(lock_key)
+    if lock_info and lock_info.get("locked_until", 0) > now:
+        remaining = int(lock_info["locked_until"] - now)
+        minutes = max(1, (remaining + 59) // 60)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": f"Too many failed PIN attempts. Locked out. Please try again in {minutes} minute(s).",
+                "lockout_seconds": remaining
+            }
+        )
         
     conn = None
     cursor = None
@@ -1393,17 +1410,51 @@ async def admin_pin_login(request: AdminPinLoginRequest):
             """ )
             admin = cursor.fetchone()
             
-        if not admin or not admin.get("pin_hash"):
-            raise HTTPException(status_code=401, detail="Incorrect security PIN.")
-            
-        stored_pin_hash = admin["pin_hash"]
-        try:
-            is_valid = bcrypt.checkpw(pin.encode("utf-8"), stored_pin_hash.encode("utf-8"))
-        except Exception:
-            is_valid = False
+        stored_pin_hash = admin.get("pin_hash") if admin else ""
+        is_valid = False
+        if stored_pin_hash:
+            try:
+                is_valid = bcrypt.checkpw(pin.encode("utf-8"), stored_pin_hash.encode("utf-8"))
+            except Exception:
+                is_valid = False
             
         if not is_valid:
-            raise HTTPException(status_code=401, detail="Incorrect security PIN.")
+            # Record failed attempt (3 attempts -> 5m, 15m, 30m)
+            if lock_key not in admin_pin_lockouts:
+                admin_pin_lockouts[lock_key] = {"attempts": 0, "level": 0, "locked_until": 0}
+
+            entry = admin_pin_lockouts[lock_key]
+            if entry["locked_until"] > 0 and entry["locked_until"] <= now:
+                entry["attempts"] = 0
+                entry["locked_until"] = 0
+
+            entry["attempts"] += 1
+
+            if entry["attempts"] >= 3:
+                entry["level"] = entry["level"] + 1 if entry["level"] < 3 else 3
+                duration = get_progressive_lockout_seconds(entry["level"])
+                entry["locked_until"] = now + duration
+                entry["attempts"] = 0
+                minutes = duration // 60
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": f"Too many failed PIN attempts. You have been locked out for {minutes} minutes.",
+                        "lockout_seconds": duration
+                    }
+                )
+            else:
+                attempts_left = 3 - entry["attempts"]
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"Incorrect security PIN. {attempts_left} attempt(s) remaining before lockout."
+                )
+
+        # Success: reset failed attempts and lockout level
+        if lock_key in admin_pin_lockouts: del admin_pin_lockouts[lock_key]
+        if admin:
+            if admin["username"].lower() in admin_pin_lockouts: del admin_pin_lockouts[admin["username"].lower()]
+            if admin["email"].lower() in admin_pin_lockouts: del admin_pin_lockouts[admin["email"].lower()]
             
         token = f"admin_sess_{uuid.uuid4().hex}"
         admin_sessions[token] = {
@@ -1434,12 +1485,27 @@ async def admin_pin_login(request: AdminPinLoginRequest):
 
 @app.post("/api/admin/login")
 async def admin_login(request: AdminLoginRequest):
-    """Password Login for Admin - Directly unlocks dashboard without email code."""
-    identifier = request.identifier.strip()
+    """Password Login for Admin - with progressive lockout (5 attempts -> 5m, 15m, 30m)."""
+    raw_identifier = request.identifier.strip()
+    identifier = raw_identifier.lower()
     password = request.password.strip()
+    now = time.time()
     
     if not identifier or not password:
         raise HTTPException(status_code=400, detail="Identifier and password are required.")
+
+    # 1. Check active password lockout
+    lock_info = admin_login_lockouts.get(identifier)
+    if lock_info and lock_info.get("locked_until", 0) > now:
+        remaining = int(lock_info["locked_until"] - now)
+        minutes = max(1, (remaining + 59) // 60)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": f"Too many failed admin login attempts. Account locked. Please try again in {minutes} minute(s).",
+                "lockout_seconds": remaining
+            }
+        )
     
     conn = None
     cursor = None
@@ -1450,20 +1516,53 @@ async def admin_login(request: AdminLoginRequest):
             SELECT id, username, email, password_hash, pin_hash, role, is_active
             FROM admins
             WHERE (email = %s OR username = %s)
-        """, (identifier, identifier))
+        """, (raw_identifier, raw_identifier))
         admin = cursor.fetchone()
         
-        if not admin or not admin.get("is_active"):
-            raise HTTPException(status_code=401, detail="Invalid admin credentials.")
-        
-        stored_hash = admin.get("password_hash") or ""
-        try:
-            is_valid = bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
-        except Exception:
-            is_valid = False
+        stored_hash = admin.get("password_hash") if admin and admin.get("is_active") else ""
+        is_valid = False
+        if stored_hash:
+            try:
+                is_valid = bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+            except Exception:
+                is_valid = False
             
         if not is_valid:
-            raise HTTPException(status_code=401, detail="Invalid admin credentials.")
+            # Record failed attempt (5 attempts -> 5m, 15m, 30m)
+            if identifier not in admin_login_lockouts:
+                admin_login_lockouts[identifier] = {"attempts": 0, "level": 0, "locked_until": 0}
+
+            entry = admin_login_lockouts[identifier]
+            if entry["locked_until"] > 0 and entry["locked_until"] <= now:
+                entry["attempts"] = 0
+                entry["locked_until"] = 0
+
+            entry["attempts"] += 1
+
+            if entry["attempts"] >= 5:
+                entry["level"] = entry["level"] + 1 if entry["level"] < 3 else 3
+                duration = get_progressive_lockout_seconds(entry["level"])
+                entry["locked_until"] = now + duration
+                entry["attempts"] = 0
+                minutes = duration // 60
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": f"Too many failed admin login attempts. You have been locked out for {minutes} minutes.",
+                        "lockout_seconds": duration
+                    }
+                )
+            else:
+                attempts_left = 5 - entry["attempts"]
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"Invalid admin credentials. {attempts_left} attempt(s) remaining before lockout."
+                )
+
+        # Success: reset failed attempts and lockout level
+        if identifier in admin_login_lockouts: del admin_login_lockouts[identifier]
+        if admin["username"].lower() in admin_login_lockouts: del admin_login_lockouts[admin["username"].lower()]
+        if admin["email"].lower() in admin_login_lockouts: del admin_login_lockouts[admin["email"].lower()]
         
         # If admin has a security PIN configured, require PIN verification step
         if admin.get("pin_hash"):
@@ -1595,6 +1694,8 @@ async def admin_forgot_password_reset(request: AdminResetPasswordRequest):
         conn.commit()
         
         del admin_otp_store[reset_key]
+        if email in admin_login_lockouts: del admin_login_lockouts[email]
+        if email in admin_pin_lockouts: del admin_pin_lockouts[email]
         return {"status": "success", "message": "Password and PIN updated successfully. You can now log in."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

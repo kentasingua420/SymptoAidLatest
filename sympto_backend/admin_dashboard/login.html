@@ -476,6 +476,20 @@
                 <p>Sign in with your administrator account</p>
             </div>
 
+            <!-- Password Lockout Banner -->
+            <div id="passwordLockoutBanner" style="display: none; background: #FEF2F2; border: 1px solid #FCA5A5; border-radius: 14px; padding: 12px 16px; margin-bottom: 18px; text-align: left;">
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 8px; color: #DC2626; font-weight: 800; font-size: 13.5px;">
+                        <i class="fa-solid fa-lock"></i>
+                        <span>Account Locked</span>
+                    </div>
+                    <span id="passwordCountdownBadge" style="background: #FEE2E2; color: #B91C1C; font-weight: 800; font-size: 13px; padding: 2px 8px; border-radius: 8px; font-family: monospace;">05:00</span>
+                </div>
+                <p id="passwordLockoutText" style="color: #991B1B; font-size: 12px; margin-top: 6px; line-height: 1.4;">
+                    Too many failed attempts. Please wait for the lockout countdown to expire.
+                </p>
+            </div>
+
             <form id="passwordLoginForm">
                 <div class="input-group">
                     <label for="identifier">Username or Admin Email</label>
@@ -520,12 +534,28 @@
                 <p id="pinSubtitle">Enter your 4-digit PIN to continue</p>
             </div>
 
+            <!-- PIN Lockout Banner -->
+            <div id="pinLockoutBanner" style="display: none; background: #FEF2F2; border: 1px solid #FCA5A5; border-radius: 14px; padding: 12px 16px; margin-bottom: 18px; text-align: left;">
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 8px; color: #DC2626; font-weight: 800; font-size: 13.5px;">
+                        <i class="fa-solid fa-lock"></i>
+                        <span>PIN Keypad Locked</span>
+                    </div>
+                    <span id="pinCountdownBadge" style="background: #FEE2E2; color: #B91C1C; font-weight: 800; font-size: 13px; padding: 2px 8px; border-radius: 8px; font-family: monospace;">05:00</span>
+                </div>
+                <p id="pinLockoutText" style="color: #991B1B; font-size: 12px; margin-top: 6px; line-height: 1.4;">
+                    Too many failed PIN attempts. Keypad temporarily locked.
+                </p>
+            </div>
+
             <div class="pin-dots-container" id="pinDots">
                 <div class="pin-dot" id="dot-0"></div>
                 <div class="pin-dot" id="dot-1"></div>
                 <div class="pin-dot" id="dot-2"></div>
                 <div class="pin-dot" id="dot-3"></div>
             </div>
+
+            <p id="pinAttemptsWarning" style="display: none; color: #DC2626; font-size: 12px; font-weight: 700; margin-top: 10px; margin-bottom: 4px;"></p>
 
             <div class="pin-keypad">
                 <button type="button" class="key-btn" onclick="pressPin('1')">1</button>
@@ -777,6 +807,119 @@
             document.getElementById('forgotNewPasswordView').style.display = 'none';
         }
 
+        // Progressive Lockout State & Helpers
+        let passwordLockoutInterval = null;
+        let pinLockoutInterval = null;
+
+        function formatLockoutTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function isPinLocked() {
+            const until = parseInt(localStorage.getItem('admin_pin_lockout_until') || '0', 10);
+            return (until > Date.now());
+        }
+
+        function startPasswordLockout(seconds) {
+            if (passwordLockoutInterval) clearInterval(passwordLockoutInterval);
+            const until = Date.now() + (seconds * 1000);
+            localStorage.setItem('admin_pw_lockout_until', until);
+
+            const banner = document.getElementById('passwordLockoutBanner');
+            const badge = document.getElementById('passwordCountdownBadge');
+            const btn = document.getElementById('passwordLoginBtn');
+            const identInput = document.getElementById('identifier');
+            const passInput = document.getElementById('password');
+
+            if (banner) banner.style.display = 'block';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-lock"></i> <span>Locked</span>';
+            }
+            if (identInput) identInput.disabled = true;
+            if (passInput) passInput.disabled = true;
+
+            function tick() {
+                const left = Math.ceil((until - Date.now()) / 1000);
+                if (left <= 0) {
+                    clearInterval(passwordLockoutInterval);
+                    passwordLockoutInterval = null;
+                    localStorage.removeItem('admin_pw_lockout_until');
+                    if (banner) banner.style.display = 'none';
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
+                    }
+                    if (identInput) identInput.disabled = false;
+                    if (passInput) passInput.disabled = false;
+                } else {
+                    if (badge) badge.innerText = formatLockoutTime(left);
+                }
+            }
+            tick();
+            passwordLockoutInterval = setInterval(tick, 1000);
+        }
+
+        function checkExistingPasswordLockout() {
+            const until = parseInt(localStorage.getItem('admin_pw_lockout_until') || '0', 10);
+            const now = Date.now();
+            if (until > now) {
+                const remaining = Math.ceil((until - now) / 1000);
+                startPasswordLockout(remaining);
+            } else if (until > 0) {
+                localStorage.removeItem('admin_pw_lockout_until');
+            }
+        }
+
+        function startPinLockout(seconds) {
+            if (pinLockoutInterval) clearInterval(pinLockoutInterval);
+            const until = Date.now() + (seconds * 1000);
+            localStorage.setItem('admin_pin_lockout_until', until);
+
+            const banner = document.getElementById('pinLockoutBanner');
+            const badge = document.getElementById('pinCountdownBadge');
+            const keys = document.querySelectorAll('.pin-keypad .key-btn');
+            const warn = document.getElementById('pinAttemptsWarning');
+            if (warn) warn.style.display = 'none';
+
+            if (banner) banner.style.display = 'block';
+            keys.forEach(k => {
+                k.style.opacity = '0.35';
+                k.style.pointerEvents = 'none';
+            });
+
+            function tick() {
+                const left = Math.ceil((until - Date.now()) / 1000);
+                if (left <= 0) {
+                    clearInterval(pinLockoutInterval);
+                    pinLockoutInterval = null;
+                    localStorage.removeItem('admin_pin_lockout_until');
+                    if (banner) banner.style.display = 'none';
+                    keys.forEach(k => {
+                        k.style.opacity = '1';
+                        k.style.pointerEvents = 'auto';
+                    });
+                } else {
+                    if (badge) badge.innerText = formatLockoutTime(left);
+                }
+            }
+            tick();
+            pinLockoutInterval = setInterval(tick, 1000);
+        }
+
+        function checkExistingPinLockout() {
+            const until = parseInt(localStorage.getItem('admin_pin_lockout_until') || '0', 10);
+            const now = Date.now();
+            if (until > now) {
+                const remaining = Math.ceil((until - now) / 1000);
+                startPinLockout(remaining);
+            } else if (until > 0) {
+                localStorage.removeItem('admin_pin_lockout_until');
+            }
+        }
+
         function updatePinDots() {
             for (let i = 0; i < 4; i++) {
                 const dot = document.getElementById(`dot-${i}`);
@@ -789,6 +932,9 @@
         }
 
         function pressPin(digit) {
+            if (isPinLocked()) return;
+            const warn = document.getElementById('pinAttemptsWarning');
+            if (warn) warn.style.display = 'none';
             if (enteredPin.length < 4) {
                 enteredPin += digit;
                 updatePinDots();
@@ -799,6 +945,7 @@
         }
 
         function pressBackspace() {
+            if (isPinLocked()) return;
             if (enteredPin.length > 0) {
                 enteredPin = enteredPin.slice(0, -1);
                 updatePinDots();
@@ -821,7 +968,8 @@
         // Hardware keyboard support
         document.addEventListener('keydown', (e) => {
             const pinView = document.getElementById('pinPadView');
-            if (pinView.style.display !== 'none') {
+            if (pinView && pinView.style.display !== 'none') {
+                if (isPinLocked()) return;
                 if (e.key >= '0' && e.key <= '9') {
                     pressPin(e.key);
                 } else if (e.key === 'Backspace') {
@@ -937,15 +1085,32 @@
                 });
                 const data = await res.json();
                 if (res.ok && data.status === 'success') {
+                    localStorage.removeItem('admin_pw_lockout_until');
+                    localStorage.removeItem('admin_pin_lockout_until');
                     for (let i = 0; i < 4; i++) document.getElementById(`dot-${i}`).classList.add('success');
                     localStorage.setItem('sympto_admin_token', data.token);
                     if (data.admin) localStorage.setItem('sympto_admin_user', JSON.stringify(data.admin));
                     setTimeout(() => window.location.href = '/admin/', 250);
+                } else if (res.status === 429) {
+                    shakeDots();
+                    const lockoutSec = data.lockout_seconds || 300;
+                    startPinLockout(lockoutSec);
+                    const warn = document.getElementById('pinAttemptsWarning');
+                    if (warn) {
+                        warn.innerText = data.detail || 'PIN locked due to failed attempts.';
+                        warn.style.display = 'block';
+                    }
                 } else {
                     shakeDots();
+                    const warn = document.getElementById('pinAttemptsWarning');
+                    if (warn) {
+                        warn.innerText = data.detail || 'Incorrect security PIN.';
+                        warn.style.display = 'block';
+                    }
                 }
             } catch (err) {
                 shakeDots();
+                Swal.fire('Connection Error', 'Could not reach the server.', 'error');
             }
         }
 
@@ -964,6 +1129,7 @@
             updatePinDots();
             hideAllViews();
             document.getElementById('passwordLoginView').style.display = 'block';
+            checkExistingPasswordLockout();
             document.getElementById('identifier').focus();
         }
 
@@ -979,11 +1145,13 @@
                     document.getElementById('setupView').style.display = 'block';
                 } else {
                     document.getElementById('passwordLoginView').style.display = 'block';
+                    checkExistingPasswordLockout();
                     setTimeout(() => document.getElementById('identifier').focus(), 100);
                 }
             } catch (err) {
                 hideAllViews();
                 document.getElementById('passwordLoginView').style.display = 'block';
+                checkExistingPasswordLockout();
             }
         }
         checkSetupStatus();
@@ -1007,6 +1175,7 @@
                 const data = await res.json();
 
                 if (res.ok) {
+                    localStorage.removeItem('admin_pw_lockout_until');
                     if (data.status === 'requires_pin') {
                         // Password correct! Transition to Step 2: PIN Keypad!
                         verifiedIdentifier = data.identifier || identifier;
@@ -1019,22 +1188,34 @@
                         document.getElementById('pinForgotLink').style.display = 'inline-flex';
                         document.getElementById('pinTitle').innerText = 'Enter Your PIN';
                         document.getElementById('pinSubtitle').innerText = `Welcome back! Enter your 4-digit PIN to continue`;
+                        checkExistingPinLockout();
                         btn.disabled = false;
                         btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
                     } else if (data.status === 'success') {
+                        localStorage.removeItem('admin_pw_lockout_until');
+                        localStorage.removeItem('admin_pin_lockout_until');
                         localStorage.setItem('sympto_admin_token', data.token);
                         if (data.admin) localStorage.setItem('sympto_admin_user', JSON.stringify(data.admin));
                         window.location.href = '/admin/';
                     }
-                } else {
+                } else if (res.status === 429) {
+                    const lockoutSec = data.lockout_seconds || 300;
+                    startPasswordLockout(lockoutSec);
                     Swal.fire({
                         icon: 'error',
-                        title: 'Access Denied',
+                        title: 'Account Locked',
+                        text: data.detail || 'Too many failed login attempts.',
+                        confirmButtonColor: '#DC2626'
+                    });
+                } else {
+                    btn.disabled = false;
+                    btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Invalid Credentials',
                         text: data.detail || 'Invalid username or password.',
                         confirmButtonColor: '#0052CC'
                     });
-                    btn.disabled = false;
-                    btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
                 }
             } catch (err) {
                 Swal.fire('Error', 'Unable to reach backend.', 'error');
