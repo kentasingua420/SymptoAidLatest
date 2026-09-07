@@ -553,8 +553,7 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
           }
         }
         if (incoming.isNotEmpty) {
-          _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
-          _activeLibrary.addAll(incoming);
+          _activeLibrary = Map<String, dynamic>.from(incoming);
           _hasLoadedFromPrefs = true;
           return;
         }
@@ -594,8 +593,8 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString(_cachedSymptomsKey, jsonEncode(symptomsMap));
 
-            _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
-            _activeLibrary.addAll(symptomsMap);
+            // The synced server library is the single source of truth for active offline symptoms
+            _activeLibrary = Map<String, dynamic>.from(symptomsMap);
             _hasLoadedFromPrefs = true;
             return true;
           }

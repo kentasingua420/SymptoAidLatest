@@ -394,26 +394,30 @@ def ensure_offline_symptoms_table():
             }
         ]
 
-        for b in defaults:
-            cursor.execute("""
-                INSERT IGNORE INTO offline_symptoms 
-                (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
-            """, (
-                b["name"],
-                b["slug"],
-                json.dumps(b["keywords"]),
-                b["reply"],
-                b["tier"],
-                b["severity"],
-                json.dumps(b["otc"]),
-                json.dumps(b["eat"]),
-                json.dumps(b["avoid"]),
-                json.dumps(b["life"]),
-                json.dumps(b["questions"])
-            ))
-        conn.commit()
-        print("Seeded baseline offline symptoms.")
+        # Only seed baseline defaults on initial creation when table is empty
+        cursor.execute("SELECT COUNT(*) AS total FROM offline_symptoms")
+        count_res = cursor.fetchone()
+        if count_res and count_res.get("total", 0) == 0:
+            for b in defaults:
+                cursor.execute("""
+                    INSERT IGNORE INTO offline_symptoms 
+                    (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+                """, (
+                    b["name"],
+                    b["slug"],
+                    json.dumps(b["keywords"]),
+                    b["reply"],
+                    b["tier"],
+                    b["severity"],
+                    json.dumps(b["otc"]),
+                    json.dumps(b["eat"]),
+                    json.dumps(b["avoid"]),
+                    json.dumps(b["life"]),
+                    json.dumps(b["questions"])
+                ))
+            conn.commit()
+            print("Seeded baseline offline symptoms.")
 
         # Ensure all existing rows have their name and slug in keywords and clean formatted reply
         cursor.execute("SELECT id, symptom_name, slug, keywords, reply FROM offline_symptoms")
