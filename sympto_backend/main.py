@@ -3381,11 +3381,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.4",
-        "version_code": 5,
+        "version_name": "1.0.5",
+        "version_code": 6,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Dashboard in-app update prompt & banner, plus medical consultation controls."
+        "release_notes": "Added Dynamic OTA Offline Knowledge Base with silent background sync and interactive clarifying follow-ups."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---
