@@ -394,30 +394,27 @@ def ensure_offline_symptoms_table():
             }
         ]
 
-        # Only seed baseline defaults on initial creation when table is empty
-        cursor.execute("SELECT COUNT(*) AS total FROM offline_symptoms")
-        count_res = cursor.fetchone()
-        if count_res and count_res.get("total", 0) == 0:
-            for b in defaults:
-                cursor.execute("""
-                    INSERT IGNORE INTO offline_symptoms 
-                    (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
-                """, (
-                    b["name"],
-                    b["slug"],
-                    json.dumps(b["keywords"]),
-                    b["reply"],
-                    b["tier"],
-                    b["severity"],
-                    json.dumps(b["otc"]),
-                    json.dumps(b["eat"]),
-                    json.dumps(b["avoid"]),
-                    json.dumps(b["life"]),
-                    json.dumps(b["questions"])
-                ))
-            conn.commit()
-            print("Seeded baseline offline symptoms.")
+        # Always ensure the 6 core baseline symptoms are present in the database (cannot be deleted)
+        for b in defaults:
+            cursor.execute("""
+                INSERT IGNORE INTO offline_symptoms 
+                (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+            """, (
+                b["name"],
+                b["slug"],
+                json.dumps(b["keywords"]),
+                b["reply"],
+                b["tier"],
+                b["severity"],
+                json.dumps(b["otc"]),
+                json.dumps(b["eat"]),
+                json.dumps(b["avoid"]),
+                json.dumps(b["life"]),
+                json.dumps(b["questions"])
+            ))
+        conn.commit()
+        print("Ensured 6 core baseline offline symptoms are present.")
 
         # Ensure all existing rows have their name and slug in keywords and clean formatted reply
         cursor.execute("SELECT id, symptom_name, slug, keywords, reply FROM offline_symptoms")
@@ -3406,10 +3403,26 @@ async def delete_offline_symptom(symptom_id: int, authorization: str = Header(No
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+
+        # Protect core baseline symptoms from deletion
+        cursor.execute("SELECT slug, symptom_name FROM offline_symptoms WHERE id = %s", (symptom_id,))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Symptom not found.")
+
+        core_slugs = {"fever", "headache", "toothache", "cough", "colds", "stomach_ache"}
+        if (row.get("slug") or "").lower() in core_slugs:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"'{row['symptom_name']}' is a core baseline symptom required by clinical standards and cannot be deleted. You can edit its guidance or mark it as inactive."
+            )
+
         cursor.execute("DELETE FROM offline_symptoms WHERE id = %s", (symptom_id,))
         conn.commit()
         return {"status": "success", "message": "Symptom deleted successfully."}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -3526,11 +3539,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.5",
-        "version_code": 6,
+        "version_name": "1.0.6",
+        "version_code": 7,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Dynamic OTA Offline Knowledge Base with silent background sync and interactive clarifying follow-ups."
+        "release_notes": "Protected core offline clinical symptoms, added multi-language AI drafting, and cleaned mobile response formatting."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

@@ -1114,10 +1114,15 @@ async function fetchOfflineSymptoms() {
                 `<div style="font-size:11px; color:#334155; line-height:1.4;">• ${escapeActivityHtml(o)}</div>`
             ).join('') + (otcList.length > 2 ? `<div style="font-size:10px; color:#94a3b8;">+${otcList.length - 2} more</div>` : '');
 
+            const isCore = ['fever', 'headache', 'toothache', 'cough', 'colds', 'stomach_ache'].includes((sym.slug || '').toLowerCase());
+
             return `
                 <tr style="border-bottom:1px solid #f1f5f9;">
                     <td style="padding:14px 12px;">
-                        <div style="font-weight:700; color:#0f172a; font-size:13px;">${escapeActivityHtml(sym.symptom_name)}</div>
+                        <div style="font-weight:700; color:#0f172a; font-size:13px;">
+                            ${escapeActivityHtml(sym.symptom_name)}
+                            ${isCore ? '<span style="font-size:9px; font-weight:800; background:#e0f2fe; color:#0284c7; padding:2px 6px; border-radius:4px; margin-left:4px; vertical-align:middle; text-transform:uppercase;">Core</span>' : ''}
+                        </div>
                         <div style="font-size:11px; color:#94a3b8; font-family:monospace;">${escapeActivityHtml(sym.slug)}</div>
                     </td>
                     <td style="padding:14px 12px; max-width:240px;">
@@ -1140,9 +1145,21 @@ async function fetchOfflineSymptoms() {
                             <button onclick="editOfflineSymptom(${sym.id})" class="btn-primary" style="padding:5px 10px; font-size:11px; background:#0284c7;" title="Edit symptom">
                                 <i class="fa-solid fa-pen-to-square"></i> Edit
                             </button>
-                            <button onclick="deleteOfflineSymptom(${sym.id}, '${escapeActivityHtml(sym.symptom_name).replace(/'/g, "\\'")}')" class="btn-primary" style="padding:5px 10px; font-size:11px; background:#ef4444;" title="Delete symptom">
-                                <i class="fa-solid fa-trash"></i>
-                            </button>
+                            ${isCore ? `
+                                <button onclick="Swal.fire('Core Symptom Protected', '<b>${escapeActivityHtml(sym.symptom_name)}</b> is a core baseline medical symptom and cannot be deleted.<br><br>You can click <b>Edit</b> to customize its guidance or mark it as inactive.', 'info')" 
+                                        class="btn-primary" 
+                                        style="padding:5px 10px; font-size:11px; background:#94a3b8; cursor:not-allowed;" 
+                                        title="Core baseline symptom (Protected from deletion)">
+                                    <i class="fa-solid fa-lock"></i>
+                                </button>
+                            ` : `
+                                <button onclick="deleteOfflineSymptom(${sym.id}, '${escapeActivityHtml(sym.symptom_name).replace(/'/g, "\\'")}', '${sym.slug || ''}')" 
+                                        class="btn-primary" 
+                                        style="padding:5px 10px; font-size:11px; background:#ef4444;" 
+                                        title="Delete symptom">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            `}
                         </div>
                     </td>
                 </tr>
@@ -1432,7 +1449,13 @@ function editOfflineSymptom(id) {
     openOfflineModal(sym);
 }
 
-async function deleteOfflineSymptom(id, name) {
+async function deleteOfflineSymptom(id, name, slug = '') {
+    const coreSlugs = ['fever', 'headache', 'toothache', 'cough', 'colds', 'stomach_ache'];
+    if (coreSlugs.includes((slug || '').toLowerCase())) {
+        Swal.fire('Core Symptom Protected', `<b>${name}</b> is a core baseline medical symptom and cannot be deleted.<br><br>You can click <b>Edit</b> to customize its guidance or mark it as inactive.`, 'info');
+        return;
+    }
+
     const result = await Swal.fire({
         title: `Delete ${name}?`,
         html: `<p style="color:#64748b">Are you sure you want to remove <b>${name}</b> from the offline knowledge base?<br><br>Mobile devices will remove it on their next OTA sync.</p>`,
