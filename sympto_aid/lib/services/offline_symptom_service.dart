@@ -541,9 +541,20 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       final raw = prefs.getString(_cachedSymptomsKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
+        final Map<String, dynamic> incoming = {};
+        if (decoded is Map) {
+          incoming.addAll(Map<String, dynamic>.from(decoded));
+        } else if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              final key = item['slug']?.toString() ?? 'symptom_${item['id']}';
+              incoming[key] = item;
+            }
+          }
+        }
+        if (incoming.isNotEmpty) {
           _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
-          _activeLibrary.addAll(decoded);
+          _activeLibrary.addAll(incoming);
           _hasLoadedFromPrefs = true;
           return;
         }
@@ -565,15 +576,29 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       if (res.statusCode == 200) {
         final dynamic data = jsonDecode(res.body);
         if (data is Map && data['status'] == 'success' && data['symptoms'] != null) {
-          final symptomsMap = Map<String, dynamic>.from(data['symptoms']);
-          
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(_cachedSymptomsKey, jsonEncode(symptomsMap));
+          final Map<String, dynamic> symptomsMap = {};
+          final rawSymptoms = data['symptoms'];
 
-          _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
-          _activeLibrary.addAll(symptomsMap);
-          _hasLoadedFromPrefs = true;
-          return true;
+          if (rawSymptoms is Map) {
+            symptomsMap.addAll(Map<String, dynamic>.from(rawSymptoms));
+          } else if (rawSymptoms is List) {
+            for (final item in rawSymptoms) {
+              if (item is Map) {
+                final key = item['slug']?.toString() ?? 'symptom_${item['id']}';
+                symptomsMap[key] = item;
+              }
+            }
+          }
+
+          if (symptomsMap.isNotEmpty) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_cachedSymptomsKey, jsonEncode(symptomsMap));
+
+            _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
+            _activeLibrary.addAll(symptomsMap);
+            _hasLoadedFromPrefs = true;
+            return true;
+          }
         }
       }
     } catch (_) {
