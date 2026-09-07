@@ -414,6 +414,30 @@ def ensure_offline_symptoms_table():
             ))
         conn.commit()
         print("Seeded baseline offline symptoms.")
+
+        # Ensure all existing rows (including admin-added symptoms) have their name and slug in keywords
+        cursor.execute("SELECT id, symptom_name, slug, keywords FROM offline_symptoms")
+        existing_rows = cursor.fetchall() or []
+        for row in existing_rows:
+            try:
+                row_kw = json.loads(row["keywords"]) if isinstance(row["keywords"], str) else (row["keywords"] or [])
+                kw_list = [k.lower().strip() for k in row_kw if isinstance(k, str) and k.strip()]
+                s_name = (row["symptom_name"] or "").lower().split('(')[0].strip()
+                s_slug = (row["slug"] or "").replace('_', ' ').strip()
+                changed = False
+                for essential in [s_name, s_slug]:
+                    if essential and essential not in kw_list:
+                        kw_list.insert(0, essential)
+                        changed = True
+                # If symptom is sakit ng paa, ensure 'paa' is also present
+                if 'paa' in s_name and 'paa' not in kw_list:
+                    kw_list.insert(0, 'paa')
+                    changed = True
+                if changed:
+                    cursor.execute("UPDATE offline_symptoms SET keywords = %s WHERE id = %s", (json.dumps(kw_list), row["id"]))
+            except Exception as kw_err:
+                print(f"Error repairing keywords for symptom {row.get('id')}: {kw_err}")
+        conn.commit()
     except mysql.connector.Error as error:
         print(f"Offline symptoms table setup failed: {error}")
     finally:
@@ -3154,18 +3178,28 @@ async def get_offline_library():
         
         symptoms = []
         for r in rows:
-            keywords = json.loads(r["keywords"]) if isinstance(r["keywords"], str) else (r["keywords"] or [])
+            raw_keywords = json.loads(r["keywords"]) if isinstance(r["keywords"], str) else (r["keywords"] or [])
             otc_meds = json.loads(r["otc_meds"]) if isinstance(r["otc_meds"], str) else (r["otc_meds"] or [])
             foods_to_eat = json.loads(r["foods_to_eat"]) if isinstance(r["foods_to_eat"], str) else (r["foods_to_eat"] or [])
             foods_to_avoid = json.loads(r["foods_to_avoid"]) if isinstance(r["foods_to_avoid"], str) else (r["foods_to_avoid"] or [])
             lifestyle_changes = json.loads(r["lifestyle_changes"]) if isinstance(r["lifestyle_changes"], str) else (r["lifestyle_changes"] or [])
             clarifying_questions = json.loads(r["clarifying_questions"]) if isinstance(r["clarifying_questions"], str) else (r["clarifying_questions"] or [])
 
+            # Guarantee symptom name and slug are included in keywords delivered to mobile clients
+            kw_list = [k.lower().strip() for k in raw_keywords if isinstance(k, str) and k.strip()]
+            clean_name = (r["symptom_name"] or "").lower().split('(')[0].strip()
+            clean_slug = (r["slug"] or "").lower().replace('_', ' ').strip()
+            for essential in [clean_name, clean_slug]:
+                if essential and essential not in kw_list:
+                    kw_list.insert(0, essential)
+            if 'paa' in clean_name and 'paa' not in kw_list:
+                kw_list.insert(0, 'paa')
+
             symptoms.append({
                 "id": r["id"],
                 "slug": r["slug"],
                 "symptom_name": r["symptom_name"],
-                "keywords": keywords,
+                "keywords": kw_list,
                 "reply": r["reply"],
                 "triageTier": r["triage_tier"],
                 "severityScore": r["severity_score"],
@@ -3261,6 +3295,12 @@ async def create_offline_symptom(request: OfflineSymptomCreateRequest, authoriza
         if cursor.fetchone():
             slug = f"{slug}_{int(time.time()) % 10000}"
 
+        # Ensure symptom name and slug are in keywords
+        kws = [k.lower().strip() for k in request.keywords if isinstance(k, str) and k.strip()]
+        for essential in [symptom_name.lower().split('(')[0].strip(), slug.replace('_', ' ').strip()]:
+            if essential and essential not in kws:
+                kws.insert(0, essential)
+
         cursor.execute("""
             INSERT INTO offline_symptoms
             (symptom_name, slug, keywords, reply, triage_tier, severity_score, 
@@ -3270,7 +3310,7 @@ async def create_offline_symptom(request: OfflineSymptomCreateRequest, authoriza
         """, (
             symptom_name,
             slug,
-            json.dumps(request.keywords),
+            json.dumps(kws),
             request.reply,
             request.triage_tier,
             request.severity_score,
@@ -3307,7 +3347,15 @@ async def update_offline_symptom(symptom_id: int, request: OfflineSymptomUpdateR
 
         symptom_name = request.symptom_name.strip() if request.symptom_name is not None else existing["symptom_name"]
         slug = request.slug.strip() if request.slug is not None else existing["slug"]
-        keywords_json = json.dumps(request.keywords) if request.keywords is not None else existing["keywords"]
+
+        if request.keywords is not None:
+            kws = [k.lower().strip() for k in request.keywords if isinstance(k, str) and k.strip()]
+            for essential in [symptom_name.lower().split('(')[0].strip(), slug.replace('_', ' ').strip()]:
+                if essential and essential not in kws:
+                    kws.insert(0, essential)
+            keywords_json = json.dumps(kws)
+        else:
+            keywords_json = existing["keywords"]
         reply = request.reply if request.reply is not None else existing["reply"]
         triage_tier = request.triage_tier if request.triage_tier is not None else existing["triage_tier"]
         severity_score = request.severity_score if request.severity_score is not None else existing["severity_score"]

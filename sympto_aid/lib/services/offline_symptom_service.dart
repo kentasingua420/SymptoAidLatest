@@ -633,15 +633,30 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       return followUp;
     }
 
-    // 2. Keyword match against active library
-    for (final entry in _activeLibrary.values) {
-      final val = Map<String, dynamic>.from(entry as Map);
+    // 2. Match against active library (checking name, slug, and keywords)
+    for (final entry in _activeLibrary.entries) {
+      final val = Map<String, dynamic>.from(entry.value as Map);
+      
+      // A. Check symptom name (e.g. "sakit ng paa", "fever", "toothache")
+      final rawName = (val['symptomName'] as String? ?? val['symptom_name'] as String? ?? '').toLowerCase();
+      final cleanName = rawName.split('(').first.trim();
+      if (cleanName.isNotEmpty && (lower.contains(cleanName) || cleanName.contains(lower))) {
+        return _normalizeEntry(val);
+      }
+
+      // B. Check slug (e.g. "sakit_ng_paa" -> "sakit ng paa")
+      final slug = (val['slug'] as String? ?? entry.key).toLowerCase().replaceAll('_', ' ').trim();
+      if (slug.isNotEmpty && (lower.contains(slug) || slug.contains(lower))) {
+        return _normalizeEntry(val);
+      }
+
+      // C. Check keywords list
       final dynamic rawKw = val['keywords'];
-      final List<String> keywords = rawKw is List ? rawKw.map((k) => k.toString().toLowerCase()).toList() : [];
+      final List<String> keywords = rawKw is List ? rawKw.map((k) => k.toString().toLowerCase().trim()).toList() : [];
 
       for (final kw in keywords) {
         if (kw.isEmpty) continue;
-        if (lower.contains(kw)) {
+        if (lower.contains(kw) || kw.contains(lower)) {
           return _normalizeEntry(val);
         }
       }

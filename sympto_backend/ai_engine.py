@@ -552,7 +552,14 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     # Validate and normalize keys to guarantee offline library compatibility
     data.setdefault("symptom_name", clean_name)
     data.setdefault("slug", slug)
-    data.setdefault("keywords", [clean_name.lower()])
+
+    # Ensure symptom name and slug are always included in keywords
+    raw_kw = data.get("keywords", [])
+    kw_list = [k.lower().strip() for k in raw_kw if isinstance(k, str) and k.strip()]
+    for essential in [clean_name.lower().strip(), slug.replace('_', ' ').strip()]:
+        if essential and essential not in kw_list:
+            kw_list.insert(0, essential)
+    data["keywords"] = list(dict.fromkeys(kw_list)) if kw_list else [clean_name.lower()]
     data.setdefault("reply", f"**{clean_name} — Offline Assessment**\n\nRest and monitor your symptoms.")
     data.setdefault("triage_tier", "MONITOR")
     data.setdefault("severity_score", 4)

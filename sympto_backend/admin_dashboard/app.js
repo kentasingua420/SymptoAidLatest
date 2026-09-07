@@ -1232,7 +1232,13 @@ async function draftSymptomWithAi() {
 
         // Auto-fill fields for admin review
         if (draft.slug) document.getElementById('modalSymptomSlug').value = draft.slug;
-        if (draft.keywords) document.getElementById('modalSymptomKeywords').value = Array.isArray(draft.keywords) ? draft.keywords.join(', ') : draft.keywords;
+        if (draft.keywords) {
+            let kws = Array.isArray(draft.keywords) ? [...draft.keywords] : [draft.keywords];
+            if (!kws.map(k => k.toLowerCase().trim()).includes(symptomName.toLowerCase().trim())) {
+                kws.unshift(symptomName.toLowerCase().trim());
+            }
+            document.getElementById('modalSymptomKeywords').value = kws.join(', ');
+        }
         if (draft.triage_tier) document.getElementById('modalTriageTier').value = draft.triage_tier;
         if (draft.severity_score !== undefined) document.getElementById('modalSeverityScore').value = draft.severity_score;
         if (draft.reply) document.getElementById('modalReply').value = draft.reply;
