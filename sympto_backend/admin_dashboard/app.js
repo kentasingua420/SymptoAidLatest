@@ -1199,17 +1199,50 @@ async function draftSymptomWithAi() {
     const nameInput = document.getElementById('modalSymptomName');
     const symptomName = nameInput ? nameInput.value.trim() : '';
     if (!symptomName) {
-        Swal.fire('Input Required', 'Please enter a Symptom Name (e.g. Toothache or Diarrhea) first so Gemini can research it.', 'warning');
+        Swal.fire('Input Required', 'Please enter a Symptom Name (e.g. Stiff Neck or Sakit ng Paa) first so Gemini can research it.', 'warning');
         if (nameInput) nameInput.focus();
         return;
     }
 
     const btn = document.getElementById('btnAiDraft');
     const originalText = btn ? btn.innerHTML : '';
+    const statusBox = document.getElementById('aiDraftStatusBox');
+    const statusTitle = document.getElementById('aiDraftStatusTitle');
+    const statusSub = document.getElementById('aiDraftStatusSub');
+    const spinner = document.getElementById('aiDraftSpinner');
+
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Researching WHO/DOH...';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Researching...';
     }
+
+    // Show modern loading status card with rotating steps
+    if (statusBox) {
+        statusBox.style.display = 'flex';
+        statusBox.style.background = 'linear-gradient(135deg, #f0f9ff, #e0f2fe)';
+        statusBox.style.borderColor = '#bae6fd';
+        if (spinner) spinner.style.display = 'block';
+    }
+
+    const steps = [
+        { title: `Analyzing "${symptomName}" with Gemini AI...`, sub: 'Detecting input language & matching clinical terminology' },
+        { title: 'Consulting WHO & Philippine DOH protocols...', sub: 'Selecting safe Philippine FDA-approved OTC medications' },
+        { title: 'Formulating clean clinical guidance...', sub: 'Drafting clarifying questions & mobile-friendly formatting' }
+    ];
+
+    let stepIndex = 0;
+    if (statusTitle && statusSub) {
+        statusTitle.textContent = steps[0].title;
+        statusSub.textContent = steps[0].sub;
+    }
+
+    const stepInterval = setInterval(() => {
+        stepIndex = (stepIndex + 1) % steps.length;
+        if (statusTitle && statusSub) {
+            statusTitle.textContent = steps[stepIndex].title;
+            statusSub.textContent = steps[stepIndex].sub;
+        }
+    }, 1500);
 
     try {
         const response = await fetch('/api/admin/offline-symptoms/ai-draft', {
@@ -1220,6 +1253,8 @@ async function draftSymptomWithAi() {
             },
             body: JSON.stringify({ symptom_name: symptomName })
         });
+
+        clearInterval(stepInterval);
 
         if (response.status === 401) { logout(); return; }
         const data = await response.json();
@@ -1249,6 +1284,18 @@ async function draftSymptomWithAi() {
         if (draft.clarifying_questions) document.getElementById('modalClarifyingQuestions').value = JSON.stringify(draft.clarifying_questions, null, 2);
         if (draft.medical_source) document.getElementById('modalMedicalSource').value = draft.medical_source;
 
+        // Show completed status banner
+        if (statusBox) {
+            statusBox.style.background = 'linear-gradient(135deg, #f0fdf4, #dcfce7)';
+            statusBox.style.borderColor = '#86efac';
+            if (spinner) spinner.style.display = 'none';
+            if (statusTitle) statusTitle.innerHTML = '✨ Clinical Draft Ready!';
+            if (statusSub) statusSub.innerHTML = 'Language matched and clean clinical guidance loaded below for your review.';
+            setTimeout(() => {
+                statusBox.style.display = 'none';
+            }, 3500);
+        }
+
         Swal.fire({
             icon: 'success',
             title: 'Draft Generated ✨',
@@ -1257,8 +1304,11 @@ async function draftSymptomWithAi() {
             showConfirmButton: false
         });
     } catch (err) {
+        clearInterval(stepInterval);
+        if (statusBox) statusBox.style.display = 'none';
         Swal.fire('Drafting Error', err.message || 'Unable to connect to AI drafting engine.', 'error');
     } finally {
+        clearInterval(stepInterval);
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = originalText;

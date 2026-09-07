@@ -20,7 +20,7 @@ from pydantic import BaseModel
 import mysql.connector
 
 from database import get_db_connection
-from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom
+from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom, sanitize_clinical_reply
 
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv()
@@ -415,8 +415,8 @@ def ensure_offline_symptoms_table():
         conn.commit()
         print("Seeded baseline offline symptoms.")
 
-        # Ensure all existing rows (including admin-added symptoms) have their name and slug in keywords
-        cursor.execute("SELECT id, symptom_name, slug, keywords FROM offline_symptoms")
+        # Ensure all existing rows have their name and slug in keywords and clean formatted reply
+        cursor.execute("SELECT id, symptom_name, slug, keywords, reply FROM offline_symptoms")
         existing_rows = cursor.fetchall() or []
         for row in existing_rows:
             try:
@@ -429,14 +429,19 @@ def ensure_offline_symptoms_table():
                     if essential and essential not in kw_list:
                         kw_list.insert(0, essential)
                         changed = True
-                # If symptom is sakit ng paa, ensure 'paa' is also present
                 if 'paa' in s_name and 'paa' not in kw_list:
                     kw_list.insert(0, 'paa')
                     changed = True
-                if changed:
-                    cursor.execute("UPDATE offline_symptoms SET keywords = %s WHERE id = %s", (json.dumps(kw_list), row["id"]))
+
+                # Sanitize reply to eliminate raw hashtags (#, ##, ###) and asterisk bullets
+                clean_rep = sanitize_clinical_reply(row.get("reply") or "")
+                reply_changed = clean_rep != row.get("reply")
+
+                if changed or reply_changed:
+                    cursor.execute("UPDATE offline_symptoms SET keywords = %s, reply = %s WHERE id = %s", 
+                                   (json.dumps(kw_list), clean_rep, row["id"]))
             except Exception as kw_err:
-                print(f"Error repairing keywords for symptom {row.get('id')}: {kw_err}")
+                print(f"Error repairing symptom {row.get('id')}: {kw_err}")
         conn.commit()
     except mysql.connector.Error as error:
         print(f"Offline symptoms table setup failed: {error}")
@@ -3200,7 +3205,7 @@ async def get_offline_library():
                 "slug": r["slug"],
                 "symptom_name": r["symptom_name"],
                 "keywords": kw_list,
-                "reply": r["reply"],
+                "reply": sanitize_clinical_reply(r["reply"]),
                 "triageTier": r["triage_tier"],
                 "severityScore": r["severity_score"],
                 "otcMeds": otc_meds,
@@ -3311,7 +3316,7 @@ async def create_offline_symptom(request: OfflineSymptomCreateRequest, authoriza
             symptom_name,
             slug,
             json.dumps(kws),
-            request.reply,
+            sanitize_clinical_reply(request.reply),
             request.triage_tier,
             request.severity_score,
             json.dumps(request.otc_meds),
@@ -3356,7 +3361,7 @@ async def update_offline_symptom(symptom_id: int, request: OfflineSymptomUpdateR
             keywords_json = json.dumps(kws)
         else:
             keywords_json = existing["keywords"]
-        reply = request.reply if request.reply is not None else existing["reply"]
+        reply = sanitize_clinical_reply(request.reply) if request.reply is not None else existing["reply"]
         triage_tier = request.triage_tier if request.triage_tier is not None else existing["triage_tier"]
         severity_score = request.severity_score if request.severity_score is not None else existing["severity_score"]
         otc_meds_json = json.dumps(request.otc_meds) if request.otc_meds is not None else existing["otc_meds"]

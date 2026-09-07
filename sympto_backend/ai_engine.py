@@ -445,6 +445,63 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
         raise last_error
 
 
+def detect_symptom_language(text: str) -> str:
+    """Detects whether an admin symptom name is primarily English, Tagalog, or Bisaya."""
+    lower = text.lower().strip()
+    if '(' in text and ')' in text:
+        first_part = text.split('(')[0].strip()
+        sub = detect_symptom_language(first_part)
+        if sub == "English":
+            return "English with Tagalog terms in parentheses"
+
+    bisaya_terms = [
+        'sakit sa', 'tiil', 'liog', 'bukobuko', 'hawak', 'labad', 'labad sa ulo',
+        'hilanat', 'hilantan', 'hubak', 'kalibanga', 'kasukaon', 'panuhot', 'hangak', 'tul-an'
+    ]
+    tagalog_terms = [
+        'sakit ng', 'masakit', 'sumasakit', 'leeg', 'likod', 'paa', 'tiyan', 'lalamunan',
+        'lagnat', 'ubo', 'sipon', 'plema', 'nagtatae', 'nahihilo', 'sinisikmura', 'pananakit', 'paninigas'
+    ]
+
+    b_count = sum(1 for w in bisaya_terms if w in lower)
+    t_count = sum(1 for w in tagalog_terms if w in lower)
+
+    if b_count > t_count and b_count >= 1:
+        return "Bisaya"
+    if t_count > b_count and t_count >= 1:
+        return "Tagalog"
+    return "English"
+
+
+def sanitize_clinical_reply(reply: str) -> str:
+    """Sanitizes raw markdown headings (#, ##, ###) and asterisk bullets from clinical reply."""
+    if not reply:
+        return ""
+    lines = []
+    for raw_line in reply.split('\n'):
+        line = raw_line.strip()
+        # Convert any markdown headers (#, ##, ###) into bold text
+        h_match = re.match(r'^[#]+\s*(.*)$', line)
+        if h_match:
+            heading = h_match.group(1).strip()
+            heading = re.sub(r'^\*\*|\*\*$', '', heading).strip()
+            if heading:
+                lines.append(f"**{heading}**")
+            continue
+        # Convert bullet lists like '* **Text**' or '- Text' or '* Text' into unicode bullet '• '
+        bullet_match = re.match(r'^[\*\-]\s+(.*)$', line)
+        if bullet_match:
+            item_text = bullet_match.group(1).strip()
+            lines.append(f"• {item_text}")
+            continue
+        lines.append(raw_line)
+
+    clean_text = '\n'.join(lines)
+    clean_text = re.sub(r'(?m)^#+\s*', '', clean_text)
+    clean_text = re.sub(r'•\s*[\*\-]\s*', '• ', clean_text)
+    return clean_text.strip()
+
+
 async def draft_offline_symptom(symptom_name: str) -> dict:
     """
     Uses Gemini to draft an evidence-based clinical knowledge base entry for an offline symptom,
@@ -453,6 +510,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     """
     clean_name = symptom_name.strip()
     slug = re.sub(r'[^a-z0-9]+', '_', clean_name.lower()).strip('_')
+    target_language = detect_symptom_language(clean_name)
     
     prompt = f"""
     You are a Senior Medical Officer and Clinical Triage Specialist adhering strictly to:
@@ -462,25 +520,56 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 
     TASK: Draft an offline clinical knowledge base entry for the symptom: "{clean_name}".
 
+    STRICT LANGUAGE REQUIREMENT (DETECTED INPUT LANGUAGE: {target_language}):
+    You MUST write the ENTIRE entry (the "reply", "otc_meds", "foods_to_eat", "foods_to_avoid", "lifestyle_changes", and "clarifying_questions") strictly in {target_language}:
+    - If detected language is English (e.g. "Stiff Neck", "Chest Pain", "Back Pain", "Migraine"):
+      -> You MUST write the ENTIRE reply and all guidance in 100% natural, clear, professional ENGLISH. Absolutely NO Tagalog or Bisaya sentences.
+    - If detected language is Tagalog / Filipino (e.g. "Sakit ng Paa", "Paninigas ng Leeg", "Sakit ng Tiyan"):
+      -> You MUST write the ENTIRE reply and all guidance in natural, compassionate TAGALOG / FILIPINO.
+    - If detected language is Bisaya / Cebuano (e.g. "Sakit sa Liog", "Sakit sa Tiil", "Labad sa Ulo"):
+      -> You MUST write the ENTIRE reply and all guidance in natural BISAYA / CEBUANO.
+    - If detected language is English with Tagalog notes (e.g. "Chest Pain (Sakit sa Dibdib)"):
+      -> Write primarily in ENGLISH, with Tagalog terms included in parentheses.
+
+    STRICT CLEAN FORMATTING RULES FOR "reply":
+    - ABSOLUTELY NO HASHTAGS (#, ##, ###). NEVER use '#' for headings!
+    - ABSOLUTELY NO ASTERISKS FOR BULLETS (* or -). NEVER use '*' or '-' for bullet points!
+    - For bullet points, ALWAYS use the clean unicode bullet character: "• " (e.g., "• Rest and elevate the affected area").
+    - Do NOT duplicate lists of medications, foods, or lifestyle tips inside the "reply" text — those are displayed separately in interactive chips.
+    - The "reply" MUST follow this exact clean structure:
+
+**[EMOJI] [Symptom Name] — Offline Assessment**
+
+[A brief, reassuring 2-3 sentence overview explaining what the symptom is and its most common causes, written in {target_language}.]
+
+**What you should know:**
+• [Clinical takeaway 1 in {target_language}]
+• [Clinical takeaway 2 in {target_language}]
+• [Clinical takeaway 3 in {target_language}]
+
+**Monitor for danger signs:**
+🚨 [Danger sign 1] • [Danger sign 2] • [Danger sign 3]
+
+*This is an offline response based on common clinical patterns. For full AI analysis, connect to the internet.*
+
     STRICT MEDICAL & SAFETY RULES:
     - MEDICATIONS: You MUST ONLY recommend safe Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol, Ibuprofen, Mefenamic Acid, Cetirizine, Antacids, Oral Rehydration Salts/Hydrite). 
       ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
-    - KEYWORDS: Provide 8 to 15 lowercase keywords in BOTH English and Tagalog/Filipino colloquial terms and common slang (e.g., "masakit", "sumasakit", etc.).
-    - CLINICAL REPLY: Provide a warm, clear Markdown assessment explaining common causes, self-care, and explicit RED FLAG danger signs that require an emergency room or doctor visit. End with the offline notice: "*This is an offline response based on common clinical patterns. For full AI analysis, connect to the internet.*"
+    - KEYWORDS: Provide 8 to 15 lowercase keywords in English, Tagalog, and colloquial slang (e.g. for Stiff Neck: "stiff neck", "neck pain", "sore neck", "leeg", "paninigas ng leeg", "masakit leeg", "ngalay leeg").
     - TRIAGE TIER: Must be one of: "MONITOR", "GREEN", "YELLOW", "RED".
     - SEVERITY SCORE: Integer from 1 to 10 (e.g., 3-5 for moderate, 7-10 for severe/emergency).
-    - CLARIFYING QUESTIONS: Exactly 2 or 3 follow-up questions. Each question MUST have:
+    - CLARIFYING QUESTIONS: Exactly 2 or 3 follow-up questions in {target_language}. Each question MUST have:
       - "id": integer in the 910-990 range.
       - "type": "multiple_choice", "yes_no", or "slider"
-      - "question_text": concise question string
-      - "options": list of strings (required for multiple_choice and yes_no)
+      - "question_text": concise question string in {target_language}
+      - "options": list of strings in {target_language} (required for multiple_choice and yes_no)
 
     You MUST output ONLY a valid, raw JSON object with this exact structure:
     {{
       "symptom_name": "{clean_name}",
       "slug": "{slug}",
       "keywords": ["keyword1", "keyword2", "tagalog1", "tagalog2"],
-      "reply": "Markdown formatted clinical response here...",
+      "reply": "Clean formatted clinical response following the template above...",
       "triage_tier": "MONITOR",
       "severity_score": 4,
       "otc_meds": ["Medicine 1 (dose guidance)", "Medicine 2 (dose guidance)"],
@@ -560,7 +649,11 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
         if essential and essential not in kw_list:
             kw_list.insert(0, essential)
     data["keywords"] = list(dict.fromkeys(kw_list)) if kw_list else [clean_name.lower()]
-    data.setdefault("reply", f"**{clean_name} — Offline Assessment**\n\nRest and monitor your symptoms.")
+    
+    # Sanitize clinical reply to strip any stray hashtags or asterisks
+    raw_reply = data.get("reply", f"**{clean_name} — Offline Assessment**\n\nRest and monitor your symptoms.")
+    data["reply"] = sanitize_clinical_reply(raw_reply)
+    
     data.setdefault("triage_tier", "MONITOR")
     data.setdefault("severity_score", 4)
     data.setdefault("otc_meds", ["Paracetamol (500mg every 4–6 hours as needed)"])

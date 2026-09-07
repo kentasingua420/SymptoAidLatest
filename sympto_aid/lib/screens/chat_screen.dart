@@ -1449,14 +1449,7 @@ class _ChatScreenState extends State<ChatScreen> {
               
               // Main Text
               if (message.text.isNotEmpty)
-                Text(
-                  message.text, 
-                  style: TextStyle(
-                    color: message.isUser ? Colors.white : const Color(0xFF0A2540), 
-                    fontSize: 15,
-                    height: 1.4
-                  )
-                ),
+                _buildCleanMessageText(message),
 
               // User message footer (Timestamp)
               if (message.isUser) ...[
@@ -1558,6 +1551,75 @@ class _ChatScreenState extends State<ChatScreen> {
           )),
         ],
       ),
+    );
+  }
+
+  /// Cleanly renders assistant and user messages without raw hashtags or asterisk clutter.
+  Widget _buildCleanMessageText(ChatMessage message) {
+    final textColor = message.isUser ? Colors.white : const Color(0xFF0A2540);
+
+    if (message.isUser) {
+      return Text(
+        message.text,
+        style: TextStyle(color: textColor, fontSize: 15, height: 1.4),
+      );
+    }
+
+    // Assistant response formatting: clean up markdown hashtags (#, ##, ###) and raw bullet asterisks (* )
+    final lines = message.text.split('\n');
+    final cleanedLines = <String>[];
+
+    for (final line in lines) {
+      var trimmed = line.trim();
+      // Remove raw hashtag headers: "### Title" -> "**Title**"
+      if (trimmed.startsWith('#')) {
+        trimmed = trimmed.replaceFirst(RegExp(r'^#+\s*'), '');
+        if (trimmed.isNotEmpty && !trimmed.startsWith('**')) {
+          trimmed = '**$trimmed**';
+        }
+      }
+      // Replace "* " or "- " with unicode bullet "• "
+      if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
+        trimmed = '• ${trimmed.substring(2).trim()}';
+      }
+      cleanedLines.add(trimmed);
+    }
+
+    final cleanedText = cleanedLines.join('\n');
+
+    // Parse **bold** into TextSpans so raw asterisks are hidden and rendered with bold font weight
+    final List<InlineSpan> spans = [];
+    final regex = RegExp(r'\*\*(.*?)\*\*');
+    int lastIndex = 0;
+
+    for (final match in regex.allMatches(cleanedText)) {
+      if (match.start > lastIndex) {
+        spans.add(TextSpan(
+          text: cleanedText.substring(lastIndex, match.start),
+          style: TextStyle(color: textColor, fontSize: 15, height: 1.4),
+        ));
+      }
+      spans.add(TextSpan(
+        text: match.group(1),
+        style: TextStyle(
+          color: textColor,
+          fontSize: 15,
+          fontWeight: FontWeight.w800,
+          height: 1.4,
+        ),
+      ));
+      lastIndex = match.end;
+    }
+
+    if (lastIndex < cleanedText.length) {
+      spans.add(TextSpan(
+        text: cleanedText.substring(lastIndex),
+        style: TextStyle(color: textColor, fontSize: 15, height: 1.4),
+      ));
+    }
+
+    return RichText(
+      text: TextSpan(children: spans),
     );
   }
 }
