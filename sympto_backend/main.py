@@ -287,45 +287,133 @@ def ensure_offline_symptoms_table():
         """)
         conn.commit()
 
-        # Check if empty, seed Fever and Headache
-        cursor.execute("SELECT COUNT(*) AS count FROM offline_symptoms")
-        row = cursor.fetchone()
-        if row and row.get("count", 0) == 0:
-            fever_keywords = json.dumps(["fever", "lagnat", "high temperature", "mainit ang katawan", "high temp", "temperature", "malagnat"])
-            fever_reply = """**🌡️ Fever — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **fever** (elevated body temperature above 37.5°C / 99.5°F).\n\n**What you should know:**\n• Fever is often a sign your immune system is fighting an infection.\n• Most fevers are caused by viral infections (flu, colds) and resolve within 3–5 days.\n• A fever above **39°C (102.2°F)** or lasting more than 3 days requires medical attention.\n• For children under 3 months with any fever, seek medical care immediately.\n\n**Monitor for danger signs:**\n🚨 Difficulty breathing • Stiff neck • Rash • Confusion • Seizures\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*"""
-            fever_otc = json.dumps(["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)"])
-            fever_eat = json.dumps(["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"])
-            fever_avoid = json.dumps(["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"])
-            fever_life = json.dumps(["Rest as much as possible", "Keep room well-ventilated and cool", "Apply a cool damp cloth to forehead", "Wear light, breathable clothing", "Monitor temperature every 4 hours"])
-            fever_q = json.dumps([
-                {"id": 901, "type": "multiple_choice", "question_text": "How high is your temperature?", "options": ["Below 38°C (mild)", "38–39°C (moderate)", "Above 39°C (high)", "I haven't checked"]},
-                {"id": 902, "type": "multiple_choice", "question_text": "How long have you had the fever?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]},
-                {"id": 903, "type": "multiple_choice", "question_text": "Do you have any other symptoms?", "options": ["Headache", "Body aches", "Sore throat", "Cough", "Chills", "None of these"]}
-            ])
+        # Ensure all standard baseline symptoms are seeded in database
+        defaults = [
+            {
+                "name": "Fever (Lagnat)",
+                "slug": "fever",
+                "keywords": ["fever", "lagnat", "high temperature", "mainit ang katawan", "high temp", "temperature", "malagnat"],
+                "reply": """**🌡️ Fever — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **fever** (elevated body temperature above 37.5°C / 99.5°F).\n\n**What you should know:**\n• Fever is often a sign your immune system is fighting an infection.\n• Most fevers are caused by viral infections (flu, colds) and resolve within 3–5 days.\n• A fever above **39°C (102.2°F)** or lasting more than 3 days requires medical attention.\n• For children under 3 months with any fever, seek medical care immediately.\n\n**Monitor for danger signs:**\n🚨 Difficulty breathing • Stiff neck • Rash • Confusion • Seizures\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 4,
+                "otc": ["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)"],
+                "eat": ["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"],
+                "avoid": ["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"],
+                "life": ["Rest as much as possible", "Keep room well-ventilated and cool", "Apply a cool damp cloth to forehead", "Wear light, breathable clothing", "Monitor temperature every 4 hours"],
+                "questions": [
+                    {"id": 901, "type": "multiple_choice", "question_text": "How high is your temperature?", "options": ["Below 38°C (mild)", "38–39°C (moderate)", "Above 39°C (high)", "I haven't checked"]},
+                    {"id": 902, "type": "multiple_choice", "question_text": "How long have you had the fever?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]},
+                    {"id": 903, "type": "multiple_choice", "question_text": "Do you have any other symptoms?", "options": ["Headache", "Body aches", "Sore throat", "Cough", "Chills", "None of these"]}
+                ]
+            },
+            {
+                "name": "Headache (Sakit ng Ulo)",
+                "slug": "headache",
+                "keywords": ["headache", "sakit ng ulo", "head pain", "migraine", "masakit ulo", "sumasakit ulo", "head ache", "tension headache", "throbbing head"],
+                "reply": """**🤕 Headache — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **headache**, which is one of the most common health complaints.\n\n**What you should know:**\n• Most headaches are **tension-type headaches** caused by stress, fatigue, poor posture, or dehydration.\n• **Migraines** are more intense, often one-sided, and may include nausea, light/sound sensitivity, or visual disturbances (aura).\n• Headaches can also be triggered by skipped meals, lack of sleep, eye strain, or caffeine withdrawal.\n• Most headaches resolve within a few hours with rest and OTC pain relief.\n\n**Seek medical attention immediately if you experience:**\n🚨 Sudden 'worst headache of your life' • Fever + stiff neck • Confusion or slurred speech • Vision changes • Headache after a head injury • Weakness or numbness on one side\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 3,
+                "otc": ["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)", "Aspirin (for adults only, 300–600mg every 4–6 hours)"],
+                "eat": ["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"],
+                "avoid": ["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"],
+                "life": ["Rest in a quiet, dark room", "Apply a cold or warm compress to forehead or neck", "Drink plenty of water", "Practice deep breathing or relaxation techniques", "Avoid screen time until headache subsides", "Maintain a regular sleep schedule", "Take breaks if working at a computer for long periods"],
+                "questions": [
+                    {"id": 904, "type": "multiple_choice", "question_text": "Where is the pain located?", "options": ["Forehead / temples", "One side of the head", "Back of the head / neck", "All over", "Behind the eyes"]},
+                    {"id": 905, "type": "multiple_choice", "question_text": "How would you describe the pain?", "options": ["Dull, constant pressure", "Throbbing or pulsing", "Sharp or stabbing", "Tight band around head"]},
+                    {"id": 906, "type": "multiple_choice", "question_text": "How long have you had this headache?", "options": ["Less than 1 hour", "A few hours", "1–2 days", "More than 3 days"]},
+                    {"id": 907, "type": "yes_no", "question_text": "Are you also experiencing nausea or sensitivity to light/sound?", "options": ["Yes", "No"]}
+                ]
+            },
+            {
+                "name": "Toothache (Sakit ng Ngipin)",
+                "slug": "toothache",
+                "keywords": ["toothache", "sakit ng ngipin", "masakit ngipin", "dental pain", "ngipin", "sumasakit ngipin", "tooth ache", "masakit ang ngipin", "dentista"],
+                "reply": """**🦷 Toothache (Sakit ng Ngipin) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing dental discomfort or a **toothache**.\n\n**What you should know:**\n• Most toothaches are caused by tooth decay, cavities, inflamed dental pulp, gum irritation, or an impacted wisdom tooth.\n• Temporary home care helps manage pain, but toothaches generally require a licensed dentist to resolve the underlying cause.\n• Warm salt water mouth rinses help cleanse the affected area and reduce bacterial activity.\n\n**Seek immediate dental or medical emergency care if you experience:**\n🚨 Facial or jaw swelling • Fever with chills • Inability to swallow or open mouth fully • Severe throbbing pain radiating to the neck or ear\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 4,
+                "otc": ["Paracetamol (500mg every 4–6 hours as needed for pain)", "Ibuprofen (200–400mg every 6–8 hours with meals, if no stomach ulcers)", "Mefenamic Acid (500mg every 8 hours with food for acute dental pain, max 7 days)"],
+                "eat": ["Soft, warm foods (lugaw, soup, mashed potatoes)", "Warm water and hydrating fluids", "Bananas and soft fruits", "Yogurt or pudding"],
+                "avoid": ["Very hot, cold, or icy beverages", "Hard, crunchy, or chewy foods (nuts, candies)", "Sugary sweets and carbonated sodas", "Citrus or highly acidic foods that sting exposed dentin"],
+                "life": ["Gently rinse mouth with warm salt water (1/2 tsp salt in 1 cup warm water) 3–4 times daily", "Apply a cold compress to the outside of your cheek for 15 minutes at a time", "Avoid placing crushed aspirin or painkillers directly against gums (can cause chemical burns)", "Keep your head elevated while lying down to reduce throbbing pressure", "Schedule an appointment with a dental clinic as soon as possible"],
+                "questions": [
+                    {"id": 908, "type": "yes_no", "question_text": "Do you notice any swelling on your face, jaw, or gums?", "options": ["Yes", "No"]},
+                    {"id": 909, "type": "multiple_choice", "question_text": "What triggers or worsens the pain?", "options": ["Cold or hot food/drinks", "Biting or chewing", "Constant throbbing with no trigger", "Lying down flat"]},
+                    {"id": 910, "type": "multiple_choice", "question_text": "How long has the toothache lasted?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]}
+                ]
+            },
+            {
+                "name": "Cough (Ubo)",
+                "slug": "cough",
+                "keywords": ["cough", "ubo", "inuubo", "ubong may plema", "tuyo na ubo", "dry cough", "wet cough", "productive cough", "plema", "makati ang lalamunan", "coughing"],
+                "reply": """**🫁 Cough (Ubo) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **cough**, which is a natural reflex to clear the airways of mucus, irritants, or foreign particles.\n\n**What you should know:**\n• **Dry cough (walang plema):** Often caused by viral throat irritation, allergies, dust, or environmental irritants.\n• **Wet/productive cough (may plema):** Expels secretions from the respiratory tract, commonly accompanying the common cold or bronchitis.\n• Stay well-hydrated to thin mucus secretions.\n\n**Seek immediate medical attention if you experience:**\n🚨 Difficulty breathing or shortness of breath • Coughing up blood or rust-colored phlegm • High fever lasting more than 3 days • Persistent chest pain when breathing • Wheezing or stridor\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 3,
+                "otc": ["For wet cough: Guaifenesin or Carbocisteine (helps loosen and expel thick phlegm)", "For dry, tickly cough: Dextromethorphan (suppresses disruptive nighttime coughing)", "Warm water with calamansi/lemon and honey (natural soothing remedy)", "Throat lozenges for soothing pharyngeal irritation"],
+                "eat": ["Warm chicken broth, soups, and lugaw", "Abundant warm water and herbal teas (ginger, salabat)", "Honey with warm water or calamansi juice (for children above 1 year)", "Vitamin C-rich fruits (oranges, papayas, strawberries)"],
+                "avoid": ["Ice-cold or iced drinks", "Fried, oily, and greasy snacks that trigger throat irritation", "Dairy products if they make your phlegm feel heavier", "Very spicy or powdered seasonings"],
+                "life": ["Drink at least 8–10 glasses of warm water daily to keep airways hydrated", "Inhale steam from a bowl of hot water to loosen chest congestion", "Use an extra pillow to elevate your head while sleeping", "Avoid cigarette smoke, vaping, and air pollution", "Rest your voice and get adequate sleep"],
+                "questions": [
+                    {"id": 911, "type": "multiple_choice", "question_text": "What type of cough are you experiencing?", "options": ["Dry and tickly (no phlegm)", "Productive / wet (with phlegm)", "Barking or seal-like", "Sudden coughing fits"]},
+                    {"id": 912, "type": "multiple_choice", "question_text": "What color is your phlegm (if any)?", "options": ["Clear / white", "Yellow or greenish", "Brownish / rust-colored", "No phlegm (dry)"]},
+                    {"id": 913, "type": "yes_no", "question_text": "Are you experiencing any shortness of breath or wheezing?", "options": ["Yes", "No"]}
+                ]
+            },
+            {
+                "name": "Common Cold (Sipon)",
+                "slug": "colds",
+                "keywords": ["colds", "sipon", "runny nose", "barado ang ilong", "baradong ilong", "bahing", "sneeze", "congestion", "sinus", "stuffy nose", "sneezing"],
+                "reply": """**🤧 Common Cold (Sipon) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing the **common cold** (viral upper respiratory tract infection).\n\n**What you should know:**\n• The common cold is caused by viral infections (most frequently rhinoviruses) and resolves on its own within 7–10 days.\n• Antibiotics are **not effective** against viral colds and should never be taken without a physician's prescription.\n• Primary care focuses on symptom relief, hydration, and nasal clearing.\n\n**Consult a healthcare clinic if you experience:**\n🚨 High fever (>38.5°C) • Symptoms lasting longer than 10–14 days without improvement • Severe sinus/facial pain or eye swelling • Earache or difficulty hearing\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 2,
+                "otc": ["Cetirizine or Loratadine (for sneezing, runny nose, and itchy watery eyes)", "Phenylephrine oral decongestants (for nasal blockage; consult if hypertensive)", "Saline nasal spray or drops (safely flushes nasal passages)", "Paracetamol (for accompanying low-grade fever or mild headache)"],
+                "eat": ["Warm water, warm lemon/calamansi tea", "Chicken noodle soup and warm broths", "Citrus fruits (calamansi, dalandan, oranges)", "Lugaw with ginger (salabat)"],
+                "avoid": ["Ice-cold water and chilled desserts", "Dairy in large amounts if it increases sensation of mucus", "Alcohol and excessive caffeine (promotes dehydration)"],
+                "life": ["Use normal saline nasal rinse to clear crusting and congested nasal passages", "Steam inhalation (suob) for 10 minutes to soothe swollen nasal tissues", "Wash hands frequently with soap to prevent spreading viruses to family members", "Elevate your head with an extra pillow when sleeping", "Get at least 8 hours of restorative sleep"],
+                "questions": [
+                    {"id": 914, "type": "multiple_choice", "question_text": "What is your primary cold symptom?", "options": ["Runny nose (watery mucus)", "Stuffy / congested nose", "Frequent sneezing", "Sinus pressure around forehead/cheeks"]},
+                    {"id": 915, "type": "yes_no", "question_text": "Do you also have a fever or body chills?", "options": ["Yes", "No"]},
+                    {"id": 916, "type": "multiple_choice", "question_text": "How many days have you had these symptoms?", "options": ["1–3 days", "4–7 days", "More than a week", "More than 2 weeks"]}
+                ]
+            },
+            {
+                "name": "Stomach Ache (Sakit ng Tiyan)",
+                "slug": "stomach_ache",
+                "keywords": ["stomach ache", "sakit ng tiyan", "abdominal pain", "masakit tiyan", "kabag", "cramping", "hyperacidity", "sinisikmura", "heartburn", "acid reflux", "diarrhea", "nagtatae", "tiyan"],
+                "reply": """**🤢 Stomach Ache / Abdominal Discomfort (Sakit ng Tiyan) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing **abdominal discomfort**, which can range from mild indigestion or gas to gastritis or gastroenteritis.\n\n**What you should know:**\n• Mild stomach pain is frequently caused by indigestion, gas (kabag), hyperacidity, or eating irritating foods.\n• If accompanied by loose stools, preventing dehydration with oral rehydration salts (ORS) is the top priority.\n• Never take strong pain relievers like NSAIDs (Ibuprofen, Mefenamic Acid) on an empty stomach with acid pain.\n\n**Seek immediate emergency medical care if you experience:**\n🚨 Severe, sudden, or unbearable sharp abdominal pain • Inability to keep any fluids down for >24 hours • Black, tarry stools or blood in vomit/stool • High fever with rigid, tender belly • Pain starting around the navel and moving to the lower right abdomen (possible appendicitis)\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
+                "tier": "MONITOR",
+                "severity": 4,
+                "otc": ["Antacids (Aluminum/Magnesium Hydroxide or Calcium Carbonate) for hyperacidity and heartburn", "Simethicone (for bloating, gas, and kabag)", "Oral Rehydration Salts (ORS / Hydrite) for replenishing lost fluids if having loose stools", "Hyoscine-N-butylbromide (for mild smooth muscle abdominal cramps)"],
+                "eat": ["BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast", "Oral Rehydration Salts dissolved in clean drinking water", "Clear broths and electrolyte solutions", "Ginger or chamomile tea (eases gut spasms)"],
+                "avoid": ["Dairy products and cow's milk until gut recovers", "Fatty, deep-fried, and greasy meals", "Spicy dishes, chili, and acidic tomato sauces", "Coffee, tea, alcohol, and carbonated sodas", "Artificial sweeteners and beans that produce excessive gas"],
+                "life": ["Sip small amounts of fluids frequently rather than gulping large glasses", "Apply a warm heating pad or warm water bag to the abdomen for 15–20 minutes", "Eat smaller, more frequent meals instead of heavy portions", "Avoid lying flat immediately after eating; stay upright for at least 2 hours", "Rest in a comfortable curled or semi-reclined posture"],
+                "questions": [
+                    {"id": 917, "type": "multiple_choice", "question_text": "Where is the pain located in your abdomen?", "options": ["Upper middle (stomach/acid area)", "Lower right abdomen", "Lower abdomen / pelvic", "All over / cramping"]},
+                    {"id": 918, "type": "yes_no", "question_text": "Are you also having diarrhea or loose watery stools?", "options": ["Yes", "No"]},
+                    {"id": 919, "type": "yes_no", "question_text": "Have you vomited or felt severe nausea?", "options": ["Yes", "No"]}
+                ]
+            }
+        ]
 
-            headache_keywords = json.dumps(["headache", "sakit ng ulo", "head pain", "migraine", "masakit ulo", "sumasakit ulo", "head ache", "tension headache", "throbbing head"])
-            headache_reply = """**🤕 Headache — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **headache**, which is one of the most common health complaints.\n\n**What you should know:**\n• Most headaches are **tension-type headaches** caused by stress, fatigue, poor posture, or dehydration.\n• **Migraines** are more intense, often one-sided, and may include nausea, light/sound sensitivity, or visual disturbances (aura).\n• Headaches can also be triggered by skipped meals, lack of sleep, eye strain, or caffeine withdrawal.\n• Most headaches resolve within a few hours with rest and OTC pain relief.\n\n**Seek medical attention immediately if you experience:**\n🚨 Sudden 'worst headache of your life' • Fever + stiff neck • Confusion or slurred speech • Vision changes • Headache after a head injury • Weakness or numbness on one side\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*"""
-            headache_otc = json.dumps(["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)", "Aspirin (for adults only, 300–600mg every 4–6 hours)"])
-            headache_eat = json.dumps(["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"])
-            headache_avoid = json.dumps(["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"])
-            headache_life = json.dumps(["Rest in a quiet, dark room", "Apply a cold or warm compress to forehead or neck", "Drink plenty of water", "Practice deep breathing or relaxation techniques", "Avoid screen time until headache subsides", "Maintain a regular sleep schedule", "Take breaks if working at a computer for long periods"])
-            headache_q = json.dumps([
-                {"id": 904, "type": "multiple_choice", "question_text": "Where is the pain located?", "options": ["Forehead / temples", "One side of the head", "Back of the head / neck", "All over", "Behind the eyes"]},
-                {"id": 905, "type": "multiple_choice", "question_text": "How would you describe the pain?", "options": ["Dull, constant pressure", "Throbbing or pulsing", "Sharp or stabbing", "Tight band around head"]},
-                {"id": 906, "type": "multiple_choice", "question_text": "How long have you had this headache?", "options": ["Less than 1 hour", "A few hours", "1–2 days", "More than 3 days"]},
-                {"id": 907, "type": "yes_no", "question_text": "Are you also experiencing nausea or sensitivity to light/sound?", "options": ["Yes", "No"]}
-            ])
-
+        for b in defaults:
             cursor.execute("""
-                INSERT INTO offline_symptoms 
+                INSERT IGNORE INTO offline_symptoms 
                 (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
-                VALUES 
-                ('Fever (Lagnat)', 'fever', %s, %s, 'MONITOR', 4, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1),
-                ('Headache (Sakit ng Ulo)', 'headache', %s, %s, 'MONITOR', 3, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
-            """, (fever_keywords, fever_reply, fever_otc, fever_eat, fever_avoid, fever_life, fever_q,
-                  headache_keywords, headache_reply, headache_otc, headache_eat, headache_avoid, headache_life, headache_q))
-            conn.commit()
-            print("Seeded initial offline symptoms: Fever and Headache.")
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+            """, (
+                b["name"],
+                b["slug"],
+                json.dumps(b["keywords"]),
+                b["reply"],
+                b["tier"],
+                b["severity"],
+                json.dumps(b["otc"]),
+                json.dumps(b["eat"]),
+                json.dumps(b["avoid"]),
+                json.dumps(b["life"]),
+                json.dumps(b["questions"])
+            ))
+        conn.commit()
+        print("Seeded baseline offline symptoms.")
     except mysql.connector.Error as error:
         print(f"Offline symptoms table setup failed: {error}")
     finally:
