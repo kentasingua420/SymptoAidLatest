@@ -46,8 +46,16 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _initConnectivity() async {
+    // Load cached offline symptoms from storage
+    await OfflineSymptomService.loadCachedLibrary();
+
     final online = await OfflineSymptomService.isOnline();
     if (mounted) setState(() => _isOffline = !online);
+
+    // Silently fetch any newly published offline symptoms when online
+    if (online) {
+      OfflineSymptomService.syncLibrary(backendUrl);
+    }
 
     // Listen for connectivity changes
     OfflineSymptomService.onConnectivityChanged.listen((results) async {
@@ -58,9 +66,10 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         final wasOffline = _isOffline;
         setState(() => _isOffline = !nowOnline);
-        // When coming back online, sync the offline queue
+        // When coming back online, sync the offline queue & refresh offline library
         if (wasOffline && nowOnline) {
           _syncOfflineQueue();
+          OfflineSymptomService.syncLibrary(backendUrl);
         }
       }
     });

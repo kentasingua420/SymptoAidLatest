@@ -443,3 +443,124 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
 
     if not full_text:
         raise last_error
+
+
+async def draft_offline_symptom(symptom_name: str) -> dict:
+    """
+    Uses Gemini to draft an evidence-based clinical knowledge base entry for an offline symptom,
+    strictly grounded in Philippine DOH Clinical Practice Guidelines and WHO Primary Care Guidelines.
+    Restricts medications strictly to safe, Philippine FDA-approved Over-the-Counter (OTC) remedies.
+    """
+    clean_name = symptom_name.strip()
+    slug = re.sub(r'[^a-z0-9]+', '_', clean_name.lower()).strip('_')
+    
+    prompt = f"""
+    You are a Senior Medical Officer and Clinical Triage Specialist adhering strictly to:
+    1. Philippine Department of Health (DOH) Clinical Practice Guidelines
+    2. World Health Organization (WHO) Primary Care Guidelines
+    3. Philippine FDA-approved Over-the-Counter (OTC) Medication Monographs
+
+    TASK: Draft an offline clinical knowledge base entry for the symptom: "{clean_name}".
+
+    STRICT MEDICAL & SAFETY RULES:
+    - MEDICATIONS: You MUST ONLY recommend safe Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol, Ibuprofen, Mefenamic Acid, Cetirizine, Antacids, Oral Rehydration Salts/Hydrite). 
+      ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
+    - KEYWORDS: Provide 8 to 15 lowercase keywords in BOTH English and Tagalog/Filipino colloquial terms and common slang (e.g., "masakit", "sumasakit", etc.).
+    - CLINICAL REPLY: Provide a warm, clear Markdown assessment explaining common causes, self-care, and explicit RED FLAG danger signs that require an emergency room or doctor visit. End with the offline notice: "*This is an offline response based on common clinical patterns. For full AI analysis, connect to the internet.*"
+    - TRIAGE TIER: Must be one of: "MONITOR", "GREEN", "YELLOW", "RED".
+    - SEVERITY SCORE: Integer from 1 to 10 (e.g., 3-5 for moderate, 7-10 for severe/emergency).
+    - CLARIFYING QUESTIONS: Exactly 2 or 3 follow-up questions. Each question MUST have:
+      - "id": integer in the 910-990 range.
+      - "type": "multiple_choice", "yes_no", or "slider"
+      - "question_text": concise question string
+      - "options": list of strings (required for multiple_choice and yes_no)
+
+    You MUST output ONLY a valid, raw JSON object with this exact structure:
+    {{
+      "symptom_name": "{clean_name}",
+      "slug": "{slug}",
+      "keywords": ["keyword1", "keyword2", "tagalog1", "tagalog2"],
+      "reply": "Markdown formatted clinical response here...",
+      "triage_tier": "MONITOR",
+      "severity_score": 4,
+      "otc_meds": ["Medicine 1 (dose guidance)", "Medicine 2 (dose guidance)"],
+      "foods_to_eat": ["Recommended food 1", "Recommended food 2"],
+      "foods_to_avoid": ["Food to avoid 1", "Food to avoid 2"],
+      "lifestyle_changes": ["Self-care tip 1", "Self-care tip 2"],
+      "clarifying_questions": [
+        {{
+          "id": 911,
+          "type": "multiple_choice",
+          "question_text": "Question text here?",
+          "options": ["Option A", "Option B", "Option C"]
+        }}
+      ],
+      "medical_source": "Philippine DOH & WHO Clinical Guidelines"
+    }}
+    """
+
+    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    response = None
+    last_error = None
+
+    global _current_key_cursor
+    num_clients = len(gemini_clients)
+    start_cursor = _current_key_cursor
+    _current_key_cursor = (_current_key_cursor + 1) % num_clients
+
+    for offset in range(num_clients):
+        client_index = (start_cursor + offset) % num_clients
+        api_client = gemini_clients[client_index]
+        for model_name in models_to_try:
+            for attempt in range(2):
+                try:
+                    response = await api_client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt
+                    )
+                    break
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e)
+                    if "503" in err_str:
+                        await asyncio.sleep(2)
+                    elif "429" in err_str:
+                        await asyncio.sleep(1)
+                        break
+                    elif "404" in err_str:
+                        break
+                    else:
+                        break
+            if response:
+                break
+        if response:
+            break
+
+    if not response:
+        raise last_error or RuntimeError("Could not generate offline symptom draft.")
+
+    raw_text = response.text.strip()
+    json_match = re.search(r'\{.*\}', raw_text, re.DOTALL)
+    clean_json = json_match.group(0) if json_match else raw_text
+
+    try:
+        data = json.loads(clean_json)
+    except Exception:
+        cleaned = re.sub(r',\s*([\}\]])', r'\1', clean_json)
+        data = json.loads(cleaned)
+
+    # Validate and normalize keys to guarantee offline library compatibility
+    data.setdefault("symptom_name", clean_name)
+    data.setdefault("slug", slug)
+    data.setdefault("keywords", [clean_name.lower()])
+    data.setdefault("reply", f"**{clean_name} — Offline Assessment**\n\nRest and monitor your symptoms.")
+    data.setdefault("triage_tier", "MONITOR")
+    data.setdefault("severity_score", 4)
+    data.setdefault("otc_meds", ["Paracetamol (500mg every 4–6 hours as needed)"])
+    data.setdefault("foods_to_eat", ["Water and clear fluids", "Soft nutritious meals"])
+    data.setdefault("foods_to_avoid", ["Excessive caffeine", "Alcohol", "Very spicy foods"])
+    data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])
+    data.setdefault("clarifying_questions", [])
+    data.setdefault("medical_source", "Philippine DOH & WHO Clinical Guidelines")
+
+    return data

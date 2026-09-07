@@ -20,7 +20,7 @@ from pydantic import BaseModel
 import mysql.connector
 
 from database import get_db_connection
-from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata
+from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom
 
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv()
@@ -256,14 +256,124 @@ def get_pacific_quota_window():
         "tz_label": tz_label
     }
 
+def ensure_offline_symptoms_table():
+    """Create the offline_symptoms table if it doesn't exist and seed defaults."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS offline_symptoms (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                symptom_name VARCHAR(150) NOT NULL,
+                slug VARCHAR(100) UNIQUE NOT NULL,
+                keywords JSON NOT NULL,
+                reply TEXT NOT NULL,
+                triage_tier VARCHAR(20) NOT NULL DEFAULT 'MONITOR',
+                severity_score INT NOT NULL DEFAULT 4,
+                otc_meds JSON NOT NULL,
+                foods_to_eat JSON NOT NULL,
+                foods_to_avoid JSON NOT NULL,
+                lifestyle_changes JSON NOT NULL,
+                clarifying_questions JSON NOT NULL,
+                medical_source VARCHAR(255) DEFAULT 'Philippine DOH & WHO Clinical Guidelines',
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_offline_slug (slug),
+                INDEX idx_offline_active (is_active)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+
+        # Check if empty, seed Fever and Headache
+        cursor.execute("SELECT COUNT(*) AS count FROM offline_symptoms")
+        row = cursor.fetchone()
+        if row and row.get("count", 0) == 0:
+            fever_keywords = json.dumps(["fever", "lagnat", "high temperature", "mainit ang katawan", "high temp", "temperature", "malagnat"])
+            fever_reply = """**🌡️ Fever — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **fever** (elevated body temperature above 37.5°C / 99.5°F).\n\n**What you should know:**\n• Fever is often a sign your immune system is fighting an infection.\n• Most fevers are caused by viral infections (flu, colds) and resolve within 3–5 days.\n• A fever above **39°C (102.2°F)** or lasting more than 3 days requires medical attention.\n• For children under 3 months with any fever, seek medical care immediately.\n\n**Monitor for danger signs:**\n🚨 Difficulty breathing • Stiff neck • Rash • Confusion • Seizures\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*"""
+            fever_otc = json.dumps(["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)"])
+            fever_eat = json.dumps(["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"])
+            fever_avoid = json.dumps(["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"])
+            fever_life = json.dumps(["Rest as much as possible", "Keep room well-ventilated and cool", "Apply a cool damp cloth to forehead", "Wear light, breathable clothing", "Monitor temperature every 4 hours"])
+            fever_q = json.dumps([
+                {"id": 901, "type": "multiple_choice", "question_text": "How high is your temperature?", "options": ["Below 38°C (mild)", "38–39°C (moderate)", "Above 39°C (high)", "I haven't checked"]},
+                {"id": 902, "type": "multiple_choice", "question_text": "How long have you had the fever?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]},
+                {"id": 903, "type": "multiple_choice", "question_text": "Do you have any other symptoms?", "options": ["Headache", "Body aches", "Sore throat", "Cough", "Chills", "None of these"]}
+            ])
+
+            headache_keywords = json.dumps(["headache", "sakit ng ulo", "head pain", "migraine", "masakit ulo", "sumasakit ulo", "head ache", "tension headache", "throbbing head"])
+            headache_reply = """**🤕 Headache — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **headache**, which is one of the most common health complaints.\n\n**What you should know:**\n• Most headaches are **tension-type headaches** caused by stress, fatigue, poor posture, or dehydration.\n• **Migraines** are more intense, often one-sided, and may include nausea, light/sound sensitivity, or visual disturbances (aura).\n• Headaches can also be triggered by skipped meals, lack of sleep, eye strain, or caffeine withdrawal.\n• Most headaches resolve within a few hours with rest and OTC pain relief.\n\n**Seek medical attention immediately if you experience:**\n🚨 Sudden 'worst headache of your life' • Fever + stiff neck • Confusion or slurred speech • Vision changes • Headache after a head injury • Weakness or numbness on one side\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*"""
+            headache_otc = json.dumps(["Paracetamol (500mg every 4–6 hours)", "Ibuprofen (200–400mg every 6–8 hours, with food)", "Aspirin (for adults only, 300–600mg every 4–6 hours)"])
+            headache_eat = json.dumps(["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"])
+            headache_avoid = json.dumps(["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"])
+            headache_life = json.dumps(["Rest in a quiet, dark room", "Apply a cold or warm compress to forehead or neck", "Drink plenty of water", "Practice deep breathing or relaxation techniques", "Avoid screen time until headache subsides", "Maintain a regular sleep schedule", "Take breaks if working at a computer for long periods"])
+            headache_q = json.dumps([
+                {"id": 904, "type": "multiple_choice", "question_text": "Where is the pain located?", "options": ["Forehead / temples", "One side of the head", "Back of the head / neck", "All over", "Behind the eyes"]},
+                {"id": 905, "type": "multiple_choice", "question_text": "How would you describe the pain?", "options": ["Dull, constant pressure", "Throbbing or pulsing", "Sharp or stabbing", "Tight band around head"]},
+                {"id": 906, "type": "multiple_choice", "question_text": "How long have you had this headache?", "options": ["Less than 1 hour", "A few hours", "1–2 days", "More than 3 days"]},
+                {"id": 907, "type": "yes_no", "question_text": "Are you also experiencing nausea or sensitivity to light/sound?", "options": ["Yes", "No"]}
+            ])
+
+            cursor.execute("""
+                INSERT INTO offline_symptoms 
+                (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
+                VALUES 
+                ('Fever (Lagnat)', 'fever', %s, %s, 'MONITOR', 4, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1),
+                ('Headache (Sakit ng Ulo)', 'headache', %s, %s, 'MONITOR', 3, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+            """, (fever_keywords, fever_reply, fever_otc, fever_eat, fever_avoid, fever_life, fever_q,
+                  headache_keywords, headache_reply, headache_otc, headache_eat, headache_avoid, headache_life, headache_q))
+            conn.commit()
+            print("Seeded initial offline symptoms: Fever and Headache.")
+    except mysql.connector.Error as error:
+        print(f"Offline symptoms table setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 @app.on_event("startup")
 async def on_startup():
     ensure_user_activity_log_table()
     ensure_user_trusted_devices_table()
     ensure_admin_table()
     ensure_ai_token_usage_table()
+    ensure_offline_symptoms_table()
 
 # 4. Data Models
+class OfflineDraftRequest(BaseModel):
+    symptom_name: str
+
+class OfflineSymptomCreateRequest(BaseModel):
+    symptom_name: str
+    slug: Optional[str] = None
+    keywords: list[str]
+    reply: str
+    triage_tier: str = "MONITOR"
+    severity_score: int = 4
+    otc_meds: list[str] = []
+    foods_to_eat: list[str] = []
+    foods_to_avoid: list[str] = []
+    lifestyle_changes: list[str] = []
+    clarifying_questions: list[dict] = []
+    medical_source: str = "Philippine DOH & WHO Clinical Guidelines"
+    is_active: bool = True
+
+class OfflineSymptomUpdateRequest(BaseModel):
+    symptom_name: Optional[str] = None
+    slug: Optional[str] = None
+    keywords: Optional[list[str]] = None
+    reply: Optional[str] = None
+    triage_tier: Optional[str] = None
+    severity_score: Optional[int] = None
+    otc_meds: Optional[list[str]] = None
+    foods_to_eat: Optional[list[str]] = None
+    foods_to_avoid: Optional[list[str]] = None
+    lifestyle_changes: Optional[list[str]] = None
+    clarifying_questions: Optional[list[dict]] = None
+    medical_source: Optional[str] = None
+    is_active: Optional[bool] = None
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
@@ -2933,6 +3043,234 @@ async def save_admin_comment(request: AdminCommentRequest, authorization: str = 
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
+
+# --- OFFLINE KNOWLEDGE BASE ENDPOINTS ---
+
+@app.get("/api/offline-library")
+async def get_offline_library():
+    """Public endpoint for mobile app to sync active offline symptoms to local cache."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, symptom_name, slug, keywords, reply, triage_tier, severity_score, 
+                   otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+                   medical_source, updated_at
+            FROM offline_symptoms
+            WHERE is_active = TRUE
+            ORDER BY symptom_name ASC
+        """)
+        rows = cursor.fetchall() or []
+        
+        symptoms = []
+        for r in rows:
+            keywords = json.loads(r["keywords"]) if isinstance(r["keywords"], str) else (r["keywords"] or [])
+            otc_meds = json.loads(r["otc_meds"]) if isinstance(r["otc_meds"], str) else (r["otc_meds"] or [])
+            foods_to_eat = json.loads(r["foods_to_eat"]) if isinstance(r["foods_to_eat"], str) else (r["foods_to_eat"] or [])
+            foods_to_avoid = json.loads(r["foods_to_avoid"]) if isinstance(r["foods_to_avoid"], str) else (r["foods_to_avoid"] or [])
+            lifestyle_changes = json.loads(r["lifestyle_changes"]) if isinstance(r["lifestyle_changes"], str) else (r["lifestyle_changes"] or [])
+            clarifying_questions = json.loads(r["clarifying_questions"]) if isinstance(r["clarifying_questions"], str) else (r["clarifying_questions"] or [])
+
+            symptoms.append({
+                "id": r["id"],
+                "slug": r["slug"],
+                "symptom_name": r["symptom_name"],
+                "keywords": keywords,
+                "reply": r["reply"],
+                "triageTier": r["triage_tier"],
+                "severityScore": r["severity_score"],
+                "otcMeds": otc_meds,
+                "foodsToEat": foods_to_eat,
+                "foodsToAvoid": foods_to_avoid,
+                "lifestyleChanges": lifestyle_changes,
+                "clarifyingQuestions": clarifying_questions,
+                "medicalSource": r["medical_source"] or "Philippine DOH & WHO Clinical Guidelines"
+            })
+            
+        return {
+            "status": "success",
+            "version": int(time.time()),
+            "total": len(symptoms),
+            "symptoms": symptoms
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+@app.get("/api/admin/offline-symptoms")
+async def get_admin_offline_symptoms(authorization: str = Header(None)):
+    """Admin endpoint to list all offline symptoms (active & inactive)."""
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, symptom_name, slug, keywords, reply, triage_tier, severity_score, 
+                   otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+                   medical_source, is_active, created_at, updated_at
+            FROM offline_symptoms
+            ORDER BY id DESC
+        """)
+        rows = cursor.fetchall() or []
+        for r in rows:
+            if isinstance(r.get("keywords"), str): r["keywords"] = json.loads(r["keywords"])
+            if isinstance(r.get("otc_meds"), str): r["otc_meds"] = json.loads(r["otc_meds"])
+            if isinstance(r.get("foods_to_eat"), str): r["foods_to_eat"] = json.loads(r["foods_to_eat"])
+            if isinstance(r.get("foods_to_avoid"), str): r["foods_to_avoid"] = json.loads(r["foods_to_avoid"])
+            if isinstance(r.get("lifestyle_changes"), str): r["lifestyle_changes"] = json.loads(r["lifestyle_changes"])
+            if isinstance(r.get("clarifying_questions"), str): r["clarifying_questions"] = json.loads(r["clarifying_questions"])
+            if r.get("created_at"): r["created_at"] = r["created_at"].strftime("%Y-%m-%d %H:%M")
+            if r.get("updated_at"): r["updated_at"] = r["updated_at"].strftime("%Y-%m-%d %H:%M")
+        return {"status": "success", "symptoms": rows}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+@app.post("/api/admin/offline-symptoms/ai-draft")
+async def draft_offline_symptom_api(request: OfflineDraftRequest, authorization: str = Header(None)):
+    """Admin endpoint to generate an evidence-based clinical draft using Gemini."""
+    verify_admin_token(authorization)
+    symptom_name = request.symptom_name.strip()
+    if not symptom_name:
+        raise HTTPException(status_code=400, detail="Symptom name is required.")
+    try:
+        draft = await draft_offline_symptom(symptom_name)
+        return {"status": "success", "draft": draft}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI drafting failed: {str(e)}")
+
+
+@app.post("/api/admin/offline-symptoms")
+async def create_offline_symptom(request: OfflineSymptomCreateRequest, authorization: str = Header(None)):
+    """Admin endpoint to publish a reviewed symptom to the offline library."""
+    verify_admin_token(authorization)
+    symptom_name = request.symptom_name.strip()
+    if not symptom_name:
+        raise HTTPException(status_code=400, detail="Symptom name is required.")
+    
+    slug = request.slug.strip() if request.slug else re.sub(r'[^a-z0-9]+', '_', symptom_name.lower()).strip('_')
+    if not slug:
+        slug = f"symptom_{int(time.time())}"
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Check for slug collision
+        cursor.execute("SELECT id FROM offline_symptoms WHERE slug = %s", (slug,))
+        if cursor.fetchone():
+            slug = f"{slug}_{int(time.time()) % 10000}"
+
+        cursor.execute("""
+            INSERT INTO offline_symptoms
+            (symptom_name, slug, keywords, reply, triage_tier, severity_score, 
+             otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+             medical_source, is_active)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (
+            symptom_name,
+            slug,
+            json.dumps(request.keywords),
+            request.reply,
+            request.triage_tier,
+            request.severity_score,
+            json.dumps(request.otc_meds),
+            json.dumps(request.foods_to_eat),
+            json.dumps(request.foods_to_avoid),
+            json.dumps(request.lifestyle_changes),
+            json.dumps(request.clarifying_questions),
+            request.medical_source,
+            1 if request.is_active else 0
+        ))
+        conn.commit()
+        return {"status": "success", "message": f"Symptom '{symptom_name}' published to offline library."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+@app.put("/api/admin/offline-symptoms/{symptom_id}")
+async def update_offline_symptom(symptom_id: int, request: OfflineSymptomUpdateRequest, authorization: str = Header(None)):
+    """Admin endpoint to update an existing offline symptom."""
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM offline_symptoms WHERE id = %s", (symptom_id,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Symptom not found.")
+
+        symptom_name = request.symptom_name.strip() if request.symptom_name is not None else existing["symptom_name"]
+        slug = request.slug.strip() if request.slug is not None else existing["slug"]
+        keywords_json = json.dumps(request.keywords) if request.keywords is not None else existing["keywords"]
+        reply = request.reply if request.reply is not None else existing["reply"]
+        triage_tier = request.triage_tier if request.triage_tier is not None else existing["triage_tier"]
+        severity_score = request.severity_score if request.severity_score is not None else existing["severity_score"]
+        otc_meds_json = json.dumps(request.otc_meds) if request.otc_meds is not None else existing["otc_meds"]
+        foods_eat_json = json.dumps(request.foods_to_eat) if request.foods_to_eat is not None else existing["foods_to_eat"]
+        foods_avoid_json = json.dumps(request.foods_to_avoid) if request.foods_to_avoid is not None else existing["foods_to_avoid"]
+        lifestyle_json = json.dumps(request.lifestyle_changes) if request.lifestyle_changes is not None else existing["lifestyle_changes"]
+        questions_json = json.dumps(request.clarifying_questions) if request.clarifying_questions is not None else existing["clarifying_questions"]
+        medical_source = request.medical_source if request.medical_source is not None else existing["medical_source"]
+        is_active = (1 if request.is_active else 0) if request.is_active is not None else existing["is_active"]
+
+        cursor.execute("""
+            UPDATE offline_symptoms
+            SET symptom_name = %s, slug = %s, keywords = %s, reply = %s, triage_tier = %s,
+                severity_score = %s, otc_meds = %s, foods_to_eat = %s, foods_to_avoid = %s,
+                lifestyle_changes = %s, clarifying_questions = %s, medical_source = %s, is_active = %s
+            WHERE id = %s
+        """, (
+            symptom_name, slug, keywords_json, reply, triage_tier, severity_score,
+            otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json,
+            questions_json, medical_source, is_active, symptom_id
+        ))
+        conn.commit()
+        return {"status": "success", "message": "Symptom updated successfully."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+@app.delete("/api/admin/offline-symptoms/{symptom_id}")
+async def delete_offline_symptom(symptom_id: int, authorization: str = Header(None)):
+    """Admin endpoint to permanently delete an offline symptom."""
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM offline_symptoms WHERE id = %s", (symptom_id,))
+        conn.commit()
+        return {"status": "success", "message": "Symptom deleted successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 
 @app.delete("/api/admin/announcement/{announcement_id}")
 async def delete_announcement(announcement_id: int, authorization: str = Header(None)):

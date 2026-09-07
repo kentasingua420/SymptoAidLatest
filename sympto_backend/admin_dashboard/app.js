@@ -19,6 +19,7 @@ function showPage(page) {
     if (page === 'ai') fetchAiMonitoring();
     if (page === 'bugs') fetchBugs();
     if (page === 'account-requests') fetchDeleteRequests();
+    if (page === 'offline-library') fetchOfflineSymptoms();
 
     // Update search visibility
     const searchInput = document.getElementById('searchInput');
@@ -1056,6 +1057,355 @@ async function denyDeleteRequest(userId, name) {
         }
     } catch (err) {
         Swal.fire('Error', 'Could not connect to server.', 'error');
+    }
+}
+
+// =============================================
+// OFFLINE SYMPTOM KNOWLEDGE BASE
+// =============================================
+let cachedOfflineSymptoms = [];
+
+async function fetchOfflineSymptoms() {
+    const tbody = document.getElementById('offlineSymptomsBody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="6" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading offline symptoms...</td></tr>';
+
+    try {
+        const response = await fetch('/api/admin/offline-symptoms', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (response.status === 401) { logout(); return; }
+        if (!response.ok) throw new Error('Failed to load symptoms');
+
+        const data = await response.json();
+        cachedOfflineSymptoms = data.symptoms || [];
+
+        const countEl = document.getElementById('statOfflineCount');
+        if (countEl) countEl.innerText = cachedOfflineSymptoms.length;
+
+        if (cachedOfflineSymptoms.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:32px; color:#64748b;">
+                <i class="fa-solid fa-book-medical" style="font-size:32px; margin-bottom:8px; opacity:0.5; display:block;"></i>
+                No offline symptoms added yet. Click <b>"Add New Symptom"</b> to create or draft one with AI!
+            </td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = cachedOfflineSymptoms.map(sym => {
+            const keywordsList = Array.isArray(sym.keywords) ? sym.keywords : [];
+            const otcList = Array.isArray(sym.otc_meds) ? sym.otc_meds : [];
+            
+            // Triage tier badge styling
+            let tierColor = '#3b82f6';
+            let tierBg = '#eff6ff';
+            if (sym.triage_tier === 'RED') { tierColor = '#ef4444'; tierBg = '#fef2f2'; }
+            else if (sym.triage_tier === 'YELLOW') { tierColor = '#d97706'; tierBg = '#fffbeb'; }
+            else if (sym.triage_tier === 'GREEN') { tierColor = '#16a34a'; tierBg = '#f0fdf4'; }
+
+            const activeBadge = sym.is_active 
+                ? '<span style="background:#f0fdf4; color:#16a34a; border:1px solid #bbf7d0; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;"><i class="fa-solid fa-circle-check"></i> Active</span>'
+                : '<span style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;"><i class="fa-solid fa-circle-pause"></i> Inactive</span>';
+
+            const keywordsHtml = keywordsList.slice(0, 4).map(k => 
+                `<span style="display:inline-block; background:#f1f5f9; color:#475569; font-size:11px; padding:2px 6px; border-radius:4px; margin:2px;">${escapeActivityHtml(k)}</span>`
+            ).join('') + (keywordsList.length > 4 ? ` <span style="font-size:10px; color:#94a3b8;">+${keywordsList.length - 4} more</span>` : '');
+
+            const otcHtml = otcList.slice(0, 2).map(o => 
+                `<div style="font-size:11px; color:#334155; line-height:1.4;">• ${escapeActivityHtml(o)}</div>`
+            ).join('') + (otcList.length > 2 ? `<div style="font-size:10px; color:#94a3b8;">+${otcList.length - 2} more</div>` : '');
+
+            return `
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:14px 12px;">
+                        <div style="font-weight:700; color:#0f172a; font-size:13px;">${escapeActivityHtml(sym.symptom_name)}</div>
+                        <div style="font-size:11px; color:#94a3b8; font-family:monospace;">${escapeActivityHtml(sym.slug)}</div>
+                    </td>
+                    <td style="padding:14px 12px; max-width:240px;">
+                        ${keywordsHtml || '—'}
+                    </td>
+                    <td style="padding:14px 12px;">
+                        <span style="background:${tierBg}; color:${tierColor}; border:1px solid ${tierColor}40; padding:3px 10px; border-radius:12px; font-size:11px; font-weight:700;">
+                            ${escapeActivityHtml(sym.triage_tier)}
+                        </span>
+                        <div style="font-size:10px; color:#94a3b8; margin-top:2px;">Severity: ${sym.severity_score}/10</div>
+                    </td>
+                    <td style="padding:14px 12px; max-width:200px;">
+                        ${otcHtml || '<span style="color:#94a3b8; font-size:11px;">None</span>'}
+                    </td>
+                    <td style="padding:14px 12px;">
+                        ${activeBadge}
+                    </td>
+                    <td style="padding:14px 12px;">
+                        <div style="display:flex; gap:6px;">
+                            <button onclick="editOfflineSymptom(${sym.id})" class="btn-primary" style="padding:5px 10px; font-size:11px; background:#0284c7;" title="Edit symptom">
+                                <i class="fa-solid fa-pen-to-square"></i> Edit
+                            </button>
+                            <button onclick="deleteOfflineSymptom(${sym.id}, '${escapeActivityHtml(sym.symptom_name).replace(/'/g, "\\'")}')" class="btn-primary" style="padding:5px 10px; font-size:11px; background:#ef4444;" title="Delete symptom">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:#ef4444;">
+            <i class="fa-solid fa-circle-exclamation"></i> Error loading offline symptoms: ${escapeActivityHtml(err.message)}
+        </td></tr>`;
+    }
+}
+
+function openOfflineModal(symptomData = null) {
+    const modal = document.getElementById('offlineSymptomModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+
+    if (symptomData) {
+        document.getElementById('modalSymptomId').value = symptomData.id || '';
+        document.getElementById('offlineModalTitle').innerText = `Edit: ${symptomData.symptom_name}`;
+        document.getElementById('btnSaveOfflineSymptom').innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Update Symptom';
+        document.getElementById('modalSymptomName').value = symptomData.symptom_name || '';
+        document.getElementById('modalSymptomSlug').value = symptomData.slug || '';
+        document.getElementById('modalSymptomKeywords').value = Array.isArray(symptomData.keywords) ? symptomData.keywords.join(', ') : (symptomData.keywords || '');
+        document.getElementById('modalTriageTier').value = symptomData.triage_tier || 'MONITOR';
+        document.getElementById('modalSeverityScore').value = symptomData.severity_score ?? 4;
+        document.getElementById('modalIsActive').checked = Boolean(symptomData.is_active);
+        document.getElementById('modalReply').value = symptomData.reply || '';
+        document.getElementById('modalOtcMeds').value = Array.isArray(symptomData.otc_meds) ? symptomData.otc_meds.join('\n') : '';
+        document.getElementById('modalLifestyleChanges').value = Array.isArray(symptomData.lifestyle_changes) ? symptomData.lifestyle_changes.join('\n') : '';
+        document.getElementById('modalFoodsToEat').value = Array.isArray(symptomData.foods_to_eat) ? symptomData.foods_to_eat.join('\n') : '';
+        document.getElementById('modalFoodsToAvoid').value = Array.isArray(symptomData.foods_to_avoid) ? symptomData.foods_to_avoid.join('\n') : '';
+        document.getElementById('modalClarifyingQuestions').value = symptomData.clarifying_questions ? JSON.stringify(symptomData.clarifying_questions, null, 2) : '[]';
+        document.getElementById('modalMedicalSource').value = symptomData.medical_source || 'Philippine DOH & WHO Clinical Guidelines';
+    } else {
+        document.getElementById('offlineSymptomForm').reset();
+        document.getElementById('modalSymptomId').value = '';
+        document.getElementById('offlineModalTitle').innerText = 'Add New Offline Symptom';
+        document.getElementById('btnSaveOfflineSymptom').innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Publish to Offline Library';
+        document.getElementById('modalSeverityScore').value = 4;
+        document.getElementById('modalTriageTier').value = 'MONITOR';
+        document.getElementById('modalIsActive').checked = true;
+        document.getElementById('modalClarifyingQuestions').value = '[]';
+        document.getElementById('modalMedicalSource').value = 'Philippine DOH & WHO Clinical Guidelines';
+    }
+}
+
+function closeOfflineModal() {
+    const modal = document.getElementById('offlineSymptomModal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function draftSymptomWithAi() {
+    const nameInput = document.getElementById('modalSymptomName');
+    const symptomName = nameInput ? nameInput.value.trim() : '';
+    if (!symptomName) {
+        Swal.fire('Input Required', 'Please enter a Symptom Name (e.g. Toothache or Diarrhea) first so Gemini can research it.', 'warning');
+        if (nameInput) nameInput.focus();
+        return;
+    }
+
+    const btn = document.getElementById('btnAiDraft');
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Researching WHO/DOH...';
+    }
+
+    try {
+        const response = await fetch('/api/admin/offline-symptoms/ai-draft', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${getToken()}`
+            },
+            body: JSON.stringify({ symptom_name: symptomName })
+        });
+
+        if (response.status === 401) { logout(); return; }
+        const data = await response.json();
+
+        if (!response.ok || data.status !== 'success' || !data.draft) {
+            throw new Error(data.detail || 'Could not generate clinical draft.');
+        }
+
+        const draft = data.draft;
+
+        // Auto-fill fields for admin review
+        if (draft.slug) document.getElementById('modalSymptomSlug').value = draft.slug;
+        if (draft.keywords) document.getElementById('modalSymptomKeywords').value = Array.isArray(draft.keywords) ? draft.keywords.join(', ') : draft.keywords;
+        if (draft.triage_tier) document.getElementById('modalTriageTier').value = draft.triage_tier;
+        if (draft.severity_score !== undefined) document.getElementById('modalSeverityScore').value = draft.severity_score;
+        if (draft.reply) document.getElementById('modalReply').value = draft.reply;
+        if (draft.otc_meds) document.getElementById('modalOtcMeds').value = Array.isArray(draft.otc_meds) ? draft.otc_meds.join('\n') : '';
+        if (draft.lifestyle_changes) document.getElementById('modalLifestyleChanges').value = Array.isArray(draft.lifestyle_changes) ? draft.lifestyle_changes.join('\n') : '';
+        if (draft.foods_to_eat) document.getElementById('modalFoodsToEat').value = Array.isArray(draft.foods_to_eat) ? draft.foods_to_eat.join('\n') : '';
+        if (draft.foods_to_avoid) document.getElementById('modalFoodsToAvoid').value = Array.isArray(draft.foods_to_avoid) ? draft.foods_to_avoid.join('\n') : '';
+        if (draft.clarifying_questions) document.getElementById('modalClarifyingQuestions').value = JSON.stringify(draft.clarifying_questions, null, 2);
+        if (draft.medical_source) document.getElementById('modalMedicalSource').value = draft.medical_source;
+
+        Swal.fire({
+            icon: 'success',
+            title: 'Draft Generated ✨',
+            text: 'Clinical guidance drafted according to WHO & Philippine DOH guidelines! Please review and customize before publishing.',
+            timer: 3500,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        Swal.fire('Drafting Error', err.message || 'Unable to connect to AI drafting engine.', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+        }
+    }
+}
+
+async function handleOfflineFormSubmit(event) {
+    event.preventDefault();
+
+    const symptomId = document.getElementById('modalSymptomId').value;
+    const symptomName = document.getElementById('modalSymptomName').value.trim();
+    const slug = document.getElementById('modalSymptomSlug').value.trim();
+    const keywordsRaw = document.getElementById('modalSymptomKeywords').value;
+    const triageTier = document.getElementById('modalTriageTier').value;
+    const severityScore = parseInt(document.getElementById('modalSeverityScore').value, 10) || 4;
+    const isActive = document.getElementById('modalIsActive').checked;
+    const reply = document.getElementById('modalReply').value.trim();
+    const otcMedsRaw = document.getElementById('modalOtcMeds').value;
+    const lifestyleRaw = document.getElementById('modalLifestyleChanges').value;
+    const foodsEatRaw = document.getElementById('modalFoodsToEat').value;
+    const foodsAvoidRaw = document.getElementById('modalFoodsToAvoid').value;
+    const cqRaw = document.getElementById('modalClarifyingQuestions').value.trim();
+    const medicalSource = document.getElementById('modalMedicalSource').value.trim() || 'Philippine DOH & WHO Clinical Guidelines';
+
+    if (!symptomName || !reply) {
+        Swal.fire('Missing Information', 'Please provide a Symptom Name and Clinical Assessment reply.', 'warning');
+        return;
+    }
+
+    const keywords = keywordsRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    const otcMeds = otcMedsRaw.split('\n').map(s => s.trim()).filter(Boolean);
+    const lifestyleChanges = lifestyleRaw.split('\n').map(s => s.trim()).filter(Boolean);
+    const foodsToEat = foodsEatRaw.split('\n').map(s => s.trim()).filter(Boolean);
+    const foodsToAvoid = foodsAvoidRaw.split('\n').map(s => s.trim()).filter(Boolean);
+
+    let clarifyingQuestions = [];
+    if (cqRaw) {
+        try {
+            clarifyingQuestions = JSON.parse(cqRaw);
+            if (!Array.isArray(clarifyingQuestions)) throw new Error('Clarifying Questions must be a JSON array');
+        } catch (e) {
+            Swal.fire('Invalid JSON', 'Clarifying Questions must be a valid JSON array format e.g. [{"id": 910, "type": "yes_no", "question_text": "...", "options": ["Yes", "No"]}]', 'error');
+            return;
+        }
+    }
+
+    const payload = {
+        symptom_name: symptomName,
+        slug: slug,
+        keywords: keywords,
+        triage_tier: triageTier,
+        severity_score: severityScore,
+        is_active: isActive,
+        reply: reply,
+        otc_meds: otcMeds,
+        lifestyle_changes: lifestyleChanges,
+        foods_to_eat: foodsToEat,
+        foods_to_avoid: foodsToAvoid,
+        clarifying_questions: clarifyingQuestions,
+        medical_source: medicalSource
+    };
+
+    const saveBtn = document.getElementById('btnSaveOfflineSymptom');
+    const originalSaveText = saveBtn ? saveBtn.innerHTML : '';
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+    }
+
+    try {
+        let url = '/api/admin/offline-symptoms';
+        let method = 'POST';
+        if (symptomId) {
+            url = `/api/admin/offline-symptoms/${symptomId}`;
+            method = 'PUT';
+        }
+
+        const response = await fetch(url, {
+            method: method,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${getToken()}`
+            },
+            body: JSON.stringify(payload)
+        });
+
+        if (response.status === 401) { logout(); return; }
+        const resData = await response.json();
+
+        if (!response.ok) {
+            throw new Error(resData.detail || 'Failed to save offline symptom.');
+        }
+
+        Swal.fire({
+            icon: 'success',
+            title: symptomId ? 'Symptom Updated' : 'Symptom Published!',
+            text: 'Saved successfully. Mobile devices will automatically sync this clinical assessment over the air.',
+            timer: 2500,
+            showConfirmButton: false
+        });
+
+        closeOfflineModal();
+        fetchOfflineSymptoms();
+    } catch (err) {
+        Swal.fire('Save Error', err.message || 'Could not save offline symptom.', 'error');
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = originalSaveText;
+        }
+    }
+}
+
+function editOfflineSymptom(id) {
+    const sym = cachedOfflineSymptoms.find(s => s.id === id);
+    if (!sym) {
+        Swal.fire('Error', 'Symptom record not found.', 'error');
+        return;
+    }
+    openOfflineModal(sym);
+}
+
+async function deleteOfflineSymptom(id, name) {
+    const result = await Swal.fire({
+        title: `Delete ${name}?`,
+        html: `<p style="color:#64748b">Are you sure you want to remove <b>${name}</b> from the offline knowledge base?<br><br>Mobile devices will remove it on their next OTA sync.</p>`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#ef4444',
+        confirmButtonText: 'Yes, Delete',
+        cancelButtonText: 'Cancel'
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+        const response = await fetch(`/api/admin/offline-symptoms/${id}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+
+        if (response.status === 401) { logout(); return; }
+        const resData = await response.json();
+
+        if (response.ok) {
+            Swal.fire('Deleted', `"${name}" removed from the offline knowledge base.`, 'success');
+            fetchOfflineSymptoms();
+        } else {
+            throw new Error(resData.detail || 'Failed to delete symptom.');
+        }
+    } catch (err) {
+        Swal.fire('Delete Error', err.message || 'Could not connect to server.', 'error');
     }
 }
 

@@ -143,3 +143,25 @@ CREATE TABLE ai_token_usage (
     INDEX idx_ai_usage_created (created_at),
     INDEX idx_ai_usage_key (key_index)
 );
+
+-- TABLE: offline_symptoms (Admin-managed OTA Offline Clinical Knowledge Base)
+CREATE TABLE offline_symptoms (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    symptom_name VARCHAR(150) NOT NULL,
+    slug VARCHAR(100) UNIQUE NOT NULL,
+    keywords JSON NOT NULL,
+    reply TEXT NOT NULL,
+    triage_tier VARCHAR(20) NOT NULL DEFAULT 'MONITOR',
+    severity_score INT NOT NULL DEFAULT 4,
+    otc_meds JSON NOT NULL,
+    foods_to_eat JSON NOT NULL,
+    foods_to_avoid JSON NOT NULL,
+    lifestyle_changes JSON NOT NULL,
+    clarifying_questions JSON NOT NULL,
+    medical_source VARCHAR(255) DEFAULT 'Philippine DOH & WHO Clinical Guidelines',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_offline_slug (slug),
+    INDEX idx_offline_active (is_active)
+);
