@@ -64,11 +64,11 @@
 - The landing website (`https://symptoaid.onrender.com`) serves the mobile app APK directly from `sympto_backend/downloads/SymptoAid.apk`.
 - If you only run `flutter build apk --release`, the new binary stays isolated in `sympto_aid/build/app/outputs/flutter-apk/app-release.apk`, and the website will continue serving the outdated APK from yesterday.
 - **Mandatory 4-Step Release Workflow:**
-  1. Bump `version` in `sympto_aid/pubspec.yaml` (e.g. `version: 1.0.2+3`).
+  1. Bump `version` in BOTH `sympto_aid/pubspec.yaml` (e.g. `version: 1.0.6+7`) AND `sympto_aid/lib/constants.dart` (`currentAppVersionCode = 7; currentAppVersionName = '1.0.6';`), and `/api/app-version` in `sympto_backend/main.py`.
   2. Run `flutter build apk --release` in `sympto_aid`.
   3. Copy the compiled APK to the backend downloads folder:
      `Copy-Item -Path "sympto_aid\build\app\outputs\flutter-apk\app-release.apk" -Destination "sympto_backend\downloads\SymptoAid.apk" -Force`
-  4. Commit & push `sympto_backend/downloads/SymptoAid.apk` and `pubspec.yaml` to GitHub so Render automatically deploys the updated APK.
+  4. Commit & push `sympto_backend/downloads/SymptoAid.apk`, `pubspec.yaml`, and `constants.dart` to GitHub so Render automatically deploys the updated APK.
 - **Detailed Reference:** See `.agents/APK_DEPLOYMENT_GUIDE.md` for full troubleshooting steps.
 
 
