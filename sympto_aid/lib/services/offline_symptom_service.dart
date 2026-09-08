@@ -116,26 +116,7 @@ Based on your symptoms, you may be experiencing a **fever** (elevated body tempe
         'Wear light, breathable clothing',
         'Monitor temperature every 4 hours',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 901,
-          'type': 'multiple_choice',
-          'question_text': 'How high is your temperature?',
-          'options': ['Below 38°C (mild)', '38–39°C (moderate)', 'Above 39°C (high)', 'I haven\'t checked'],
-        },
-        {
-          'id': 902,
-          'type': 'multiple_choice',
-          'question_text': 'How long have you had the fever?',
-          'options': ['Less than 24 hours', '1–3 days', 'More than 3 days'],
-        },
-        {
-          'id': 903,
-          'type': 'multiple_choice',
-          'question_text': 'Do you have any other symptoms?',
-          'options': ['Headache', 'Body aches', 'Sore throat', 'Cough', 'Chills', 'None of these'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
     'headache': {
       'keywords': [
@@ -195,32 +176,7 @@ Based on your symptoms, you may be experiencing a **headache**, which is one of 
         'Maintain a regular sleep schedule',
         'Take breaks if working at a computer for long periods',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 904,
-          'type': 'multiple_choice',
-          'question_text': 'Where is the pain located?',
-          'options': ['Forehead / temples', 'One side of the head', 'Back of the head / neck', 'All over', 'Behind the eyes'],
-        },
-        {
-          'id': 905,
-          'type': 'multiple_choice',
-          'question_text': 'How would you describe the pain?',
-          'options': ['Dull, constant pressure', 'Throbbing or pulsing', 'Sharp or stabbing', 'Tight band around head'],
-        },
-        {
-          'id': 906,
-          'type': 'multiple_choice',
-          'question_text': 'How long have you had this headache?',
-          'options': ['Less than 1 hour', 'A few hours', '1–2 days', 'More than 3 days'],
-        },
-        {
-          'id': 907,
-          'type': 'yes_no',
-          'question_text': 'Are you also experiencing nausea or sensitivity to light/sound?',
-          'options': ['Yes', 'No'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
     'toothache': {
       'symptomName': 'Toothache (Sakit ng Ngipin)',
@@ -274,26 +230,7 @@ Based on your symptoms, you may be experiencing dental discomfort or a **toothac
         'Keep your head elevated while lying down to reduce throbbing pressure',
         'Schedule an appointment with a dental clinic as soon as possible',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 908,
-          'type': 'yes_no',
-          'question_text': 'Do you notice any swelling on your face, jaw, or gums?',
-          'options': ['Yes', 'No'],
-        },
-        {
-          'id': 909,
-          'type': 'multiple_choice',
-          'question_text': 'What triggers or worsens the pain?',
-          'options': ['Cold or hot food/drinks', 'Biting or chewing', 'Constant throbbing with no trigger', 'Lying down flat'],
-        },
-        {
-          'id': 910,
-          'type': 'multiple_choice',
-          'question_text': 'How long has the toothache lasted?',
-          'options': ['Less than 24 hours', '1–3 days', 'More than 3 days'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
     'cough': {
       'symptomName': 'Cough (Ubo)',
@@ -350,26 +287,7 @@ Based on your symptoms, you may be experiencing a **cough**, which is a natural 
         'Avoid cigarette smoke, vaping, and air pollution',
         'Rest your voice and get adequate sleep',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 911,
-          'type': 'multiple_choice',
-          'question_text': 'What type of cough are you experiencing?',
-          'options': ['Dry and tickly (no phlegm)', 'Productive / wet (with phlegm)', 'Barking or seal-like', 'Sudden coughing fits'],
-        },
-        {
-          'id': 912,
-          'type': 'multiple_choice',
-          'question_text': 'What color is your phlegm (if any)?',
-          'options': ['Clear / white', 'Yellow or greenish', 'Brownish / rust-colored', 'No phlegm (dry)'],
-        },
-        {
-          'id': 913,
-          'type': 'yes_no',
-          'question_text': 'Are you experiencing any shortness of breath or wheezing?',
-          'options': ['Yes', 'No'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
     'colds': {
       'symptomName': 'Common Cold (Sipon)',
@@ -425,26 +343,7 @@ Based on your symptoms, you may be experiencing the **common cold** (viral upper
         'Elevate your head with an extra pillow when sleeping',
         'Get at least 8 hours of restorative sleep',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 914,
-          'type': 'multiple_choice',
-          'question_text': 'What is your primary cold symptom?',
-          'options': ['Runny nose (watery mucus)', 'Stuffy / congested nose', 'Frequent sneezing', 'Sinus pressure around forehead/cheeks'],
-        },
-        {
-          'id': 915,
-          'type': 'yes_no',
-          'question_text': 'Do you also have a fever or body chills?',
-          'options': ['Yes', 'No'],
-        },
-        {
-          'id': 916,
-          'type': 'multiple_choice',
-          'question_text': 'How many days have you had these symptoms?',
-          'options': ['1–3 days', '4–7 days', 'More than a week', 'More than 2 weeks'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
     'stomach_ache': {
       'symptomName': 'Stomach Ache (Sakit ng Tiyan)',
@@ -504,26 +403,7 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
         'Avoid lying flat immediately after eating; stay upright for at least 2 hours',
         'Rest in a comfortable curled or semi-reclined posture',
       ],
-      'clarifyingQuestions': [
-        {
-          'id': 917,
-          'type': 'multiple_choice',
-          'question_text': 'Where is the pain located in your abdomen?',
-          'options': ['Upper middle (stomach/acid area)', 'Lower right abdomen', 'Lower abdomen / pelvic', 'All over / cramping'],
-        },
-        {
-          'id': 918,
-          'type': 'yes_no',
-          'question_text': 'Are you also having diarrhea or loose watery stools?',
-          'options': ['Yes', 'No'],
-        },
-        {
-          'id': 919,
-          'type': 'yes_no',
-          'question_text': 'Have you vomited or felt severe nausea?',
-          'options': ['Yes', 'No'],
-        },
-      ],
+      'clarifyingQuestions': <dynamic>[],
     },
   };
 
@@ -807,7 +687,7 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
       'foodsToEat': List<String>.from(raw['foodsToEat'] ?? raw['foods_to_eat'] ?? []),
       'foodsToAvoid': List<String>.from(raw['foodsToAvoid'] ?? raw['foods_to_avoid'] ?? []),
       'lifestyleChanges': List<String>.from(raw['lifestyleChanges'] ?? raw['lifestyle_changes'] ?? []),
-      'clarifyingQuestions': List<dynamic>.from(raw['clarifyingQuestions'] ?? raw['clarifying_questions'] ?? []),
+      'clarifyingQuestions': <dynamic>[],
     };
   }
 

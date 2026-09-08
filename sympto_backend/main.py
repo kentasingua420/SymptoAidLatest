@@ -300,11 +300,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"],
                 "avoid": ["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"],
                 "life": ["Rest as much as possible", "Keep room well-ventilated and cool", "Apply a cool damp cloth to forehead", "Wear light, breathable clothing", "Monitor temperature every 4 hours"],
-                "questions": [
-                    {"id": 901, "type": "multiple_choice", "question_text": "How high is your temperature?", "options": ["Below 38°C (mild)", "38–39°C (moderate)", "Above 39°C (high)", "I haven't checked"]},
-                    {"id": 902, "type": "multiple_choice", "question_text": "How long have you had the fever?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]},
-                    {"id": 903, "type": "multiple_choice", "question_text": "Do you have any other symptoms?", "options": ["Headache", "Body aches", "Sore throat", "Cough", "Chills", "None of these"]}
-                ]
+                "questions": []
             },
             {
                 "name": "Headache (Sakit ng Ulo)",
@@ -317,12 +313,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"],
                 "avoid": ["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"],
                 "life": ["Rest in a quiet, dark room", "Apply a cold or warm compress to forehead or neck", "Drink plenty of water", "Practice deep breathing or relaxation techniques", "Avoid screen time until headache subsides", "Maintain a regular sleep schedule", "Take breaks if working at a computer for long periods"],
-                "questions": [
-                    {"id": 904, "type": "multiple_choice", "question_text": "Where is the pain located?", "options": ["Forehead / temples", "One side of the head", "Back of the head / neck", "All over", "Behind the eyes"]},
-                    {"id": 905, "type": "multiple_choice", "question_text": "How would you describe the pain?", "options": ["Dull, constant pressure", "Throbbing or pulsing", "Sharp or stabbing", "Tight band around head"]},
-                    {"id": 906, "type": "multiple_choice", "question_text": "How long have you had this headache?", "options": ["Less than 1 hour", "A few hours", "1–2 days", "More than 3 days"]},
-                    {"id": 907, "type": "yes_no", "question_text": "Are you also experiencing nausea or sensitivity to light/sound?", "options": ["Yes", "No"]}
-                ]
+                "questions": []
             },
             {
                 "name": "Toothache (Sakit ng Ngipin)",
@@ -335,11 +326,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["Soft, warm foods (lugaw, soup, mashed potatoes)", "Warm water and hydrating fluids", "Bananas and soft fruits", "Yogurt or pudding"],
                 "avoid": ["Very hot, cold, or icy beverages", "Hard, crunchy, or chewy foods (nuts, candies)", "Sugary sweets and carbonated sodas", "Citrus or highly acidic foods that sting exposed dentin"],
                 "life": ["Gently rinse mouth with warm salt water (1/2 tsp salt in 1 cup warm water) 3–4 times daily", "Apply a cold compress to the outside of your cheek for 15 minutes at a time", "Avoid placing crushed aspirin or painkillers directly against gums (can cause chemical burns)", "Keep your head elevated while lying down to reduce throbbing pressure", "Schedule an appointment with a dental clinic as soon as possible"],
-                "questions": [
-                    {"id": 908, "type": "yes_no", "question_text": "Do you notice any swelling on your face, jaw, or gums?", "options": ["Yes", "No"]},
-                    {"id": 909, "type": "multiple_choice", "question_text": "What triggers or worsens the pain?", "options": ["Cold or hot food/drinks", "Biting or chewing", "Constant throbbing with no trigger", "Lying down flat"]},
-                    {"id": 910, "type": "multiple_choice", "question_text": "How long has the toothache lasted?", "options": ["Less than 24 hours", "1–3 days", "More than 3 days"]}
-                ]
+                "questions": []
             },
             {
                 "name": "Cough (Ubo)",
@@ -352,11 +339,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["Warm chicken broth, soups, and lugaw", "Abundant warm water and herbal teas (ginger, salabat)", "Honey with warm water or calamansi juice (for children above 1 year)", "Vitamin C-rich fruits (oranges, papayas, strawberries)"],
                 "avoid": ["Ice-cold or iced drinks", "Fried, oily, and greasy snacks that trigger throat irritation", "Dairy products if they make your phlegm feel heavier", "Very spicy or powdered seasonings"],
                 "life": ["Drink at least 8–10 glasses of warm water daily to keep airways hydrated", "Inhale steam from a bowl of hot water to loosen chest congestion", "Use an extra pillow to elevate your head while sleeping", "Avoid cigarette smoke, vaping, and air pollution", "Rest your voice and get adequate sleep"],
-                "questions": [
-                    {"id": 911, "type": "multiple_choice", "question_text": "What type of cough are you experiencing?", "options": ["Dry and tickly (no phlegm)", "Productive / wet (with phlegm)", "Barking or seal-like", "Sudden coughing fits"]},
-                    {"id": 912, "type": "multiple_choice", "question_text": "What color is your phlegm (if any)?", "options": ["Clear / white", "Yellow or greenish", "Brownish / rust-colored", "No phlegm (dry)"]},
-                    {"id": 913, "type": "yes_no", "question_text": "Are you experiencing any shortness of breath or wheezing?", "options": ["Yes", "No"]}
-                ]
+                "questions": []
             },
             {
                 "name": "Common Cold (Sipon)",
@@ -369,11 +352,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["Warm water, warm lemon/calamansi tea", "Chicken noodle soup and warm broths", "Citrus fruits (calamansi, dalandan, oranges)", "Lugaw with ginger (salabat)"],
                 "avoid": ["Ice-cold water and chilled desserts", "Dairy in large amounts if it increases sensation of mucus", "Alcohol and excessive caffeine (promotes dehydration)"],
                 "life": ["Use normal saline nasal rinse to clear crusting and congested nasal passages", "Steam inhalation (suob) for 10 minutes to soothe swollen nasal tissues", "Wash hands frequently with soap to prevent spreading viruses to family members", "Elevate your head with an extra pillow when sleeping", "Get at least 8 hours of restorative sleep"],
-                "questions": [
-                    {"id": 914, "type": "multiple_choice", "question_text": "What is your primary cold symptom?", "options": ["Runny nose (watery mucus)", "Stuffy / congested nose", "Frequent sneezing", "Sinus pressure around forehead/cheeks"]},
-                    {"id": 915, "type": "yes_no", "question_text": "Do you also have a fever or body chills?", "options": ["Yes", "No"]},
-                    {"id": 916, "type": "multiple_choice", "question_text": "How many days have you had these symptoms?", "options": ["1–3 days", "4–7 days", "More than a week", "More than 2 weeks"]}
-                ]
+                "questions": []
             },
             {
                 "name": "Stomach Ache (Sakit ng Tiyan)",
@@ -386,11 +365,7 @@ def ensure_offline_symptoms_table():
                 "eat": ["BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast", "Oral Rehydration Salts dissolved in clean drinking water", "Clear broths and electrolyte solutions", "Ginger or chamomile tea (eases gut spasms)"],
                 "avoid": ["Dairy products and cow's milk until gut recovers", "Fatty, deep-fried, and greasy meals", "Spicy dishes, chili, and acidic tomato sauces", "Coffee, tea, alcohol, and carbonated sodas", "Artificial sweeteners and beans that produce excessive gas"],
                 "life": ["Sip small amounts of fluids frequently rather than gulping large glasses", "Apply a warm heating pad or warm water bag to the abdomen for 15–20 minutes", "Eat smaller, more frequent meals instead of heavy portions", "Avoid lying flat immediately after eating; stay upright for at least 2 hours", "Rest in a comfortable curled or semi-reclined posture"],
-                "questions": [
-                    {"id": 917, "type": "multiple_choice", "question_text": "Where is the pain located in your abdomen?", "options": ["Upper middle (stomach/acid area)", "Lower right abdomen", "Lower abdomen / pelvic", "All over / cramping"]},
-                    {"id": 918, "type": "yes_no", "question_text": "Are you also having diarrhea or loose watery stools?", "options": ["Yes", "No"]},
-                    {"id": 919, "type": "yes_no", "question_text": "Have you vomited or felt severe nausea?", "options": ["Yes", "No"]}
-                ]
+                "questions": []
             }
         ]
 
@@ -416,7 +391,10 @@ def ensure_offline_symptoms_table():
         conn.commit()
         print("Ensured 6 core baseline offline symptoms are present.")
 
-        # Ensure all existing rows have their name and slug in keywords and clean formatted reply
+        # Ensure all existing rows have empty clarifying_questions, proper keywords and clean formatted reply
+        cursor.execute("UPDATE offline_symptoms SET clarifying_questions = '[]'")
+        conn.commit()
+
         cursor.execute("SELECT id, symptom_name, slug, keywords, reply FROM offline_symptoms")
         existing_rows = cursor.fetchall() or []
         for row in existing_rows:
@@ -3541,11 +3519,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.6",
-        "version_code": 7,
+        "version_name": "1.0.7",
+        "version_code": 8,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Protected core offline clinical symptoms, added multi-language AI drafting, and cleaned mobile response formatting."
+        "release_notes": "Streamlined offline mode with direct, immediate care instructions, removed redundant questions, and enabled AI draft token tracking."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

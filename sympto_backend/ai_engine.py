@@ -557,12 +557,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
       ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
     - KEYWORDS: Provide 8 to 15 lowercase keywords in English, Tagalog, and colloquial slang (e.g. for Stiff Neck: "stiff neck", "neck pain", "sore neck", "leeg", "paninigas ng leeg", "masakit leeg", "ngalay leeg").
     - TRIAGE TIER: Must be one of: "MONITOR", "GREEN", "YELLOW", "RED".
-    - SEVERITY SCORE: Integer from 1 to 10 (e.g., 3-5 for moderate, 7-10 for severe/emergency).
-    - CLARIFYING QUESTIONS: Exactly 2 or 3 follow-up questions in {target_language}. Each question MUST have:
-      - "id": integer in the 910-990 range.
-      - "type": "multiple_choice", "yes_no", or "slider"
-      - "question_text": concise question string in {target_language}
-      - "options": list of strings in {target_language} (required for multiple_choice and yes_no)
+    - CLARIFYING QUESTIONS: Always leave as an empty list []. Offline symptoms provide immediate, complete guidance without back-and-forth interactive questions.
 
     You MUST output ONLY a valid, raw JSON object with this exact structure:
     {{
@@ -576,14 +571,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
       "foods_to_eat": ["Recommended food 1", "Recommended food 2"],
       "foods_to_avoid": ["Food to avoid 1", "Food to avoid 2"],
       "lifestyle_changes": ["Self-care tip 1", "Self-care tip 2"],
-      "clarifying_questions": [
-        {{
-          "id": 911,
-          "type": "multiple_choice",
-          "question_text": "Question text here?",
-          "options": ["Option A", "Option B", "Option C"]
-        }}
-      ],
+      "clarifying_questions": [],
       "medical_source": "Philippine DOH & WHO Clinical Guidelines"
     }}
     """
@@ -666,7 +654,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     data.setdefault("foods_to_eat", ["Water and clear fluids", "Soft nutritious meals"])
     data.setdefault("foods_to_avoid", ["Excessive caffeine", "Alcohol", "Very spicy foods"])
     data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])
-    data.setdefault("clarifying_questions", [])
+    data["clarifying_questions"] = []
     data.setdefault("medical_source", "Philippine DOH & WHO Clinical Guidelines")
 
     elapsed_ms = int((time.time() - t0) * 1000)

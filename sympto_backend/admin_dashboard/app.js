@@ -1298,7 +1298,7 @@ async function draftSymptomWithAi() {
         if (draft.lifestyle_changes) document.getElementById('modalLifestyleChanges').value = Array.isArray(draft.lifestyle_changes) ? draft.lifestyle_changes.join('\n') : '';
         if (draft.foods_to_eat) document.getElementById('modalFoodsToEat').value = Array.isArray(draft.foods_to_eat) ? draft.foods_to_eat.join('\n') : '';
         if (draft.foods_to_avoid) document.getElementById('modalFoodsToAvoid').value = Array.isArray(draft.foods_to_avoid) ? draft.foods_to_avoid.join('\n') : '';
-        if (draft.clarifying_questions) document.getElementById('modalClarifyingQuestions').value = JSON.stringify(draft.clarifying_questions, null, 2);
+        document.getElementById('modalClarifyingQuestions').value = '[]';
         if (draft.medical_source) document.getElementById('modalMedicalSource').value = draft.medical_source;
 
         // Show completed status banner

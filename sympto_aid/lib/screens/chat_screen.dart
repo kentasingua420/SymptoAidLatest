@@ -330,7 +330,7 @@ class _ChatScreenState extends State<ChatScreen> {
         foodsToEat: List<String>.from(localResponse['foodsToEat'] ?? []),
         foodsToAvoid: List<String>.from(localResponse['foodsToAvoid'] ?? []),
         lifestyleChanges: List<String>.from(localResponse['lifestyleChanges'] ?? []),
-        clarifyingQuestions: List<dynamic>.from(localResponse['clarifyingQuestions'] ?? []),
+        clarifyingQuestions: const [], // Clarifying questions disabled in offline mode for direct complete guidance
         isOfflineGenerated: true,
       );
 
@@ -1008,7 +1008,7 @@ class _ChatScreenState extends State<ChatScreen> {
               )
             ),
           
-          if (_messages.isNotEmpty && !_messages.first.isUser && _messages.first.clarifyingQuestions.isNotEmpty) ...[
+          if (_messages.isNotEmpty && !_messages.first.isUser && _messages.first.clarifyingQuestions.isNotEmpty && !_isOffline && !_messages.first.isOfflineGenerated) ...[
             if (_quickReplyDismissed)
               GestureDetector(
                 onTap: () => setState(() => _quickReplyDismissed = false),
