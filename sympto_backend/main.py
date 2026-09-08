@@ -3273,6 +3273,8 @@ async def draft_offline_symptom_api(request: OfflineDraftRequest, authorization:
         raise HTTPException(status_code=400, detail="Symptom name is required.")
     try:
         draft = await draft_offline_symptom(symptom_name)
+        if "_usage" in draft:
+            record_ai_token_usage(draft["_usage"])
         return {"status": "success", "draft": draft}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI drafting failed: {str(e)}")

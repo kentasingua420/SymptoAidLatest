@@ -591,11 +591,14 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
     response = None
     last_error = None
+    chosen_key_index = None
+    chosen_model_name = None
 
     global _current_key_cursor
     num_clients = len(gemini_clients)
     start_cursor = _current_key_cursor
     _current_key_cursor = (_current_key_cursor + 1) % num_clients
+    t0 = time.time()
 
     for offset in range(num_clients):
         client_index = (start_cursor + offset) % num_clients
@@ -621,8 +624,11 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
                     else:
                         break
             if response:
+                chosen_key_index = client_index
+                chosen_model_name = model_name
                 break
         if response:
+            print(f"[OK] Drafted symptom '{clean_name}' using Key {client_index+1}, Model: {chosen_model_name}")
             break
 
     if not response:
@@ -662,5 +668,31 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])
     data.setdefault("clarifying_questions", [])
     data.setdefault("medical_source", "Philippine DOH & WHO Clinical Guidelines")
+
+    elapsed_ms = int((time.time() - t0) * 1000)
+
+    # Extract token usage metadata from Gemini response
+    prompt_tokens = 0
+    candidates_tokens = 0
+    total_tokens = 0
+    if hasattr(response, 'usage_metadata') and response.usage_metadata:
+        um = response.usage_metadata
+        prompt_tokens = getattr(um, 'prompt_token_count', None) or (um.get('prompt_token_count') if isinstance(um, dict) else 0) or 0
+        candidates_tokens = getattr(um, 'candidates_token_count', None) or (um.get('candidates_token_count') if isinstance(um, dict) else 0) or 0
+        total_tokens = getattr(um, 'total_token_count', None) or (um.get('total_token_count') if isinstance(um, dict) else 0) or (prompt_tokens + candidates_tokens)
+
+    if total_tokens == 0:
+        prompt_tokens = max(1, len(prompt) // 4)
+        candidates_tokens = max(1, len(raw_text) // 4)
+        total_tokens = prompt_tokens + candidates_tokens
+
+    data["_usage"] = {
+        "key_index": chosen_key_index if chosen_key_index is not None else 0,
+        "model_name": chosen_model_name or "gemini-2.5-flash",
+        "prompt_tokens": int(prompt_tokens),
+        "candidates_tokens": int(candidates_tokens),
+        "total_tokens": int(total_tokens),
+        "response_ms": int(elapsed_ms)
+    }
 
     return data
