@@ -175,7 +175,6 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
             final tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
             final currentTier = weekDaysList[dayIdx]['tier'] as String;
 
-            // Prioritize higher severity if multiple checks on same day (RED > YELLOW > GREEN)
             bool shouldUpdate = false;
             if (currentTier == 'NONE') {
               shouldUpdate = true;
@@ -325,6 +324,76 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  // Helper to render readable, multi-line medication cards
+  Widget _buildMedicationCard(String med, {bool isCompact = false}) {
+    final hasColon = med.contains(':');
+    final drugName = hasColon ? med.split(':').first.trim() : med.trim();
+    final drugInstructions = hasColon ? med.substring(med.indexOf(':') + 1).trim() : '';
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: isCompact ? 10 : 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(top: 2),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDCFCE7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Icon(
+              Icons.medication_rounded,
+              size: 18,
+              color: Color(0xFF16A34A),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  drugName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0A2540),
+                  ),
+                ),
+                if (drugInstructions.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    drugInstructions,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF334155),
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showDayDetailsModal(Map<String, dynamic> day) {
@@ -541,16 +610,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                           Text('Suggested Medications', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: otc.map((m) => Chip(
-                          label: Text(m, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Color(0xFF0A2540))),
-                          backgroundColor: const Color(0xFFEFF6FF),
-                          side: BorderSide(color: Colors.blue.shade200),
-                        )).toList(),
-                      ),
+                      const SizedBox(height: 10),
+                      for (final m in otc) _buildMedicationCard(m, isCompact: true),
                     ],
                     if (eat.isNotEmpty || avoid.isNotEmpty) ...[
                       const SizedBox(height: 18),
@@ -564,21 +625,33 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                       const SizedBox(height: 8),
                       if (eat.isNotEmpty) ...[
                         const Text('Recommended Foods:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF16A34A))),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 6),
                         for (final f in eat)
                           Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 4),
-                            child: Text('• $f', style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                            padding: const EdgeInsets.only(left: 4, bottom: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF16A34A), fontSize: 14)),
+                                Expanded(child: Text(f, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
+                              ],
+                            ),
                           ),
                       ],
                       if (avoid.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         const Text('Foods to Avoid:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFFDC2626))),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 6),
                         for (final a in avoid)
                           Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 4),
-                            child: Text('• $a', style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                            padding: const EdgeInsets.only(left: 4, bottom: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626), fontSize: 14)),
+                                Expanded(child: Text(a, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
+                              ],
+                            ),
                           ),
                       ],
                     ],
@@ -595,7 +668,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                       for (final l in life)
                         Padding(
                           padding: const EdgeInsets.only(left: 4, bottom: 6),
-                          child: Text('• $l', style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 14)),
+                              Expanded(child: Text(l, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
+                            ],
+                          ),
                         ),
                     ],
                     const SizedBox(height: 24),
@@ -889,7 +968,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           const Text('Tailored recommendations compiled from your clinical check-ins.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
           const SizedBox(height: 18),
 
-          // 1. OTC Medications
+          // 1. OTC Medications (Card-based, fully readable, no truncated text)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -908,18 +987,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     Text('Recommended OTC Medications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF16A34A))),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 if (_otcMeds.isNotEmpty) ...[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: _otcMeds.map((med) => Chip(
-                      label: Text(med, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0A2540))),
-                      backgroundColor: Colors.white,
-                      side: const BorderSide(color: Color(0xFF86EFAC)),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                    )).toList(),
-                  ),
+                  for (final med in _otcMeds) _buildMedicationCard(med),
                 ] else ...[
                   const Text('No specific OTC medications required based on your latest check.', style: TextStyle(fontSize: 13, color: Color(0xFF475569))),
                 ],
@@ -950,21 +1020,37 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 const SizedBox(height: 10),
                 if (_foodsToEat.isNotEmpty) ...[
                   const Text('Recommended Foods to Consume:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF16A34A))),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   for (final item in _foodsToEat)
                     Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 4),
-                      child: Text('• $item', style: const TextStyle(fontSize: 13, color: Color(0xFF334155))),
+                      padding: const EdgeInsets.only(left: 4, bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF16A34A), fontSize: 14)),
+                          Expanded(
+                            child: Text(item, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
+                          ),
+                        ],
+                      ),
                     ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                 ],
                 if (_foodsToAvoid.isNotEmpty) ...[
                   const Text('Foods / Substances to Avoid:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFDC2626))),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   for (final item in _foodsToAvoid)
                     Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 4),
-                      child: Text('• $item', style: const TextStyle(fontSize: 13, color: Color(0xFF334155))),
+                      padding: const EdgeInsets.only(left: 4, bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626), fontSize: 14)),
+                          Expanded(
+                            child: Text(item, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
                 if (_foodsToEat.isEmpty && _foodsToAvoid.isEmpty) ...[
@@ -999,7 +1085,15 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                   for (final item in _lifestyleChanges)
                     Padding(
                       padding: const EdgeInsets.only(left: 4, bottom: 6),
-                      child: Text('• $item', style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.35)),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 14)),
+                          Expanded(
+                            child: Text(item, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
+                          ),
+                        ],
+                      ),
                     ),
                 ] else ...[
                   const Text('Get adequate rest and stay well hydrated. Check in whenever symptoms change.', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
@@ -1145,7 +1239,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     const Text('Monitor your symptoms, clinical risk, and care plan.', style: TextStyle(fontSize: 14, color: Color(0xFF64748B))),
                     const SizedBox(height: 18),
 
-                    // 1. Unified Status Card (No duplicate cards!)
+                    // 1. Unified Status Card
                     _buildUnifiedStatusHero(),
                     const SizedBox(height: 20),
 
@@ -1159,12 +1253,12 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
                     // 4. Recent Check-Ins Timeline
                     _buildRecentCheckInsSection(),
-                    const SizedBox(height: 80), // bottom padding for FAB / spacing
+                    const SizedBox(height: 100), // Generous bottom space so floating button never covers content
                   ],
                 ),
               ),
             ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: FloatingActionButton(
         onPressed: () {
           Navigator.push(
             context,
@@ -1173,8 +1267,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         },
         backgroundColor: const Color(0xFF0A2540),
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_comment_rounded),
-        label: const Text('New Check-In', style: TextStyle(fontWeight: FontWeight.bold)),
+        tooltip: 'New Symptom Check',
+        elevation: 4,
+        child: const Icon(Icons.add_comment_rounded, size: 24),
       ),
     );
   }
