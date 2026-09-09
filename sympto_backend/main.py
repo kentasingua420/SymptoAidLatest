@@ -3519,11 +3519,11 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.0.7",
-        "version_code": 8,
+        "version_name": "1.0.8",
+        "version_code": 9,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Streamlined offline mode with direct, immediate care instructions, removed redundant questions, and enabled AI draft token tracking."
+        "release_notes": "Upgraded Health Track screen with unified clinical hero status, real-time care plan recommendations (OTC medications, diet, lifestyle), interactive 7-day activity, and pull-to-refresh."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---
