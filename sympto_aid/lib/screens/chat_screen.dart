@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../models/chat_message.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/offline_symptom_service.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -16,13 +17,21 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _textController = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  List<Map<String, dynamic>> _symptomSuggestions = [];
+  bool _suppressSuggestions = false;
+
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _isListening = false;
+  bool _speechEnabled = false;
+
   final List<ChatMessage> _messages = []; 
   bool _isLoading = false; 
   bool _isCancelled = false;
   http.Client? _activeStreamClient;
   ChatMessage? _activeAiMessage;
   int _activeRequestId = 0;
-  Map<int, dynamic> _quickReplyAnswers = {};
+  final Map<int, dynamic> _quickReplyAnswers = {};
   bool _quickReplyDismissed = false;
 
   String _selectedLanguage = 'Auto Detect';
@@ -39,10 +48,266 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _textController.addListener(_onTextChanged);
     _loadMessages();
     _loadCachedDailyUsage();
     _initConnectivity();
     _fetchDailyUsage();
+    _initSpeech();
+  }
+
+  @override
+  void dispose() {
+    if (_isListening) {
+      _speech.stop();
+    }
+    _textController.removeListener(_onTextChanged);
+    _textController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initSpeech() async {
+    try {
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (status == 'done' || status == 'notListening') {
+            if (mounted) setState(() => _isListening = false);
+          }
+        },
+        onError: (errorNotification) {
+          if (mounted) setState(() => _isListening = false);
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _speechEnabled = available;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _speechEnabled = false);
+    }
+  }
+
+  Future<void> _toggleListening() async {
+    if (_isListening) {
+      await _speech.stop();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+
+    if (!_speechEnabled) {
+      await _initSpeech();
+      if (!_speechEnabled) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Microphone permission or speech recognition is not available.'),
+              backgroundColor: Color(0xFFDC2626),
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    String targetLocale = 'en_US';
+    try {
+      final locales = await _speech.locales();
+      if (_selectedLanguage == 'Tagalog' || _selectedLanguage.contains('Taglish')) {
+        final match = locales.where((l) => l.localeId.toLowerCase().startsWith('fil') || l.localeId.toLowerCase().startsWith('tl')).toList();
+        if (match.isNotEmpty) targetLocale = match.first.localeId;
+      } else {
+        final match = locales.where((l) => l.localeId.toLowerCase().startsWith('en_ph') || l.localeId.toLowerCase().startsWith('en')).toList();
+        if (match.isNotEmpty) targetLocale = match.first.localeId;
+      }
+    } catch (_) {}
+
+    final initialText = _textController.text;
+    final prefix = initialText.trim().isNotEmpty ? '${initialText.trim()} ' : '';
+
+    setState(() => _isListening = true);
+
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (mounted) {
+            setState(() {
+              _textController.text = '$prefix${result.recognizedWords}';
+              _textController.selection = TextSelection.fromPosition(
+                TextPosition(offset: _textController.text.length),
+              );
+            });
+          }
+        },
+        listenOptions: stt.SpeechListenOptions(
+          partialResults: true,
+          cancelOnError: true,
+          listenMode: stt.ListenMode.dictation,
+          localeId: targetLocale,
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _isListening = false);
+    }
+  }
+
+  void _onTextChanged() {
+    if (_suppressSuggestions) {
+      _suppressSuggestions = false;
+      if (mounted && _symptomSuggestions.isNotEmpty) {
+        setState(() {
+          _symptomSuggestions = [];
+        });
+      }
+      return;
+    }
+
+    final matches = OfflineSymptomService.getSuggestionsForQuery(_textController.text);
+    if (mounted) {
+      setState(() {
+        _symptomSuggestions = matches;
+      });
+    }
+  }
+
+  void _applySymptomSuggestion(Map<String, dynamic> item) {
+    final current = _textController.text;
+    final lower = current.toLowerCase().trim();
+
+    final english = (item['english'] as String? ?? '').trim();
+    final tagalog = (item['tagalog'] as String? ?? '').trim();
+    final id = item['id'] as String? ?? '';
+
+    // Check if user is typing in Tagalog
+    final isTagalog = lower.startsWith('may') ||
+        lower.startsWith('meron') ||
+        lower.startsWith('nakakaramdam') ||
+        lower.startsWith('pakiramdam') ||
+        lower.startsWith('sakit ng') ||
+        lower.startsWith('masakit') ||
+        lower.startsWith('sumasakit');
+
+    String chosenNoun = english;
+    if (isTagalog && tagalog.isNotEmpty) {
+      chosenNoun = tagalog;
+    }
+
+    String englishNoun = english.toLowerCase();
+    if (id == 'colds') englishNoun = 'cold';
+
+    String newText = '';
+
+    // Check if input has continuation conjunction (e.g. "I have a fever and ")
+    final conjunctions = [' and ', ' at ', ', ', '; '];
+    String? matchedConj;
+    int lastConjIdx = -1;
+    for (final conj in conjunctions) {
+      final idx = current.toLowerCase().lastIndexOf(conj);
+      if (idx > lastConjIdx) {
+        lastConjIdx = idx;
+        matchedConj = conj;
+      }
+    }
+
+    if (lastConjIdx != -1 && matchedConj != null) {
+      final base = current.substring(0, lastConjIdx + matchedConj.length);
+      final noun = (isTagalog && tagalog.isNotEmpty) ? tagalog.toLowerCase() : englishNoun;
+      newText = '$base$noun';
+    } else {
+      const prefixes = [
+        'i feel like i have a',
+        'i feel like i have',
+        'pakiramdam ko may',
+        'nakakaramdam ng',
+        'i am feeling a',
+        'i am feeling',
+        "i'm feeling a",
+        "i'm feeling",
+        'im feeling a',
+        'im feeling',
+        'mayroon akong',
+        'mayroon akung',
+        'meron akong',
+        'meron akung',
+        'sumasakit ang',
+        'experiencing a',
+        'experiencing',
+        'suffering from',
+        'masakit ang',
+        'having an',
+        'i have an',
+        'having a',
+        'i have a',
+        'sakit ng',
+        'pakiramdam ko',
+        'nakakaramdam',
+        'sumasakit',
+        'mayroon',
+        'masakit',
+        'having',
+        'i feel',
+        'i have',
+        'meron',
+        'may',
+      ];
+
+      String? matchedPrefix;
+      for (final p in prefixes) {
+        if (lower == p || lower.startsWith('$p ')) {
+          matchedPrefix = p;
+          break;
+        }
+      }
+
+      if (matchedPrefix != null) {
+        final pLower = matchedPrefix.toLowerCase();
+        if (pLower == 'i have' || pLower == 'having') {
+          newText = 'I have a $englishNoun';
+        } else if (pLower == 'i have a' || pLower == 'i have an' || pLower == 'having a' || pLower == 'having an') {
+          newText = 'I have a $englishNoun';
+        } else if (pLower == 'i feel' || pLower == 'i am feeling' || pLower == 'im feeling' || pLower == "i'm feeling") {
+          newText = 'I feel like I have a $englishNoun';
+        } else if (pLower == 'may' || pLower == 'meron' || pLower == 'mayroon') {
+          newText = '${current.trim()} ${tagalog.isNotEmpty ? tagalog.toLowerCase() : englishNoun}';
+        } else if (pLower == 'meron akong' || pLower == 'mayroon akong') {
+          newText = '${current.trim()} ${tagalog.isNotEmpty ? tagalog.toLowerCase() : englishNoun}';
+        } else if (pLower == 'sakit ng' || pLower == 'masakit ang' || pLower == 'sumasakit ang') {
+          if (tagalog.toLowerCase().startsWith('sakit ng ')) {
+            final specificPart = tagalog.substring('sakit ng '.length).toLowerCase();
+            newText = '${current.trim()} $specificPart';
+          } else {
+            newText = '${current.trim()} ${tagalog.isNotEmpty ? tagalog.toLowerCase() : englishNoun}';
+          }
+        } else {
+          newText = '${current.trim()} ${isTagalog && tagalog.isNotEmpty ? tagalog.toLowerCase() : englishNoun}';
+        }
+      } else if (current.trim().isEmpty) {
+        newText = 'I have a $englishNoun';
+      } else {
+        final tokens = current.split(' ');
+        if (tokens.isNotEmpty) {
+          tokens.removeLast();
+          if (tokens.isEmpty) {
+            newText = chosenNoun.isNotEmpty ? '${chosenNoun[0].toUpperCase()}${chosenNoun.substring(1)}' : chosenNoun;
+          } else {
+            newText = '${tokens.join(' ')} ${isTagalog && tagalog.isNotEmpty ? tagalog.toLowerCase() : englishNoun}';
+          }
+        } else {
+          newText = chosenNoun;
+        }
+      }
+    }
+
+    _suppressSuggestions = true;
+    _textController.text = newText;
+    _textController.selection = TextSelection.fromPosition(TextPosition(offset: _textController.text.length));
+    _focusNode.requestFocus();
+    setState(() {
+      _symptomSuggestions = [];
+    });
   }
 
   Future<void> _initConnectivity() async {
@@ -711,7 +976,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       Row(
                         children: [
                           Text(
-                            "$_remainingToday/$_dailyLimit remaining",
+                            "Used: $_usedToday | $_remainingToday/$_dailyLimit left",
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w500,
@@ -899,10 +1164,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           );
                           if (confirmed == true) {
-                            final prefs = await SharedPreferences.getInstance();
-                            final int userId = prefs.getInt('user_id') ?? 0;
-                            await prefs.remove('chat_history_$userId');
-                            _resetChat();
+                            await _clearHistory();
                           }
                         },
                         child: Text("Clear Screen Only", style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold)),
@@ -1060,66 +1322,213 @@ class _ChatScreenState extends State<ChatScreen> {
               color: Colors.white,
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, -5))]
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
             child: SafeArea(
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF5F8FC),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: Colors.grey.shade200)
-                      ),
-                      child: TextField(
-                        controller: _textController, 
-                        onSubmitted: _handleSubmitted, 
-                        decoration: InputDecoration(
-                          hintText: (!_isOffline && _remainingToday <= 0)
-                              ? 'Daily limit reached (resets at 12:00 AM)...'
-                              : 'Describe your symptoms...',
-                          hintStyle: TextStyle(
-                            color: (!_isOffline && _remainingToday <= 0) ? Colors.grey.shade400 : Colors.grey.shade500,
-                            fontSize: 13.5,
-                          ),
-                          border: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                        )
-                      ),
-                    )
-                  ),
-                  const SizedBox(width: 8),
-                  // Stop button while loading, send button otherwise
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: _isLoading
-                        ? Container(
-                            key: const ValueKey('stop'),
-                            decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle),
-                            child: IconButton(
-                              icon: const Icon(Icons.stop_rounded),
-                              color: Colors.white,
-                              onPressed: _stopAnalysis,
-                              tooltip: 'Stop analysis',
-                            ),
-                          )
-                        : Container(
-                            key: const ValueKey('send'),
+                  _buildSuggestionBar(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
                             decoration: BoxDecoration(
-                              color: (!_isOffline && _remainingToday <= 0) ? Colors.grey.shade400 : const Color(0xFF0052CC),
-                              shape: BoxShape.circle,
+                              color: const Color(0xFFF5F8FC),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: _isListening ? const Color(0xFFE53935) : Colors.grey.shade200,
+                                width: _isListening ? 1.5 : 1.0,
+                              ),
                             ),
-                            child: IconButton(
-                              icon: const Icon(Icons.send_rounded),
-                              color: Colors.white,
-                              onPressed: () => _handleSubmitted(_textController.text),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _textController, 
+                                    focusNode: _focusNode,
+                                    onSubmitted: _handleSubmitted, 
+                                    decoration: InputDecoration(
+                                      hintText: _isListening
+                                          ? 'Listening... Speak your symptoms...'
+                                          : (!_isOffline && _remainingToday <= 0)
+                                              ? 'Daily limit reached (resets at 12:00 AM)...'
+                                              : 'Describe symptoms or tap mic...',
+                                      hintStyle: TextStyle(
+                                        color: _isListening
+                                            ? const Color(0xFFE53935)
+                                            : (!_isOffline && _remainingToday <= 0)
+                                                ? Colors.grey.shade400
+                                                : Colors.grey.shade500,
+                                        fontSize: 13.5,
+                                        fontWeight: _isListening ? FontWeight.w600 : FontWeight.normal,
+                                      ),
+                                      border: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  onTap: _toggleListening,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: _isListening ? const Color(0xFFFEE2E2) : Colors.transparent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      _isListening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                                      size: 20,
+                                      color: _isListening ? const Color(0xFFE53935) : const Color(0xFF0052CC),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        // Stop button while loading, send button otherwise
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          child: _isLoading
+                              ? Container(
+                                  key: const ValueKey('stop'),
+                                  decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle),
+                                  child: IconButton(
+                                    icon: const Icon(Icons.stop_rounded),
+                                    color: Colors.white,
+                                    onPressed: _stopAnalysis,
+                                    tooltip: 'Stop analysis',
+                                  ),
+                                )
+                              : Container(
+                                  key: const ValueKey('send'),
+                                  decoration: BoxDecoration(
+                                    color: (!_isOffline && _remainingToday <= 0) ? Colors.grey.shade400 : const Color(0xFF0052CC),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: IconButton(
+                                    icon: const Icon(Icons.send_rounded),
+                                    color: Colors.white,
+                                    onPressed: () => _handleSubmitted(_textController.text),
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSuggestionBar() {
+    if (_symptomSuggestions.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.only(top: 8, bottom: 6, left: 14, right: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFBFD),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.8),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, size: 13, color: Color(0xFF0052CC)),
+              const SizedBox(width: 5),
+              Text(
+                "Suggested Symptoms (${_symptomSuggestions.length})",
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0A2540),
+                  letterSpacing: 0.2,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _symptomSuggestions = [];
+                  });
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(2.0),
+                  child: Icon(Icons.close_rounded, size: 15, color: Colors.grey.shade400),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: _symptomSuggestions.map((symptom) {
+                final icon = symptom['icon'] as String? ?? '🩺';
+                final label = symptom['label'] as String? ?? '';
+                final cleanEnglish = symptom['english'] as String? ?? '';
+                final tagalog = symptom['tagalog'] as String? ?? '';
+                final displayTitle = tagalog.isNotEmpty ? '$cleanEnglish ($tagalog)' : label;
+
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8.0),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => _applySymptomSuggestion(symptom),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0F5FF),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFCCE0FF), width: 1),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF0052CC).withValues(alpha: 0.04),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(icon, style: const TextStyle(fontSize: 13.5)),
+                            const SizedBox(width: 6),
+                            Text(
+                              displayTitle,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF0052CC),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
         ],

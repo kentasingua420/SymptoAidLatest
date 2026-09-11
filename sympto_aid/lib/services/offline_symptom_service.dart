@@ -500,6 +500,221 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
   /// Returns count of available offline symptoms.
   static int get availableSymptomCount => _activeLibrary.length;
 
+  /// Returns structured symptom items for autocomplete suggestions.
+  static List<Map<String, dynamic>> getAvailableSuggestions() {
+    final List<Map<String, dynamic>> list = [];
+    for (final entry in _activeLibrary.entries) {
+      final key = entry.key;
+      final val = entry.value as Map<String, dynamic>;
+
+      String rawName = val['symptomName'] as String? ?? val['symptom_name'] as String? ?? '';
+      String icon = '🩺';
+
+      if (key == 'fever') {
+        rawName = 'Fever (Lagnat)';
+        icon = '🌡️';
+      } else if (key == 'headache') {
+        rawName = 'Headache (Sakit ng Ulo)';
+        icon = '🤕';
+      } else if (key == 'toothache') {
+        rawName = 'Toothache (Sakit ng Ngipin)';
+        icon = '🦷';
+      } else if (key == 'cough') {
+        rawName = 'Cough (Ubo)';
+        icon = '🫁';
+      } else if (key == 'colds') {
+        rawName = 'Common Cold (Sipon)';
+        icon = '🤧';
+      } else if (key == 'stomach_ache') {
+        rawName = 'Stomach Ache (Sakit ng Tiyan)';
+        icon = '🤢';
+      } else {
+        final reply = val['reply'] as String? ?? '';
+        final match = RegExp(
+          r'^(\*\*|\s)*([\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}])',
+          unicode: true,
+        ).firstMatch(reply);
+        if (match != null && match.group(2) != null) {
+          icon = match.group(2)!;
+        }
+        if (rawName.isEmpty) {
+          rawName = key.replaceAll('_', ' ').split(' ').map((w) => w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : '').join(' ');
+        }
+      }
+
+      final cleanEnglish = rawName.split('(').first.trim();
+      String tagalog = '';
+      if (rawName.contains('(') && rawName.contains(')')) {
+        tagalog = rawName.substring(rawName.indexOf('(') + 1, rawName.indexOf(')')).trim();
+      }
+
+      final dynamic rawKw = val['keywords'];
+      final List<String> keywords = rawKw is List
+          ? rawKw.map((k) => k.toString().toLowerCase().trim()).where((k) => k.isNotEmpty).toList()
+          : [];
+
+      list.add({
+        'id': key,
+        'label': rawName,
+        'english': cleanEnglish,
+        'tagalog': tagalog,
+        'icon': icon,
+        'keywords': keywords,
+      });
+    }
+    return list;
+  }
+
+  /// List of conversational lead-in phrases that trigger symptom suggestions.
+  static const List<String> _triggerPrefixes = [
+    'i feel like i have a',
+    'i feel like i have',
+    'pakiramdam ko may',
+    'nakakaramdam ng',
+    'i am feeling a',
+    'i am feeling',
+    "i'm feeling a",
+    "i'm feeling",
+    'im feeling a',
+    'im feeling',
+    'mayroon akong',
+    'mayroon akung',
+    'meron akong',
+    'meron akung',
+    'sumasakit ang',
+    'experiencing a',
+    'experiencing',
+    'suffering from',
+    'masakit ang',
+    'having an',
+    'i have an',
+    'having a',
+    'i have a',
+    'sakit ng',
+    'pakiramdam ko',
+    'nakakaramdam',
+    'sumasakit',
+    'mayroon',
+    'masakit',
+    'having',
+    'i feel',
+    'i have',
+    'meron',
+    'may',
+  ];
+
+  /// Returns matching offline symptom suggestions based on user input.
+  static List<Map<String, dynamic>> getSuggestionsForQuery(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return [];
+
+    final lower = trimmed.toLowerCase();
+    final all = getAvailableSuggestions();
+
+    // Check if input has continuation conjunctions (e.g. "fever and ...", "ubo at ...", "headache, ...")
+    String activeSegment = lower;
+    final conjunctions = [' and ', ' at ', ', ', '; '];
+    for (final conj in conjunctions) {
+      if (activeSegment.contains(conj)) {
+        activeSegment = activeSegment.substring(activeSegment.lastIndexOf(conj) + conj.length).trim();
+      }
+    }
+
+    // If active segment is empty because user just typed "and " or ", " or "at "
+    if (activeSegment.isEmpty && (lower.endsWith(' and') || lower.endsWith(' at') || lower.endsWith(','))) {
+      // Suggest all symptoms that are not already present in the prompt
+      return all.where((s) {
+        final eng = (s['english'] as String).toLowerCase();
+        final tag = (s['tagalog'] as String).toLowerCase();
+        return !lower.contains(eng) && (tag.isEmpty || !lower.contains(tag));
+      }).toList();
+    }
+
+    // 1. Check if user typed a lead-in / trigger prefix in activeSegment
+    String? matchedPrefix;
+    for (final prefix in _triggerPrefixes) {
+      if (activeSegment == prefix || activeSegment.startsWith('$prefix ')) {
+        matchedPrefix = prefix;
+        break;
+      }
+    }
+
+    if (matchedPrefix != null) {
+      final queryPart = activeSegment.substring(matchedPrefix.length).trim();
+      
+      // If user only typed the trigger prefix (e.g. "I have a", "May", "Sakit ng")
+      if (queryPart.isEmpty) {
+        if (matchedPrefix == 'sakit ng' || matchedPrefix == 'masakit ang' || matchedPrefix == 'sumasakit ang') {
+          // Prioritize symptoms with "sakit ng" (headache, toothache, stomach ache)
+          final matches = all.where((s) {
+            final t = (s['tagalog'] as String).toLowerCase();
+            final kws = (s['keywords'] as List<String>);
+            return t.contains('sakit') || kws.any((k) => k.contains('sakit'));
+          }).toList();
+          return matches.isNotEmpty ? matches : all;
+        }
+        return all;
+      }
+
+      // If user typed prefix + partial symptom (e.g. "I have a fev")
+      return _filterSuggestions(all, queryPart);
+    }
+
+    // 2. If activeSegment is a continuation after "and" or "," but not a full sentence prefix
+    if (activeSegment.isNotEmpty && activeSegment != lower) {
+      if (activeSegment.length >= 2) {
+        return _filterSuggestions(all, activeSegment);
+      }
+      return [];
+    }
+
+    // 3. No trigger prefix: search directly by partial keyword (require at least 2 chars)
+    if (lower.length < 2) return [];
+    return _filterSuggestions(all, lower);
+  }
+
+  /// Internal filtering with relevance scoring (exact prefix > substring).
+  static List<Map<String, dynamic>> _filterSuggestions(List<Map<String, dynamic>> items, String query) {
+    final List<Map<String, dynamic>> results = [];
+    final Map<String, int> scores = {};
+
+    for (final item in items) {
+      final english = (item['english'] as String).toLowerCase();
+      final tagalog = (item['tagalog'] as String).toLowerCase();
+      final label = (item['label'] as String).toLowerCase();
+      final keywords = item['keywords'] as List<String>;
+
+      int score = 0;
+
+      if (english == query || tagalog == query) {
+        score = 100;
+      } else if (english.startsWith(query)) {
+        score = 80;
+      } else if (tagalog.startsWith(query)) {
+        score = 75;
+      } else if (keywords.any((k) => k.startsWith(query))) {
+        score = 60;
+      } else if (english.contains(query)) {
+        score = 40;
+      } else if (tagalog.contains(query)) {
+        score = 35;
+      } else if (label.contains(query)) {
+        score = 30;
+      } else if (keywords.any((k) => k.contains(query))) {
+        score = 20;
+      }
+
+      if (score > 0) {
+        scores[item['id']] = score;
+        results.add(item);
+      }
+    }
+
+    // Sort by relevance score descending
+    results.sort((a, b) => (scores[b['id']] ?? 0).compareTo(scores[a['id']] ?? 0));
+    return results;
+  }
+
   // ─── Matching Logic & Clarifying Follow-ups ─────────────────────────────────
 
   /// Try to match user input against the local symptom library or evaluate follow-up answers.
