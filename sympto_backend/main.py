@@ -3514,16 +3514,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.0+11 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.1+12 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.0",
-        "version_code": 11,
+        "version_name": "1.1.1",
+        "version_code": 12,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Smart Predictive Symptom Autocomplete (Offline-Based) and Voice Input (Speech-to-Text) symptom dictation."
+        "release_notes": "Added Smart Medication Dose & Recovery Tracker ('Pill Timer') with safe 4-hour countdown, anti-overdose lock, recovery check-in, and clinic escalation ladder."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

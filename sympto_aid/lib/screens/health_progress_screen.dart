@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,10 +40,982 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   // Recent consultation logs
   List<Map<String, dynamic>> _recentLogs = [];
 
+  // Smart Pill & Recovery Tracker State
+  Timer? _countdownTicker;
+  String? _activeTrackerDrug;
+  int _trackerDoseNumber = 0;
+  final int _trackerMaxDoses = 4;
+  int _trackerIntervalMinutes = 240; // 4 hours safe interval
+  DateTime? _trackerDoseStartTime;
+  DateTime? _trackerNextDoseTime;
+  String _countdownDisplay = '00:00:00';
+  double _countdownProgress = 1.0;
+  String _trackerStatus = 'IDLE'; // 'IDLE', 'COUNTDOWN', 'CHECKIN_DUE', 'RESOLVED', 'ESCALATE'
+
   @override
   void initState() {
     super.initState();
     _loadData();
+    _loadTrackerState();
+  }
+
+  @override
+  void dispose() {
+    _countdownTicker?.cancel();
+    super.dispose();
+  }
+
+  String _formatTimeOnly(DateTime dt) {
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$hour:$minute $ampm';
+  }
+
+  Future<void> _loadTrackerState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final int? userId = prefs.getInt('user_id');
+      final prefix = 'med_tracker_${userId ?? 0}_';
+
+      final drug = prefs.getString('${prefix}drug');
+      final dose = prefs.getInt('${prefix}dose') ?? 0;
+      final interval = prefs.getInt('${prefix}interval') ?? 240;
+      final startTimeStr = prefs.getString('${prefix}start_time');
+      final status = prefs.getString('${prefix}status') ?? 'IDLE';
+
+      if (drug == null || status == 'IDLE') {
+        if (mounted) {
+          setState(() {
+            _activeTrackerDrug = null;
+            _trackerDoseNumber = 0;
+            _trackerStatus = 'IDLE';
+          });
+        }
+        return;
+      }
+
+      _activeTrackerDrug = drug;
+      _trackerDoseNumber = dose;
+      _trackerIntervalMinutes = interval;
+
+      if (startTimeStr != null) {
+        _trackerDoseStartTime = DateTime.tryParse(startTimeStr);
+        if (_trackerDoseStartTime != null) {
+          _trackerNextDoseTime = _trackerDoseStartTime!.add(Duration(minutes: interval));
+        }
+      }
+
+      if (status == 'RESOLVED') {
+        _trackerStatus = 'RESOLVED';
+      } else if (status == 'ESCALATE') {
+        _trackerStatus = 'ESCALATE';
+      } else if (_trackerNextDoseTime != null) {
+        final now = DateTime.now();
+        if (now.isAfter(_trackerNextDoseTime!)) {
+          _countdownDisplay = '00:00:00';
+          _countdownProgress = 1.0;
+          _trackerStatus = (_trackerDoseNumber >= 4) ? 'ESCALATE' : 'CHECKIN_DUE';
+          _saveTrackerState();
+        } else {
+          _trackerStatus = 'COUNTDOWN';
+          _startCountdownTicker();
+        }
+      } else {
+        _trackerStatus = status;
+      }
+
+      if (mounted) setState(() {});
+    } catch (e) {
+      debugPrint('Error loading tracker state: $e');
+    }
+  }
+
+  Future<void> _saveTrackerState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final int? userId = prefs.getInt('user_id');
+      final prefix = 'med_tracker_${userId ?? 0}_';
+
+      if (_activeTrackerDrug == null || _trackerStatus == 'IDLE') {
+        await prefs.remove('${prefix}drug');
+        await prefs.remove('${prefix}dose');
+        await prefs.remove('${prefix}interval');
+        await prefs.remove('${prefix}start_time');
+        await prefs.setString('${prefix}status', 'IDLE');
+      } else {
+        await prefs.setString('${prefix}drug', _activeTrackerDrug!);
+        await prefs.setInt('${prefix}dose', _trackerDoseNumber);
+        await prefs.setInt('${prefix}interval', _trackerIntervalMinutes);
+        if (_trackerDoseStartTime != null) {
+          await prefs.setString('${prefix}start_time', _trackerDoseStartTime!.toIso8601String());
+        }
+        await prefs.setString('${prefix}status', _trackerStatus);
+      }
+    } catch (e) {
+      debugPrint('Error saving tracker state: $e');
+    }
+  }
+
+  void _resetTracker({bool resolved = false}) {
+    _countdownTicker?.cancel();
+    _activeTrackerDrug = null;
+    _trackerDoseNumber = 0;
+    _trackerDoseStartTime = null;
+    _trackerNextDoseTime = null;
+    _trackerStatus = resolved ? 'RESOLVED' : 'IDLE';
+    _saveTrackerState();
+    if (mounted) setState(() {});
+  }
+
+  void _startCountdownTicker() {
+    _countdownTicker?.cancel();
+    if (_trackerNextDoseTime == null) return;
+
+    void updateTick() {
+      if (!mounted || _trackerNextDoseTime == null) return;
+      final now = DateTime.now();
+      final remaining = _trackerNextDoseTime!.difference(now);
+
+      if (remaining.inSeconds <= 0) {
+        _countdownTicker?.cancel();
+        _countdownDisplay = '00:00:00';
+        _countdownProgress = 1.0;
+        if (_trackerDoseNumber >= 4) {
+          _trackerStatus = 'ESCALATE';
+        } else {
+          _trackerStatus = 'CHECKIN_DUE';
+        }
+        _saveTrackerState();
+        setState(() {});
+      } else {
+        final hours = remaining.inHours;
+        final minutes = remaining.inMinutes % 60;
+        final seconds = remaining.inSeconds % 60;
+        _countdownDisplay =
+            '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+        final totalSeconds = _trackerIntervalMinutes * 60;
+        final elapsed = totalSeconds - remaining.inSeconds;
+        _countdownProgress = (elapsed / totalSeconds).clamp(0.0, 1.0);
+        setState(() {});
+      }
+    }
+
+    updateTick();
+    _countdownTicker = Timer.periodic(const Duration(seconds: 1), (timer) {
+      updateTick();
+    });
+  }
+
+
+  void _logDoseTaken(String drugName) {
+    if (_activeTrackerDrug != drugName || _trackerStatus == 'IDLE' || _trackerStatus == 'RESOLVED') {
+      _activeTrackerDrug = drugName;
+      _trackerDoseNumber = 1;
+    } else {
+      _trackerDoseNumber += 1;
+    }
+
+    _trackerIntervalMinutes = 240; // 4 hours
+    _trackerDoseStartTime = DateTime.now();
+    _trackerNextDoseTime = _trackerDoseStartTime!.add(Duration(minutes: _trackerIntervalMinutes));
+    _trackerStatus = 'COUNTDOWN';
+    _countdownDisplay = '04:00:00';
+    _countdownProgress = 0.0;
+
+    _saveTrackerState();
+    _startCountdownTicker();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF16A34A),
+        behavior: SnackBarBehavior.floating,
+        content: Text('💊 Dose #$_trackerDoseNumber of $_activeTrackerDrug recorded! Safe interval (4h) started.'),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  void _confirmSwitchTracker(String newDrug) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Switch Active Tracker?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540))),
+        content: Text(
+          'A dose tracker is currently running for "$_activeTrackerDrug". Do you want to stop it and start Dose #1 for "$newDrug"?',
+          style: const TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _logDoseTaken(newDrug);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0A2540),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('Switch'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showTrackerOptionsMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 18),
+            ListTile(
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(8)),
+                child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
+              ),
+              title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+              subtitle: const Text('Clear active dose tracker and stop countdown.'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _resetTracker();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRecoveryCheckInDialog() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.health_and_safety_rounded, color: Color(0xFFD97706), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Recovery Check-In',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0A2540)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'It has been 4 hours since Dose #$_trackerDoseNumber of ${_activeTrackerDrug ?? 'your medication'}. How are you feeling now?',
+              style: const TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.45),
+            ),
+            const SizedBox(height: 20),
+
+            _buildCheckInOptionTile(
+              icon: Icons.sentiment_very_satisfied_rounded,
+              iconColor: const Color(0xFF16A34A),
+              bgColor: const Color(0xFFDCFCE7),
+              borderColor: const Color(0xFFBBF7D0),
+              title: 'I feel much better / Recovered! 🎉',
+              subtitle: 'Fever or pain has subsided. Symptoms are resolved.',
+              onTap: () {
+                Navigator.pop(ctx);
+                _handleRecoveryResolved();
+              },
+            ),
+            const SizedBox(height: 12),
+
+            _buildCheckInOptionTile(
+              icon: Icons.sentiment_neutral_rounded,
+              iconColor: const Color(0xFFD97706),
+              bgColor: const Color(0xFFFEF3C7),
+              borderColor: const Color(0xFFFDE68A),
+              title: 'Still experiencing symptoms',
+              subtitle: 'Recovery is ongoing; symptoms remain noticeable.',
+              onTap: () {
+                Navigator.pop(ctx);
+                _handleSymptomsPersist();
+              },
+            ),
+            const SizedBox(height: 12),
+
+            _buildCheckInOptionTile(
+              icon: Icons.sentiment_very_dissatisfied_rounded,
+              iconColor: const Color(0xFFDC2626),
+              bgColor: const Color(0xFFFEE2E2),
+              borderColor: const Color(0xFFFECACA),
+              title: 'I feel worse',
+              subtitle: 'Symptoms have intensified or become more severe.',
+              onTap: () {
+                Navigator.pop(ctx);
+                _handleSymptomsWorse();
+              },
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCheckInOptionTile({
+    required IconData icon,
+    required Color iconColor,
+    required Color bgColor,
+    required Color borderColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor, width: 1.2),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: iconColor, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0A2540)),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.35),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _handleRecoveryResolved() {
+    final drug = _activeTrackerDrug ?? 'medication';
+    _resetTracker(resolved: true);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.celebration_rounded, color: Color(0xFF16A34A), size: 26),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text('Great Progress! 🎉', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540))),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'We are so glad to hear you are feeling better!',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0A2540)),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFF16A34A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '⚠️ Clinical Rule: Over-the-counter medications like $drug are taken only as-needed (PRN). Stop taking further doses now that your symptoms are relieved.',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF166534), height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Continue getting plenty of rest and drinking fluids. If symptoms return, you can log a new check-in anytime.',
+              style: TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF16A34A),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('Understood, Thanks!'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleSymptomsPersist() {
+    if (_trackerDoseNumber >= 3) {
+      _trackerStatus = 'ESCALATE';
+      _saveTrackerState();
+      setState(() {});
+      _showEscalationDialog();
+    } else {
+      final nextDose = _trackerDoseNumber + 1;
+      final drug = _activeTrackerDrug ?? 'medication';
+
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              Icon(Icons.healing_rounded, color: Color(0xFFD97706), size: 24),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text('Healing Takes Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540))),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'It is normal for recovery to take a little time.',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Since the 4-hour safety interval has passed, you may safely take Dose #$nextDose of $drug now.',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.water_drop_rounded, size: 16, color: Color(0xFFD97706)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Remember to drink a full glass of water with your dose.',
+                        style: TextStyle(fontSize: 12, color: Color(0xFF92400E)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                setState(() {});
+              },
+              child: const Text('Take Later', style: TextStyle(color: Color(0xFF64748B))),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _logDoseTaken(drug);
+              },
+              icon: const Icon(Icons.medication_rounded, size: 16),
+              label: Text('Mark Dose #$nextDose Taken'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0A2540),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  void _handleSymptomsWorse() {
+    _trackerStatus = 'ESCALATE';
+    _saveTrackerState();
+    setState(() {});
+    _showEscalationDialog();
+  }
+
+  void _showEscalationDialog() {
+    final drug = _activeTrackerDrug ?? 'medication';
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Row(
+          children: [
+            Icon(Icons.local_hospital_rounded, color: Color(0xFFDC2626), size: 26),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Clinic Consultation Advised',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFFDC2626)),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEE2E2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Text(
+                'You have taken $_trackerDoseNumber doses of $drug over multiple hours without improvement, or your symptoms have intensified.',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF991B1B), height: 1.4),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Over-the-counter medications provide temporary symptomatic relief. When symptoms persist, further self-medication is not recommended without a doctor\'s evaluation.',
+              style: TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.pin_drop_rounded, size: 18, color: Color(0xFF0A2540)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Please visit your nearest Barangay Health Station, Rural Health Unit (RHU), or outpatient clinic for a physical examination.',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0A2540), height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _resetTracker();
+            },
+            child: const Text('Reset Tracker', style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('I Understand'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActiveTrackerCard() {
+    if (_trackerStatus == 'IDLE' || _activeTrackerDrug == null) {
+      if (_otcMeds.isEmpty) return const SizedBox.shrink();
+      final sampleMed = _otcMeds.first.split(':').first.trim();
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FDF4),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFBBF7D0)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFDCFCE7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.alarm_add_rounded, color: Color(0xFF16A34A), size: 24),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Smart Pill & Recovery Tracker', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0A2540))),
+                  const SizedBox(height: 2),
+                  Text('Tap "Start Dose #1 Timer" on $sampleMed below to safely pace doses and track recovery.', style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.35)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Color headerBg;
+    Color headerText;
+    IconData headerIcon;
+    String statusBadge;
+
+    if (_trackerStatus == 'COUNTDOWN') {
+      headerBg = const Color(0xFF0A2540);
+      headerText = Colors.white;
+      headerIcon = Icons.timer_rounded;
+      statusBadge = 'Dose $_trackerDoseNumber of $_trackerMaxDoses • In Progress';
+    } else if (_trackerStatus == 'CHECKIN_DUE') {
+      headerBg = const Color(0xFFD97706);
+      headerText = Colors.white;
+      headerIcon = Icons.notifications_active_rounded;
+      statusBadge = 'Dose $_trackerDoseNumber of $_trackerMaxDoses • Check-In Due';
+    } else if (_trackerStatus == 'ESCALATE') {
+      headerBg = const Color(0xFFDC2626);
+      headerText = Colors.white;
+      headerIcon = Icons.local_hospital_rounded;
+      statusBadge = 'Clinical Checkup Recommended';
+    } else {
+      headerBg = const Color(0xFF16A34A);
+      headerText = Colors.white;
+      headerIcon = Icons.check_circle_rounded;
+      statusBadge = 'Resolved / Recovered';
+    }
+
+    final nextTimeStr = _trackerNextDoseTime != null ? _formatTimeOnly(_trackerNextDoseTime!) : '';
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: _trackerStatus == 'COUNTDOWN'
+              ? const Color(0xFF38BDF8).withOpacity(0.4)
+              : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFFDE68A) : (_trackerStatus == 'ESCALATE' ? const Color(0xFFFECACA) : const Color(0xFFBBF7D0))),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: headerBg,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            ),
+            child: Row(
+              children: [
+                Icon(headerIcon, color: headerText, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _activeTrackerDrug!,
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: headerText),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        statusBadge,
+                        style: TextStyle(fontSize: 11, color: headerText.withOpacity(0.85), fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.more_horiz_rounded, color: headerText, size: 22),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'Tracker Options',
+                  onPressed: _showTrackerOptionsMenu,
+                ),
+              ],
+            ),
+          ),
+
+          // Body Content
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_trackerStatus == 'COUNTDOWN') ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('TIME UNTIL NEXT DOSE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
+                          const SizedBox(height: 2),
+                          Text(
+                            _countdownDisplay,
+                            style: const TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 2,
+                              color: Color(0xFF0A2540),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (nextTimeStr.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            'Ready at $nextTimeStr',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7)),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: _countdownProgress,
+                      minHeight: 6,
+                      backgroundColor: const Color(0xFFE2E8F0),
+                      valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0284C7)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.lock_clock_rounded, size: 16, color: Color(0xFF64748B)),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Anti-Overdose Safety Lock active. Next dose is locked until the safe 4-hour window completes.',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF475569), height: 1.3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else if (_trackerStatus == 'CHECKIN_DUE') ...[
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(10)),
+                        child: const Icon(Icons.check_circle_outline_rounded, color: Color(0xFFD97706), size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('4-Hour Safe Interval Completed', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
+                            SizedBox(height: 2),
+                            Text('Please complete a quick check-in before taking any further dose.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _showRecoveryCheckInDialog,
+                      icon: const Icon(Icons.health_and_safety_rounded, size: 18),
+                      label: const Text('🩺 Recovery Check-In: How do you feel?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFD97706),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ] else if (_trackerStatus == 'ESCALATE') ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEE2E2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.emergency_rounded, color: Color(0xFFDC2626), size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Multiple doses taken ($_trackerDoseNumber/$_trackerMaxDoses) without improvement. Professional consultation recommended.',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF991B1B), height: 1.35),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _showEscalationDialog,
+                      icon: const Icon(Icons.local_hospital_rounded, size: 18),
+                      label: const Text('🏥 View Clinic Guidance', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: TextButton(
+                      onPressed: () => _resetTracker(),
+                      child: const Text('Reset Tracker', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    ),
+                  ),
+                ] else if (_trackerStatus == 'RESOLVED') ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFBBF7D0)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.celebration_rounded, color: Color(0xFF16A34A), size: 22),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Symptom episode marked as resolved! Further OTC medication stopped.',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF166534), height: 1.35),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _resetTracker(),
+                      icon: const Icon(Icons.done_all_rounded, size: 16),
+                      label: const Text('Dismiss & Clear Tracker', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF16A34A),
+                        side: const BorderSide(color: Color(0xFF16A34A)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String _formatReadableDate(DateTime date) {
@@ -332,65 +1305,152 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     final drugName = hasColon ? med.split(':').first.trim() : med.trim();
     final drugInstructions = hasColon ? med.substring(med.indexOf(':') + 1).trim() : '';
 
+    final bool isThisDrugActive = _activeTrackerDrug != null &&
+        (_activeTrackerDrug!.toLowerCase() == drugName.toLowerCase() ||
+            drugName.toLowerCase().contains(_activeTrackerDrug!.toLowerCase()) ||
+            _activeTrackerDrug!.toLowerCase().contains(drugName.toLowerCase()));
+
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: EdgeInsets.symmetric(horizontal: 14, vertical: isCompact ? 10 : 12),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: isCompact ? 10 : 14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFBBF7D0)),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isThisDrugActive ? const Color(0xFF0284C7) : const Color(0xFFBBF7D0),
+          width: isThisDrugActive ? 1.5 : 1,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: isThisDrugActive ? const Color(0xFF0284C7).withOpacity(0.08) : Colors.black.withOpacity(0.02),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            margin: const EdgeInsets.only(top: 2),
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: const Color(0xFFDCFCE7),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(
-              Icons.medication_rounded,
-              size: 18,
-              color: Color(0xFF16A34A),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  drugName,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0A2540),
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 2),
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: isThisDrugActive ? const Color(0xFFE0F2FE) : const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                if (drugInstructions.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    drugInstructions,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF334155),
-                      height: 1.4,
+                child: Icon(
+                  Icons.medication_rounded,
+                  size: 18,
+                  color: isThisDrugActive ? const Color(0xFF0284C7) : const Color(0xFF16A34A),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      drugName,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0A2540),
+                      ),
+                    ),
+                    if (drugInstructions.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        drugInstructions,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF334155),
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (!isCompact) ...[
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                if (isThisDrugActive && _trackerStatus != 'IDLE') ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _trackerStatus == 'COUNTDOWN'
+                          ? const Color(0xFFE0F2FE)
+                          : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _trackerStatus == 'COUNTDOWN' ? Icons.hourglass_top_rounded : Icons.info_outline_rounded,
+                          size: 14,
+                          color: _trackerStatus == 'COUNTDOWN'
+                              ? const Color(0xFF0284C7)
+                              : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _trackerStatus == 'COUNTDOWN'
+                              ? 'Dose $_trackerDoseNumber Active'
+                              : (_trackerStatus == 'CHECKIN_DUE' ? 'Check-In Due' : 'Consult Clinic'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _trackerStatus == 'COUNTDOWN'
+                                ? const Color(0xFF0284C7)
+                                : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      if (_activeTrackerDrug != null && _trackerStatus != 'IDLE' && !isThisDrugActive) {
+                        _confirmSwitchTracker(drugName);
+                      } else {
+                        _logDoseTaken(drugName);
+                      }
+                    },
+                    icon: const Icon(Icons.alarm_add_rounded, size: 15),
+                    label: Text(
+                      _trackerStatus == 'IDLE' || _activeTrackerDrug == null
+                          ? 'Start Dose #1 Timer'
+                          : 'Switch to this Med',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0A2540),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
                 ],
+                const Text(
+                  'Safe 4h interval',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
+                ),
               ],
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -1242,6 +2302,12 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     // 1. Unified Status Card
                     _buildUnifiedStatusHero(),
                     const SizedBox(height: 20),
+
+                    // Smart Pill & Recovery Tracker ("Pill Timer")
+                    if (_trackerStatus != 'IDLE' || _otcMeds.isNotEmpty) ...[
+                      _buildActiveTrackerCard(),
+                      const SizedBox(height: 20),
+                    ],
 
                     // 2. 7-Day Activity & Matrix
                     _buildWeekTracker(),
