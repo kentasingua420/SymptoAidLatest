@@ -93,8 +93,8 @@ Based on your symptoms, you may be experiencing a **fever** (elevated body tempe
       'triageTier': 'MONITOR',
       'severityScore': 4,
       'otcMeds': [
-        'Paracetamol (500mg every 4–6 hours)',
-        'Ibuprofen (200–400mg every 6–8 hours, with food)',
+        'Paracetamol (Biogesic / Tempra 500mg): 1 tablet every 4–6 hours as needed for fever (max 4,000mg/day)',
+        'Ibuprofen (Medicol Advance / Advil 200–400mg): take with meals every 6–8 hours for stubborn fever',
       ],
       'foodsToEat': [
         'Water and clear fluids (stay hydrated)',
@@ -147,9 +147,9 @@ Based on your symptoms, you may be experiencing a **headache**, which is one of 
       'triageTier': 'MONITOR',
       'severityScore': 3,
       'otcMeds': [
-        'Paracetamol (500mg every 4–6 hours)',
-        'Ibuprofen (200–400mg every 6–8 hours, with food)',
-        'Aspirin (for adults only, 300–600mg every 4–6 hours)',
+        'Paracetamol (Biogesic 500mg): 1 tablet every 4–6 hours as needed for headache',
+        'Ibuprofen (Medicol Advance 200–400mg): take with meals if headache is stubborn',
+        'Ibuprofen + Paracetamol (Alaxan FR): 1 capsule for intense headache with tension or muscle pain',
       ],
       'foodsToEat': [
         'Water (dehydration is a top headache cause)',
@@ -207,9 +207,9 @@ Based on your symptoms, you may be experiencing dental discomfort or a **toothac
       'triageTier': 'MONITOR',
       'severityScore': 4,
       'otcMeds': [
-        'Paracetamol (500mg every 4–6 hours as needed for pain)',
-        'Ibuprofen (200–400mg every 6–8 hours with meals, if no stomach ulcers)',
-        'Mefenamic Acid (500mg every 8 hours with food for acute dental pain, max 7 days)',
+        'Mefenamic Acid (Dolfenal / Gardan 500mg): 1 capsule every 8 hours with meals for dental pain',
+        'Paracetamol (Biogesic 500mg): 1 tablet every 4–6 hours as needed for toothache',
+        'Ibuprofen (Medicol Advance 400mg): take with food every 6–8 hours',
       ],
       'foodsToEat': [
         'Soft, warm foods (lugaw, soup, mashed potatoes)',
@@ -263,10 +263,10 @@ Based on your symptoms, you may be experiencing a **cough**, which is a natural 
       'triageTier': 'MONITOR',
       'severityScore': 3,
       'otcMeds': [
-        'For wet cough: Guaifenesin or Carbocisteine (helps loosen and expel thick phlegm)',
-        'For dry, tickly cough: Dextromethorphan (suppresses disruptive nighttime coughing)',
-        'Warm water with calamansi/lemon and honey (natural soothing remedy)',
-        'Throat lozenges for soothing pharyngeal irritation',
+        'Carbocisteine (Solmux / Loviscol 500mg): 1 capsule 3 times daily for wet cough with phlegm',
+        'Ambroxol (Ambrolex 30mg): 1 tablet 3 times a day to loosen thick phlegm',
+        'Dextromethorphan (Robitussin DM / Tuseran Night): for dry, tickly cough without phlegm',
+        'Warm water with calamansi and honey (natural throat soothing remedy)',
       ],
       'foodsToEat': [
         'Warm chicken broth, soups, and lugaw',
@@ -320,10 +320,10 @@ Based on your symptoms, you may be experiencing the **common cold** (viral upper
       'triageTier': 'MONITOR',
       'severityScore': 2,
       'otcMeds': [
-        'Cetirizine or Loratadine (for sneezing, runny nose, and itchy watery eyes)',
-        'Phenylephrine oral decongestants (for nasal blockage; consult if hypertensive)',
-        'Saline nasal spray or drops (safely flushes nasal passages)',
-        'Paracetamol (for accompanying low-grade fever or mild headache)',
+        'Cetirizine (Alnix / Allerta / Virlix 10mg): 1 tablet once daily at bedtime for runny nose and sneezing',
+        'Phenylephrine + Chlorpheniramine (Neozep Forte / Decolgen Forte): 1 tablet every 6 hours for clogged nose',
+        'Bioflu (500mg Paracetamol + Decongestant): for flu-like colds with fever and body aches',
+        'Saline nasal spray (Muconase / Sterimar): to clear blocked nasal passages safely',
       ],
       'foodsToEat': [
         'Warm water, warm lemon/calamansi tea',
@@ -378,10 +378,10 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       'triageTier': 'MONITOR',
       'severityScore': 4,
       'otcMeds': [
-        'Antacids (Aluminum/Magnesium Hydroxide or Calcium Carbonate) for hyperacidity and heartburn',
-        'Simethicone (for bloating, gas, and kabag)',
-        'Oral Rehydration Salts (ORS / Hydrite) for replenishing lost fluids if having loose stools',
-        'Hyoscine-N-butylbromide (for mild smooth muscle abdominal cramps)',
+        'Antacid (Kremil-S / Gaviscon): chew 1–2 tablets 1 hour after meals and at bedtime for hyperacidity and heartburn',
+        'Simethicone (Restime / Kremil-S): for gas, bloating, and kabag',
+        'Oral Rehydration Salts (Hydrite / ORS): dissolve 1 sachet in 200ml clean water for loose stools',
+        'Hyoscine-N-butylbromide (Buscopan 10mg): 1 tablet for spastic abdominal stomach cramps',
       ],
       'foodsToEat': [
         'BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast',

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import '../constants.dart';
 import '../models/chat_message.dart';
+import '../services/notification_service.dart';
 import 'chat_screen.dart';
 
 class HealthProgressScreen extends StatefulWidget {
@@ -159,6 +160,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
   void _resetTracker({bool resolved = false}) {
     _countdownTicker?.cancel();
+    NotificationService.cancelDoseReminder(8888);
     _activeTrackerDrug = null;
     _trackerDoseNumber = 0;
     _trackerDoseStartTime = null;
@@ -208,7 +210,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
 
-  void _logDoseTaken(String drugName) {
+  void _logDoseTaken(String drugName) async {
     if (_activeTrackerDrug != drugName || _trackerStatus == 'IDLE' || _trackerStatus == 'RESOLVED') {
       _activeTrackerDrug = drugName;
       _trackerDoseNumber = 1;
@@ -226,11 +228,21 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _saveTrackerState();
     _startCountdownTicker();
 
+    // Schedule native background notification with sound
+    await NotificationService.requestPermissions();
+    await NotificationService.scheduleDoseReminder(
+      id: 8888,
+      drugName: _activeTrackerDrug!,
+      doseNumber: _trackerDoseNumber,
+      scheduledTime: _trackerNextDoseTime!,
+    );
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: const Color(0xFF16A34A),
         behavior: SnackBarBehavior.floating,
-        content: Text('💊 Dose #$_trackerDoseNumber of $_activeTrackerDrug recorded! Safe interval (4h) started.'),
+        content: Text('💊 Dose #$_trackerDoseNumber of $_activeTrackerDrug recorded! Background alarm set for 4h.'),
         duration: const Duration(seconds: 3),
       ),
     );
