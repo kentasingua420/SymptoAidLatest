@@ -160,7 +160,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
   void _resetTracker({bool resolved = false}) {
     _countdownTicker?.cancel();
-    NotificationService.cancelDoseReminder(8888);
+    NotificationService.cancelAllDoseReminders();
     _activeTrackerDrug = null;
     _trackerDoseNumber = 0;
     _trackerDoseStartTime = null;
@@ -169,6 +169,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _saveTrackerState();
     if (mounted) setState(() {});
   }
+
+
 
   void _startCountdownTicker() {
     _countdownTicker?.cancel();
@@ -210,9 +212,43 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
 
+  static String _cleanDrugName(String raw) {
+    var cleaned = raw.trim();
+    if (cleaned.contains(':')) {
+      cleaned = cleaned.split(':').first.trim();
+    }
+    // If there's no colon but dosage directions follow, extract just the medicine & strength
+    final lower = cleaned.toLowerCase();
+    final splitKeywords = [
+      ' every ',
+      ' as needed',
+      ' taken ',
+      ' take ',
+      ' once ',
+      ' twice ',
+      ' 1 tablet',
+      ' 2 tablets',
+      ' 1 cap',
+      ' 2 caps',
+      ' for fever',
+      ' for pain',
+    ];
+    for (final kw in splitKeywords) {
+      final idx = lower.indexOf(kw);
+      if (idx != -1) {
+        cleaned = cleaned.substring(0, idx).trim();
+        break;
+      }
+    }
+    // Clean trailing punctuation
+    cleaned = cleaned.replaceAll(RegExp(r'[,.;\-]+$'), '').trim();
+    return cleaned.isNotEmpty ? cleaned : raw.trim();
+  }
+
   void _logDoseTaken(String drugName) async {
-    if (_activeTrackerDrug != drugName || _trackerStatus == 'IDLE' || _trackerStatus == 'RESOLVED') {
-      _activeTrackerDrug = drugName;
+    final cleanName = _cleanDrugName(drugName);
+    if (_activeTrackerDrug != cleanName || _trackerStatus == 'IDLE' || _trackerStatus == 'RESOLVED') {
+      _activeTrackerDrug = cleanName;
       _trackerDoseNumber = 1;
     } else {
       _trackerDoseNumber += 1;
@@ -228,22 +264,98 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _saveTrackerState();
     _startCountdownTicker();
 
-    // Schedule native background notification with sound
+    // Schedule native background notification with sound (5-minute warning + completion)
     await NotificationService.requestPermissions();
-    await NotificationService.scheduleDoseReminder(
-      id: 8888,
+    await NotificationService.scheduleBothDoseReminders(
       drugName: _activeTrackerDrug!,
       doseNumber: _trackerDoseNumber,
       scheduledTime: _trackerNextDoseTime!,
     );
 
     if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: const Color(0xFF16A34A),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         behavior: SnackBarBehavior.floating,
-        content: Text('💊 Dose #$_trackerDoseNumber of $_activeTrackerDrug recorded! Background alarm set for 4h.'),
-        duration: const Duration(seconds: 3),
+        margin: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          bottom: MediaQuery.of(context).padding.bottom + 16,
+        ),
+        duration: const Duration(seconds: 4),
+        content: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F5132),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF4ADE80).withValues(alpha: 0.35), width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.22),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.25),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check_circle_rounded, color: Color(0xFF4ADE80), size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Dose #$_trackerDoseNumber Recorded',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF22C55E).withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            '4h Timer',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF86EFAC)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '$_activeTrackerDrug • 5-min alert active',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFFD1FAE5),
+                        height: 1.3,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -316,7 +428,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                   child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
                 ),
                 title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
-                subtitle: const Text('Clear active dose tracker and stop countdown.'),
+                subtitle: const Text('Clear active dose tracker and cancel alarms.'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _resetTracker();
@@ -1332,8 +1444,24 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   // Helper to render readable, multi-line medication cards
   Widget _buildMedicationCard(String med, {bool isCompact = false}) {
     final hasColon = med.contains(':');
-    final drugName = hasColon ? med.split(':').first.trim() : med.trim();
-    final drugInstructions = hasColon ? med.substring(med.indexOf(':') + 1).trim() : '';
+    String drugName;
+    String drugInstructions;
+
+    if (hasColon) {
+      drugName = med.split(':').first.trim();
+      drugInstructions = med.substring(med.indexOf(':') + 1).trim();
+    } else {
+      drugName = _cleanDrugName(med);
+      if (drugName.length < med.trim().length) {
+        drugInstructions = med
+            .trim()
+            .substring(drugName.length)
+            .replaceAll(RegExp(r'^[,\s\-:]+'), '')
+            .trim();
+      } else {
+        drugInstructions = '';
+      }
+    }
 
     final bool isThisDrugActive = _activeTrackerDrug != null &&
         (_activeTrackerDrug!.toLowerCase() == drugName.toLowerCase() ||

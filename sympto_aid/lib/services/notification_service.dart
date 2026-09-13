@@ -13,7 +13,7 @@ class NotificationService {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  static const String channelId = 'sympto_pill_timer';
+  static const String channelId = 'sympto_pill_chime_v3';
   static const String channelName = 'Medication & Recovery Reminders';
   static const String channelDesc =
       'Alerts you with sound when your safe medication interval has finished.';
@@ -24,9 +24,12 @@ class NotificationService {
       channelName,
       channelDescription: channelDesc,
       importance: Importance.max,
-      priority: Priority.high,
+      priority: Priority.max,
       playSound: true,
+      sound: const RawResourceAndroidNotificationSound('pill_alarm'),
       enableVibration: true,
+      channelShowBadge: true,
+      fullScreenIntent: true,
       vibrationPattern: Int64List.fromList([0, 500, 250, 500, 250, 500]),
       styleInformation: const BigTextStyleInformation(''),
       icon: '@mipmap/ic_launcher',
@@ -35,12 +38,37 @@ class NotificationService {
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
+      sound: 'pill_alarm.mp3',
     ),
   );
 
   /// Initialize notification plugin, timezone database, and tap listener
   static Future<void> initialize() async {
     tz.initializeTimeZones();
+
+    // Auto-detect and match local device timezone offset
+    try {
+      final offsetMs = DateTime.now().timeZoneOffset.inMilliseconds;
+      tz.Location? matched;
+      // Default to Asia/Manila for UTC+8
+      if (offsetMs == 8 * 3600 * 1000) {
+        matched = tz.timeZoneDatabase.locations['Asia/Manila'];
+      }
+      if (matched == null) {
+        for (final loc in tz.timeZoneDatabase.locations.values) {
+          if (loc.currentTimeZone.offset == offsetMs) {
+            matched = loc;
+            break;
+          }
+        }
+      }
+      if (matched != null) {
+        tz.setLocalLocation(matched);
+        debugPrint('NotificationService local timezone set to: ${matched.name}');
+      }
+    } catch (e) {
+      debugPrint('Error setting timezone location: $e');
+    }
 
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -96,41 +124,127 @@ class NotificationService {
     }
   }
 
-  /// Schedules background exact alarm when a dose interval finishes
+  /// Schedules background reminders:
+  /// 1. ID 8887 at 5-minutes remaining warning.
+  /// 2. ID 8888 at completion time (ready for next dose / check-in).
+  static Future<void> scheduleBothDoseReminders({
+    required String drugName,
+    required int doseNumber,
+    required DateTime scheduledTime,
+  }) async {
+    final now = DateTime.now();
+
+    // 1. 5-Minute Warning (ID 8887)
+    final fiveMinBefore = scheduledTime.subtract(const Duration(minutes: 5));
+    if (fiveMinBefore.isAfter(now)) {
+      await _scheduleSingle(
+        id: 8887,
+        title: '⏰ 5 Minutes Left — $drugName',
+        body: 'Almost done! 5 minutes remaining on your 4-hour recovery interval. Prepare for your Dose #$doseNumber check-in.',
+        targetTime: fiveMinBefore,
+      );
+    }
+
+    // 2. Final Completion Check-In (ID 8888)
+    if (scheduledTime.isAfter(now)) {
+      await _scheduleSingle(
+        id: 8888,
+        title: '🔔 Time for Dose #$doseNumber Check-In!',
+        body: 'Safe 4-hour interval for $drugName has finished. Tap to log your recovery check-in.',
+        targetTime: scheduledTime,
+      );
+    }
+  }
+
+  static Future<void> _scheduleSingle({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime targetTime,
+  }) async {
+    try {
+      final tzTime = tz.TZDateTime.from(targetTime, tz.local);
+      final nowTz = tz.TZDateTime.now(tz.local);
+      if (tzTime.isBefore(nowTz)) return;
+
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tzTime,
+          _notificationDetails,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'health_track',
+        );
+      } catch (e) {
+        // Fallback for Android devices restricting exact alarm permissions
+        debugPrint('Exact alarm failed, falling back to inexact: $e');
+        await _notificationsPlugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tzTime,
+          _notificationDetails,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'health_track',
+        );
+      }
+    } catch (e) {
+      debugPrint('Error scheduling single reminder #$id: $e');
+    }
+  }
+
+  /// Legacy compatibility wrapper
   static Future<void> scheduleDoseReminder({
     required int id,
     required String drugName,
     required int doseNumber,
     required DateTime scheduledTime,
   }) async {
+    await scheduleBothDoseReminders(
+      drugName: drugName,
+      doseNumber: doseNumber,
+      scheduledTime: scheduledTime,
+    );
+  }
+
+  /// Instantly displays a test notification to verify sound and vibration
+  static Future<void> showInstantTestNotification() async {
     try {
-      final tzTime = tz.TZDateTime.from(scheduledTime, tz.local);
-      final now = tz.TZDateTime.now(tz.local);
-
-      if (tzTime.isBefore(now)) return;
-
-      await _notificationsPlugin.zonedSchedule(
-        id,
-        '🔔 Time for Dose #$doseNumber Check-In!',
-        'It has been 4 hours since your last dose of $drugName. Tap to check how you are feeling.',
-        tzTime,
+      await requestPermissions();
+      await _notificationsPlugin.show(
+        9999,
+        '🔔 SymptoAid Pill Alarm Test',
+        'Pill alarm sound and vibration are working! Tap to open Health Track.',
         _notificationDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         payload: 'health_track',
       );
     } catch (e) {
-      debugPrint('Error scheduling dose reminder: $e');
+      debugPrint('Error firing test notification: $e');
     }
   }
 
-  /// Cancels scheduled reminder if dose/tracker is dismissed or resolved
+  /// Cancels specific scheduled reminder
   static Future<void> cancelDoseReminder(int id) async {
     try {
       await _notificationsPlugin.cancel(id);
     } catch (e) {
       debugPrint('Error canceling dose reminder: $e');
+    }
+  }
+
+  /// Cancels all active dose reminders (both 8887 and 8888)
+  static Future<void> cancelAllDoseReminders() async {
+    try {
+      await _notificationsPlugin.cancel(8887);
+      await _notificationsPlugin.cancel(8888);
+    } catch (e) {
+      debugPrint('Error canceling all reminders: $e');
     }
   }
 }

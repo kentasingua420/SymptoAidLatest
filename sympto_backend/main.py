@@ -3550,16 +3550,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.3+14 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.4+15 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.3",
-        "version_code": 14,
+        "version_name": "1.1.4",
+        "version_code": 15,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Smart AI Multi-Pill Compatibility & Overdose Prevention (Philippine brand combination guard), active medication tracker context in chat, and fixed Android navigation bar overlap in Health Track."
+        "release_notes": "Added 5-minute remaining medication warning notification, custom pill chime alarm, and redesigned compact floating dose recording banner in Health Track."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---
