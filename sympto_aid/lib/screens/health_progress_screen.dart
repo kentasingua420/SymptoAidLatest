@@ -284,37 +284,46 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(ctx).padding.bottom + 28,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+                ),
               ),
-            ),
-            const SizedBox(height: 18),
-            ListTile(
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(8)),
-                child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
+              const SizedBox(height: 18),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
+                ),
+                title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+                subtitle: const Text('Clear active dose tracker and stop countdown.'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _resetTracker();
+                },
               ),
-              title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
-              subtitle: const Text('Clear active dose tracker and stop countdown.'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _resetTracker();
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -325,19 +334,27 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 20,
+            bottom: MediaQuery.of(ctx).padding.bottom + 24,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
                 height: 4,
                 decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
               ),
@@ -413,8 +430,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
   Widget _buildCheckInOptionTile({
     required IconData icon,
@@ -1495,12 +1513,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(ctx).padding.bottom + 24,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1584,7 +1610,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           ],
         ),
       ),
-    );
+    ),
+  );
   }
 
   void _showConsultationDetailSheet(Map<String, dynamic> log) {
@@ -1618,7 +1645,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: DraggableScrollableSheet(
         initialChildSize: 0.75,
         minChildSize: 0.4,
         maxChildSize: 0.95,
@@ -1757,7 +1787,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildUnifiedStatusHero() {

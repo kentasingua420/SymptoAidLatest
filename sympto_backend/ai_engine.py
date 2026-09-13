@@ -3,6 +3,7 @@ import json
 import re
 import time
 import asyncio
+from typing import Optional
 from dotenv import load_dotenv
 from google import genai
 from sklearn.ensemble import RandomForestClassifier
@@ -110,7 +111,13 @@ def detect_user_language(text: str) -> str:
         return "Bisaya"
     return "English"
 
-async def call_gemini_analysis(symptoms_text: str, profile: dict, history_text: str, language_preference: str) -> dict:
+async def call_gemini_analysis(
+    symptoms_text: str, 
+    profile: dict, 
+    history_text: str, 
+    language_preference: str,
+    active_medication: Optional[str] = None
+) -> dict:
     # ML Prediction
     features = extract_symptom_features(symptoms_text)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
@@ -138,12 +145,16 @@ async def call_gemini_analysis(symptoms_text: str, profile: dict, history_text: 
     prof_allergies = p.get('allergies', 'None')
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
+    active_tracker_text = active_medication if active_medication else "None currently running."
 
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
     PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+
+    PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
+    {active_tracker_text}
 
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
@@ -152,15 +163,37 @@ async def call_gemini_analysis(symptoms_text: str, profile: dict, history_text: 
     LOCAL ML PREDICTION: {predicted_disease}
 
     CRITICAL INSTRUCTIONS:
-    1. ALWAYS read the PATIENT RECENT HISTORY LOGS first before responding.
+    1. ALWAYS read the PATIENT RECENT HISTORY LOGS and ACTIVE PILL TRACKER first before responding.
     2. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
-    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs.
+    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs and their active pill tracker.
     4. CONVERSATIONAL DIAGNOSIS RULE:
        - If the user provides a VAGUE or INCOMPLETE symptom (e.g., "I have a fever", "My stomach hurts"), you MUST ask clarifying questions in your reply (e.g., duration, severity scale). In this case, DO NOT provide OTC medications, foods, or lifestyle changes yet (leave the arrays empty).
        - CRITICAL FOR VAGUE SYMPTOMS: You MUST output your questions in the 'clarifying_questions' JSON array so the frontend can render buttons. Set 'type' to "slider" (for severity 1-10), "yes_no" (for boolean questions), or "multiple_choice" (include an "options" array).
        - If the user provides SUFFICIENT DETAIL (e.g., "I have a bad fever for 3 days", "severe stomach pain"), THEN provide the full diagnosis, OTC medications, dietary advice, and lifestyle changes (and leave clarifying_questions empty).
-    5. Always assign a triage tier based on the FULL picture (current message + history combined).
+    5. Always assign a triage tier based on the FULL picture (current message + history + active pills combined).
     6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
+    7. ACTIVE PILL TRACKER & MULTI-PILL COMPATIBILITY / OVERDOSE GUARD (CRUCIAL PHILIPPINE DRUG SAFETY RULE):
+       - If the patient has an active pill running in their tracker:
+         a) DUPLICATE ACTIVE INGREDIENT WARNING (OVERDOSE PREVENTION):
+            * Paracetamol is contained in: Biogesic, Tempra, Calpol, Bioflu, Neozep, Decolgen, Alaxan FR, Rexidol, Symdex.
+            * Ibuprofen is contained in: Medicol Advance, Advil, Alaxan FR.
+            * Mefenamic Acid is contained in: Dolfenal, Ponstan, Gardan.
+            * If the user is currently taking one of these (e.g. Biogesic) and asks for another symptom where popular remedies also contain that same ingredient (e.g. Bioflu, Neozep, Alaxan FR), you MUST EXPLICITLY WARN THEM NOT TO COMBINE OR TAKE BOTH:
+              "⚠️ Since you recently took [Current Pill], do NOT take [New Pill] right now because both contain [Ingredient], which can cause an accidental overdose! Instead, you can safely take [alternative with different active ingredient, e.g. Cetirizine/Alnix for runny nose, or saline nasal spray]."
+         b) SAFE TO COMBINE (COMPATIBLE MEDICATIONS):
+            * If the new medication has a DIFFERENT active ingredient and therapeutic mechanism with NO negative interaction (for example: Paracetamol for fever + Cetirizine/Alnix for colds/allergies, or Paracetamol + Solmux/Ambroxol for cough, or Paracetamol + Kremil-S antacid for stomach gas/acid), you MUST EXPLICITLY REASSURE THE PATIENT THAT IT IS SAFE TO TAKE BOTH:
+              "✅ It is safe to take [New Pill] while your [Current Pill] is still active because they contain different active ingredients and do not clash. Drink a full glass of water and take them after a light snack/meal."
+            * For antacids (Kremil-S, Gaviscon), advise spacing them by 1-2 hours so they do not interfere with the absorption of other pills.
+         c) PRIOR CONDITION RECOVERY CHECK:
+            * Ask the patient how their prior symptom (the one they started the tracker for) is feeling now after taking the earlier dose.
+    8. PHILIPPINE HOUSEHOLD PHARMACY BRANDS:
+       - When recommending OTC medications, prioritize recognizable Philippine pharmacy brands:
+         * Fever / Headache: Paracetamol (Biogesic / Tempra), Ibuprofen (Medicol Advance)
+         * Body / Joint / Toothache: Ibuprofen + Paracetamol (Alaxan FR), Mefenamic Acid (Dolfenal)
+         * Cough (with phlegm): Carbocisteine (Solmux), Ambroxol (Ambrolex)
+         * Dry Cough: Dextromethorphan (Robitussin DM)
+         * Colds / Runny nose / Allergy: Neozep Forte, Bioflu, Cetirizine (Alnix / Virlix), Loratadine (Allerta), Saline spray (Sterimar)
+         * Stomach / Acid / Diarrhea: Kremil-S, Gaviscon, Diatabs, Hydrite ORS, Buscopan
 
     You MUST respond ONLY with a raw JSON object. No markdown backticks.
     {{

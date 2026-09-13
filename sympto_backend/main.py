@@ -528,6 +528,7 @@ class SymptomRequest(BaseModel):
     symptoms_text: str
     history: list[str] = []
     language_preference: str = "Auto Detect"
+    active_medication: Optional[str] = None
 
 class FeedbackRequest(BaseModel):
     log_id: int
@@ -2551,7 +2552,8 @@ async def check_symptoms(request: SymptomRequest):
             symptoms_text=request.symptoms_text,
             profile=profile,
             history_text=history_text,
-            language_preference=request.language_preference
+            language_preference=request.language_preference,
+            active_medication=request.active_medication
         )
         if "_usage" in ai_data:
             record_ai_token_usage(ai_data["_usage"])
@@ -2722,7 +2724,8 @@ async def check_symptoms_stream(request: SymptomRequest):
             symptoms_text=request.symptoms_text,
             profile=profile,
             history_text=history_text,
-            language_preference=request.language_preference
+            language_preference=request.language_preference,
+            active_medication=request.active_medication
         ))
 
         while not ai_task.done():
@@ -3547,16 +3550,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.2+13 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.3+14 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.2",
-        "version_code": 13,
+        "version_name": "1.1.3",
+        "version_code": 14,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Background Pill Alarm with Sound & Vibration reminders, direct deep-link to Health Track, and Philippine household OTC medicine brand localization (Biogesic, Tempra, Neozep, Bioflu, Solmux, Kremil-S, Diatabs, Buscopan)."
+        "release_notes": "Added Smart AI Multi-Pill Compatibility & Overdose Prevention (Philippine brand combination guard), active medication tracker context in chat, and fixed Android navigation bar overlap in Health Track."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

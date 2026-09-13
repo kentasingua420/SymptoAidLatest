@@ -580,13 +580,54 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages.insert(0, aiMessage);
     });
 
+    // ── ACTIVE PILL TRACKER CONTEXT ──────────────────────────────────────────
+    String? activeMedicationContext;
+    String? activePillDrug;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = 'med_tracker_${userId}_';
+      final drug = prefs.getString('${prefix}drug');
+      final status = prefs.getString('${prefix}status') ?? 'IDLE';
+      final startTimeStr = prefs.getString('${prefix}start_time');
+      final dose = prefs.getInt('${prefix}dose') ?? 0;
+      if (drug != null && (status == 'COUNTDOWN' || status == 'CHECKIN_DUE')) {
+        activePillDrug = drug;
+        String elapsedStr = 'recently';
+        if (startTimeStr != null) {
+          final start = DateTime.tryParse(startTimeStr);
+          if (start != null) {
+            final diff = DateTime.now().difference(start);
+            final mins = diff.inMinutes;
+            final hrs = mins ~/ 60;
+            final remMins = mins % 60;
+            if (hrs > 0) {
+              elapsedStr = '$hrs hr $remMins min ago';
+            } else {
+              elapsedStr = '$mins min ago';
+            }
+          }
+        }
+        activeMedicationContext = 'Currently taking "$drug" (Dose #$dose taken $elapsedStr). Tracker status: $status (4-hour safe interval active).';
+      }
+    } catch (_) {}
+
     // ── OFFLINE INTERCEPT ────────────────────────────────────────────────────
     if (_isOffline) {
       final localResponse = OfflineSymptomService.matchSymptom(text)
           ?? OfflineSymptomService.unknownOfflineResponse();
 
+      String replyText = localResponse['reply'] as String? ?? '';
+      if (activePillDrug != null) {
+        final drugLower = activePillDrug.toLowerCase();
+        final repLower = replyText.toLowerCase();
+        if ((drugLower.contains('paracetamol') || drugLower.contains('biogesic') || drugLower.contains('tempra')) &&
+            (repLower.contains('paracetamol') || repLower.contains('neozep') || repLower.contains('bioflu'))) {
+          replyText += '\n\n⚠️ **Medication Safety Warning:** You are currently tracking **$activePillDrug**. Do NOT take a second medication containing Paracetamol (such as Bioflu or Neozep) while this dose is active to prevent accidental overdose.';
+        }
+      }
+
       final aiOfflineMsg = ChatMessage(
-        text: localResponse['reply'] as String? ?? '',
+        text: replyText,
         isUser: false,
         timestamp: DateTime.now(),
         triageTier: localResponse['triageTier'] as String? ?? 'UNKNOWN',
@@ -627,6 +668,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'symptoms_text': text,
           'history': pastSymptoms,
           'language_preference': _selectedLanguage,
+          'active_medication': activeMedicationContext,
         }),
       ).timeout(const Duration(seconds: 60));
 
