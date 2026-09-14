@@ -2327,6 +2327,10 @@ async def delete_entire_history(user_id: int):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
+        try:
+            cursor.execute("DELETE FROM hidden_symptom_logs WHERE user_id = %s", (user_id,))
+        except Exception:
+            pass
         conn.commit()
         return {"status": "success", "message": "History completely erased from database."}
     except Exception as e:
@@ -3550,16 +3554,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.4+15 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.5+16 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.4",
-        "version_code": 15,
+        "version_name": "1.1.5",
+        "version_code": 16,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added 5-minute remaining medication warning notification, custom pill chime alarm, and redesigned compact floating dose recording banner in Health Track."
+        "release_notes": "Fixed Full Delete to completely erase active Health Track medication reminders and prevent AI memory retention; updated Clear Screen soft-delete safeguards."
     }
 
 # --- APK DOWNLOAD ENDPOINT ---

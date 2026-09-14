@@ -8,6 +8,7 @@ import '../models/chat_message.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/offline_symptom_service.dart';
+import '../services/notification_service.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -498,7 +499,12 @@ class _ChatScreenState extends State<ChatScreen> {
     await prefs.remove('chat_history_$userId'); 
     _resetChat();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chat screen cleared.'), backgroundColor: Color(0xFF0052CC)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Chat screen cleared. Health Track & history preserved.'),
+        backgroundColor: Color(0xFF0052CC),
+      ),
+    );
   }
 
   Future<void> _permanentlyDeleteAllHistory() async {
@@ -512,9 +518,31 @@ class _ChatScreenState extends State<ChatScreen> {
       final response = await http.delete(url);
 
       if (response.statusCode == 200 && mounted) {
-        await prefs.remove('chat_history_$userId'); // Wipe local cache too
+        await prefs.remove('chat_history_$userId'); // Wipe local cache
+        await prefs.remove('offline_sync_queue');   // Wipe queued offline logs
+
+        // Completely reset and wipe active Health Track / Pill Tracker
+        final prefix = 'med_tracker_${userId}_';
+        for (final key in prefs.getKeys().toList()) {
+          if (key.startsWith(prefix)) {
+            await prefs.remove(key);
+          }
+        }
+        await prefs.setString('${prefix}status', 'IDLE');
+
+        // Cancel any pending dose alarms and notifications
+        try {
+          await NotificationService.cancelAllDoseReminders();
+        } catch (_) {}
+
+        _resetChat();
+
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('All consultation records permanently erased.')),
+          const SnackBar(
+            content: Text('All consultation records and Health Track data permanently erased.'),
+            backgroundColor: Color(0xFFDC2626),
+          ),
         );
       }
     } catch (e) {
@@ -1181,9 +1209,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               backgroundColor: Colors.white,
                               surfaceTintColor: Colors.transparent,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                              title: const Text("Clear This Conversation?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
+                              title: const Text("Clear Screen Only?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
                               content: const Text(
-                                "Are you sure? Only this conversation will be cleared from your screen. Your medical history and past consultation records will stay saved in your account.",
+                                "Are you sure? Only the conversation on this screen will be cleared. Your medical history, past consultations, and active Health Track remain safely saved in your account.",
                                 style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
                               ),
                               actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
@@ -1222,9 +1250,42 @@ class _ChatScreenState extends State<ChatScreen> {
                               surfaceTintColor: Colors.transparent,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                               title: const Text("Permanently Delete Everything?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
-                              content: const Text(
-                                "Are you sure? This will permanently delete all your consultation history and diagnosis records from your account. This action cannot be undone.",
-                                style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
+                              content: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    "Are you sure? This will permanently delete all your consultation history and diagnosis records from your account. This action cannot be undone.",
+                                    style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFEF2F2),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFFFECACA)),
+                                    ),
+                                    child: const Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
+                                        SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            "Note: This will also completely delete and reset your Health Track, active medication dose schedules, and reminder alarms so the AI starts with a fresh, clean slate.",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Color(0xFF991B1B),
+                                              height: 1.4,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                               actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
                               actions: [
@@ -1247,9 +1308,6 @@ class _ChatScreenState extends State<ChatScreen> {
                           );
                           if (confirmed == true) {
                             await _permanentlyDeleteAllHistory();
-                            setState(() {
-                              _messages.clear();
-                            });
                           }
                         },
                         style: ElevatedButton.styleFrom(
