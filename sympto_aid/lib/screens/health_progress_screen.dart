@@ -7,6 +7,7 @@ import '../constants.dart';
 import '../models/chat_message.dart';
 import '../services/notification_service.dart';
 import 'chat_screen.dart';
+import 'history_screen.dart';
 
 class HealthProgressScreen extends StatefulWidget {
   const HealthProgressScreen({super.key});
@@ -38,9 +39,6 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   List<Map<String, dynamic>> _weekDays = [];
   Map<String, int> _counts = {'GREEN': 0, 'YELLOW': 0, 'RED': 0, 'TOTAL': 0};
 
-  // Recent consultation logs
-  List<Map<String, dynamic>> _recentLogs = [];
-
   // Smart Pill & Recovery Tracker State
   Timer? _countdownTicker;
   String? _activeTrackerDrug;
@@ -52,6 +50,11 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   String _countdownDisplay = '00:00:00';
   double _countdownProgress = 1.0;
   String _trackerStatus = 'IDLE'; // 'IDLE', 'COUNTDOWN', 'CHECKIN_DUE', 'RESOLVED', 'ESCALATE'
+
+  // Recovery verdict from check-in (persisted to SharedPreferences)
+  String _recoveryVerdict = ''; // '', 'BETTER', 'WORSE', 'PERSIST'
+  DateTime? _recoveryVerdictTime;
+  String _recoveryDrug = ''; // which drug was taken when verdict was recorded
 
   @override
   void initState() {
@@ -84,6 +87,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final interval = prefs.getInt('${prefix}interval') ?? 240;
       final startTimeStr = prefs.getString('${prefix}start_time');
       final status = prefs.getString('${prefix}status') ?? 'IDLE';
+
+      // Always load recovery verdict (persists even after tracker is dismissed)
+      final verdict = prefs.getString('${prefix}recovery_verdict') ?? '';
+      final verdictTimeStr = prefs.getString('${prefix}recovery_verdict_time');
+      final verdictDrug = prefs.getString('${prefix}recovery_drug') ?? '';
+      _recoveryVerdict = verdict;
+      _recoveryDrug = verdictDrug;
+      _recoveryVerdictTime = verdictTimeStr != null ? DateTime.tryParse(verdictTimeStr) : null;
 
       if (drug == null || status == 'IDLE') {
         if (mounted) {
@@ -153,6 +164,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         }
         await prefs.setString('${prefix}status', _trackerStatus);
       }
+
+      // Always persist recovery verdict (survives tracker reset)
+      await prefs.setString('${prefix}recovery_verdict', _recoveryVerdict);
+      await prefs.setString('${prefix}recovery_drug', _recoveryDrug);
+      if (_recoveryVerdictTime != null) {
+        await prefs.setString('${prefix}recovery_verdict_time', _recoveryVerdictTime!.toIso8601String());
+      }
     } catch (e) {
       debugPrint('Error saving tracker state: $e');
     }
@@ -211,6 +229,107 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     });
   }
 
+
+  static String _cleanSymptomDisplay(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return 'Routine check';
+
+    String sanitizeAnswer(String ans) {
+      var s = ans.trim();
+      s = s.replaceFirst(RegExp(r'^(?:no[,.\s]+(?:only|just)\s+|only\s+|just\s+|no\s+only\s+)', caseSensitive: false), '');
+      s = s.replaceFirst(RegExp(r'^(?:i have |i feel |feeling |i am |having )\s*', caseSensitive: false), '');
+      return s.trim();
+    }
+
+    const known = [
+      MapEntry('dry cough', 'Dry cough'),
+      MapEntry('productive cough', 'Productive cough'),
+      MapEntry('cough', 'Cough'),
+      MapEntry('vomit', 'Vomiting'),
+      MapEntry('nausea', 'Nausea'),
+      MapEntry('fever and fatigue', 'Fever & Fatigue'),
+      MapEntry('fever', 'Fever'),
+      MapEntry('headache', 'Headache'),
+      MapEntry('migraine', 'Migraine'),
+      MapEntry('sore throat', 'Sore throat'),
+      MapEntry('throat pain', 'Sore throat'),
+      MapEntry('fatigue', 'Fatigue'),
+      MapEntry('diarrhea', 'Diarrhea'),
+      MapEntry('stomach pain', 'Stomach pain'),
+      MapEntry('abdominal pain', 'Abdominal pain'),
+      MapEntry('runny nose', 'Runny nose'),
+      MapEntry('colds', 'Colds'),
+      MapEntry('body aches', 'Body aches'),
+      MapEntry('dizziness', 'Dizziness'),
+      MapEntry('chest pain', 'Chest pain'),
+      MapEntry('shortness of breath', 'Shortness of breath'),
+      MapEntry('acid reflux', 'Acid reflux'),
+    ];
+
+    final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+
+    // If multi-line clarifying question log
+    if (lines.length > 1 || text.contains('?:') || text.contains('?')) {
+      // 1. Check if user wrote 'no only X' or specific answer matching a symptom
+      for (final line in lines) {
+        if (line.contains(':')) {
+          final ans = line.split(':').sublist(1).join(':').trim();
+          final cleanedAns = sanitizeAnswer(ans).toLowerCase();
+          for (final entry in known) {
+            if (cleanedAns.contains(entry.key)) {
+              return entry.value;
+            }
+          }
+        }
+      }
+
+      // 2. Check Question 1 for the main symptom
+      final q1 = lines.isNotEmpty ? lines.first.split(':').first.toLowerCase() : text.toLowerCase();
+      for (final entry in known) {
+        if (q1.contains(entry.key)) {
+          // Check if any answer specifies a subtype (e.g. Dry cough)
+          for (final line in lines) {
+            if (line.contains(':')) {
+              final ans = line.split(':').sublist(1).join(':').trim().toLowerCase();
+              for (final sub in known) {
+                if (ans.contains(sub.key) && ans.length < 30) {
+                  return sub.value;
+                }
+              }
+            }
+          }
+          return entry.value;
+        }
+      }
+
+      // 3. Fallback scan all text for known symptoms
+      final lowerAll = text.toLowerCase();
+      for (final entry in known) {
+        if (lowerAll.contains(entry.key)) {
+          return entry.value;
+        }
+      }
+    }
+
+    // Single line / direct input
+    var cleaned = sanitizeAnswer(text);
+    if (cleaned.contains(':')) {
+      cleaned = sanitizeAnswer(cleaned.split(':').sublist(1).join(':'));
+    }
+
+    final lowerCleaned = cleaned.toLowerCase();
+    for (final entry in known) {
+      if (lowerCleaned.contains(entry.key)) {
+        return entry.value;
+      }
+    }
+
+    if (lowerCleaned == 'yes' || lowerCleaned == 'no' || lowerCleaned == 'none' || lowerCleaned == 'n/a') {
+      return 'Routine check';
+    }
+
+    return cleaned.isNotEmpty ? (cleaned[0].toUpperCase() + cleaned.substring(1)) : 'Routine check';
+  }
 
   static String _cleanDrugName(String raw) {
     var cleaned = raw.trim();
@@ -434,6 +553,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                   _resetTracker();
                 },
               ),
+
             ],
           ),
         ),
@@ -604,6 +724,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
   void _handleRecoveryResolved() {
     final drug = _activeTrackerDrug ?? 'medication';
+    // Record the recovery verdict BEFORE resetting tracker
+    _recoveryVerdict = 'BETTER';
+    _recoveryVerdictTime = DateTime.now();
+    _recoveryDrug = drug;
     _resetTracker(resolved: true);
 
     showDialog(
@@ -672,6 +796,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
   void _handleSymptomsPersist() {
+    _recoveryVerdict = 'PERSIST';
+    _recoveryVerdictTime = DateTime.now();
+    _recoveryDrug = _activeTrackerDrug ?? 'medication';
+    _saveTrackerState();
     if (_trackerDoseNumber >= 3) {
       _trackerStatus = 'ESCALATE';
       _saveTrackerState();
@@ -758,6 +886,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
   void _handleSymptomsWorse() {
+    _recoveryVerdict = 'WORSE';
+    _recoveryVerdictTime = DateTime.now();
+    _recoveryDrug = _activeTrackerDrug ?? 'medication';
     _trackerStatus = 'ESCALATE';
     _saveTrackerState();
     setState(() {});
@@ -946,7 +1077,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _activeTrackerDrug!,
+                        _activeTrackerDrug ?? (_recoveryDrug.isNotEmpty ? _recoveryDrug : 'Medication Tracker'),
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: headerText),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1345,6 +1476,36 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         lastLogSeverity = latestEntry['severity_score'] is int 
             ? latestEntry['severity_score'] 
             : (int.tryParse(latestEntry['severity_score']?.toString() ?? '0') ?? 0);
+
+        final rawOtcList = latestEntry['otc_medications'];
+        final bool hasOtcMeds = rawOtcList is List && rawOtcList.isNotEmpty;
+        final bool isResolvedRecovery = lastLogTier.contains('GREEN') && 
+            lastLogSeverity <= 1 && 
+            !hasOtcMeds;
+
+        if (isResolvedRecovery) {
+          // ── AI CONSULTATION CONFIRMED SYMPTOMS RESOLVED (Low severity <=1 and no OTC meds) ──
+          _recoveryVerdict = 'BETTER';
+          _recoveryVerdictTime = latestDate;
+          if (_activeTrackerDrug != null && _activeTrackerDrug!.isNotEmpty) {
+            _recoveryDrug = _activeTrackerDrug!;
+          }
+          _trackerStatus = 'RESOLVED';
+          _activeTrackerDrug = null;
+          _saveTrackerState();
+          NotificationService.cancelAllDoseReminders();
+        } else {
+          // ── NEW ACTIVE SYMPTOM CHECK (e.g. cough, headache, fever) ──
+          // Clear previous recovery verdict & reset old tracker so it doesn't mask the new check
+          _recoveryVerdict = '';
+          _recoveryVerdictTime = null;
+          _recoveryDrug = '';
+          if (_trackerStatus == 'ESCALATE' || _trackerStatus == 'RESOLVED') {
+            _trackerStatus = 'IDLE';
+            _activeTrackerDrug = null;
+          }
+          _saveTrackerState();
+        }
       }
 
       // ── Process Recommendations (Direct DB with Smart Aggregate Fallback) ──
@@ -1431,7 +1592,6 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           _foodsToEat = eatSet.toList();
           _foodsToAvoid = avoidSet.toList();
           _lifestyleChanges = lifeSet.toList();
-          _recentLogs = parsedRecentLogs.take(5).toList();
         });
       }
     } catch (_) {
@@ -1538,75 +1698,81 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           if (!isCompact) ...[
             const SizedBox(height: 10),
             const Divider(height: 1, color: Color(0xFFF1F5F9)),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                if (isThisDrugActive && _trackerStatus != 'IDLE') ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: _trackerStatus == 'COUNTDOWN'
-                          ? const Color(0xFFE0F2FE)
-                          : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2)),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _trackerStatus == 'COUNTDOWN' ? Icons.hourglass_top_rounded : Icons.info_outline_rounded,
-                          size: 14,
-                          color: _trackerStatus == 'COUNTDOWN'
-                              ? const Color(0xFF0284C7)
-                              : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _trackerStatus == 'COUNTDOWN'
-                              ? 'Dose $_trackerDoseNumber Active'
-                              : (_trackerStatus == 'CHECKIN_DUE' ? 'Check-In Due' : 'Consult Clinic'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (isThisDrugActive && _trackerStatus != 'IDLE')
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: _trackerStatus == 'COUNTDOWN'
+                            ? const Color(0xFFE0F2FE)
+                            : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _trackerStatus == 'COUNTDOWN' ? Icons.hourglass_top_rounded : Icons.info_outline_rounded,
+                            size: 14,
                             color: _trackerStatus == 'COUNTDOWN'
                                 ? const Color(0xFF0284C7)
                                 : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          Text(
+                            _trackerStatus == 'COUNTDOWN'
+                                ? 'Dose $_trackerDoseNumber Active'
+                                : (_trackerStatus == 'CHECKIN_DUE' ? 'Check-In Due' : 'Consult Clinic'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: _trackerStatus == 'COUNTDOWN'
+                                  ? const Color(0xFF0284C7)
+                                  : (_trackerStatus == 'CHECKIN_DUE' ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        if (_activeTrackerDrug != null && _trackerStatus != 'IDLE' && !isThisDrugActive) {
+                          _confirmSwitchTracker(drugName);
+                        } else {
+                          _logDoseTaken(drugName);
+                        }
+                      },
+                      icon: const Icon(Icons.alarm_add_rounded, size: 14),
+                      label: Text(
+                        _trackerStatus == 'IDLE' || _activeTrackerDrug == null
+                            ? 'Start Dose #1 Timer'
+                            : 'Switch to this Med',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0A2540),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
                     ),
-                  ),
-                ] else ...[
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      if (_activeTrackerDrug != null && _trackerStatus != 'IDLE' && !isThisDrugActive) {
-                        _confirmSwitchTracker(drugName);
-                      } else {
-                        _logDoseTaken(drugName);
-                      }
-                    },
-                    icon: const Icon(Icons.alarm_add_rounded, size: 15),
-                    label: Text(
-                      _trackerStatus == 'IDLE' || _activeTrackerDrug == null
-                          ? 'Start Dose #1 Timer'
-                          : 'Switch to this Med',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0A2540),
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
+                  const Text(
+                    'Safe 4h interval',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
                   ),
                 ],
-                const Text(
-                  'Safe 4h interval',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
-                ),
-              ],
+              ),
             ),
           ],
         ],
@@ -1742,207 +1908,121 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   );
   }
 
-  void _showConsultationDetailSheet(Map<String, dynamic> log) {
-    final tier = (log['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
-    final color = _getTierColor(tier);
-    final symptoms = log['symptoms']?.toString() ?? 'Medical Check';
-    final notes = log['ai_response']?.toString() ?? '';
-    final createdAt = log['created_at']?.toString() ?? '';
-    final severity = log['severity_score'] is int
-        ? log['severity_score']
-        : (int.tryParse(log['severity_score']?.toString() ?? '0') ?? 0);
-
-    List<String> parseList(dynamic raw) {
-      if (raw is List) return raw.map((e) => e.toString()).toList();
-      if (raw is String && raw.isNotEmpty) {
-        try {
-          final d = jsonDecode(raw);
-          if (d is List) return d.map((e) => e.toString()).toList();
-        } catch (_) {}
-        return [raw];
-      }
-      return [];
-    }
-
-    final otc = parseList(log['otc_medications']);
-    final eat = parseList(log['foods_to_eat']);
-    final avoid = parseList(log['foods_to_avoid']);
-    final life = parseList(log['lifestyle_changes']);
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: DraggableScrollableSheet(
-        initialChildSize: 0.75,
-        minChildSize: 0.4,
-        maxChildSize: 0.95,
-        builder: (_, scrollController) => Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            children: [
-              const SizedBox(height: 12),
-              Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
-              ),
-              Expanded(
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(24),
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: _getTierBgColor(tier),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: color.withOpacity(0.3)),
-                          ),
-                          child: Text(_getTierLabel(tier), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color)),
-                        ),
-                        const Spacer(),
-                        Text(createdAt, style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text(symptoms, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                    if (severity > 0) ...[
-                      const SizedBox(height: 8),
-                      Text('Severity Rating: $severity / 10', style: TextStyle(fontWeight: FontWeight.w600, color: color, fontSize: 14)),
-                    ],
-                    const SizedBox(height: 18),
-                    const Text('Clinical Advice', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Text(notes.isNotEmpty ? notes : 'No detailed notes recorded.', style: const TextStyle(fontSize: 14, color: Color(0xFF334155), height: 1.5)),
-                    ),
-                    if (otc.isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      const Row(
-                        children: [
-                          Icon(Icons.medication_rounded, size: 20, color: Color(0xFF0A2540)),
-                          SizedBox(width: 8),
-                          Text('Suggested Medications', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      for (final m in otc) _buildMedicationCard(m, isCompact: true),
-                    ],
-                    if (eat.isNotEmpty || avoid.isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      const Row(
-                        children: [
-                          Icon(Icons.restaurant_menu_rounded, size: 20, color: Color(0xFF0A2540)),
-                          SizedBox(width: 8),
-                          Text('Dietary Guidance', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (eat.isNotEmpty) ...[
-                        const Text('Recommended Foods:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF16A34A))),
-                        const SizedBox(height: 6),
-                        for (final f in eat)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 6),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF16A34A), fontSize: 14)),
-                                Expanded(child: Text(f, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
-                              ],
-                            ),
-                          ),
-                      ],
-                      if (avoid.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        const Text('Foods to Avoid:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFFDC2626))),
-                        const SizedBox(height: 6),
-                        for (final a in avoid)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 6),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626), fontSize: 14)),
-                                Expanded(child: Text(a, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ],
-                    if (life.isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      const Row(
-                        children: [
-                          Icon(Icons.spa_rounded, size: 20, color: Color(0xFF0A2540)),
-                          SizedBox(width: 8),
-                          Text('Lifestyle Tips', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      for (final l in life)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4, bottom: 6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('• ', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 14)),
-                              Expanded(child: Text(l, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4))),
-                            ],
-                          ),
-                        ),
-                    ],
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-  }
-
   Widget _buildUnifiedStatusHero() {
-    final color = _getTierColor(_lastLogTier);
-    final bgColor = _getTierBgColor(_lastLogTier);
-
+    // ── Determine dynamic health status based on recovery verdict & tracker ──
+    Color color;
+    Color bgColor;
+    IconData statusIcon;
     String statusTitle;
     String statusSubtitle;
+    String dateLabel;
+    int displaySeverity;
+    String? severityLabel; // optional override for severity badge text
 
-    if (_lastLogTier == 'GREEN') {
-      statusTitle = 'Low Clinical Risk';
-      statusSubtitle = 'Your latest check indicates a stable, manageable condition. Continue your routine care and hydration.';
-    } else if (_lastLogTier == 'YELLOW') {
-      statusTitle = 'Moderate Caution';
-      statusSubtitle = 'Your recent report shows mild-to-moderate symptoms. Follow the suggested care plan and monitor closely.';
-    } else if (_lastLogTier == 'RED') {
-      statusTitle = 'Attention Advised';
-      statusSubtitle = 'High severity or critical symptoms detected. Please consult a qualified physician or healthcare clinic immediately.';
+    final bool isLatestGreen = _lastLogTier.contains('GREEN');
+    final bool hasActiveTracker = _trackerStatus != 'IDLE' && _activeTrackerDrug != null;
+    final bool hasVerdict = _recoveryVerdict.isNotEmpty;
+
+    if (hasVerdict && _recoveryVerdict == 'BETTER') {
+      // ── USER REPORTED OR AI CONFIRMED: GETTING BETTER / RECOVERED ──
+      color = const Color(0xFF16A34A);
+      bgColor = const Color(0xFFDCFCE7);
+      statusIcon = Icons.celebration_rounded;
+      statusTitle = 'Getting Better 🎉';
+      final drug = _recoveryDrug.isNotEmpty ? _recoveryDrug : 'medication';
+      statusSubtitle = 'Symptoms have subsided after taking $drug. Recovery confirmed — no further medication needed. Continue resting and staying hydrated.';
+      displaySeverity = 0;
+      severityLabel = 'Resolved';
+      dateLabel = _recoveryVerdictTime != null
+          ? 'Recovery confirmed on ${_formatReadableDate(_recoveryVerdictTime!)} at ${_formatTimeOnly(_recoveryVerdictTime!)}'
+          : (_lastLogDate != 'No recent checks' ? 'Evaluated on $_lastLogDate${_lastLogTime.isNotEmpty ? " at $_lastLogTime" : ""}' : 'Recovery confirmed');
+    } else if (hasVerdict && _recoveryVerdict == 'WORSE') {
+      // ── USER REPORTED: SYMPTOMS WORSE ──
+      color = const Color(0xFFDC2626);
+      bgColor = const Color(0xFFFEE2E2);
+      statusIcon = Icons.warning_rounded;
+      statusTitle = 'Symptoms Intensified 🚨';
+      final drug = _recoveryDrug.isNotEmpty ? _recoveryDrug : 'medication';
+      statusSubtitle = 'Reported worsening symptoms after $drug. Over-the-counter relief was insufficient — please consult a healthcare professional or visit your nearest clinic.';
+      displaySeverity = _lastLogSeverity > 0 ? _lastLogSeverity : 7;
+      severityLabel = null;
+      dateLabel = _recoveryVerdictTime != null
+          ? 'Reported on ${_formatReadableDate(_recoveryVerdictTime!)} at ${_formatTimeOnly(_recoveryVerdictTime!)}'
+          : 'Reported recently';
+    } else if (hasVerdict && _recoveryVerdict == 'PERSIST') {
+      // ── USER REPORTED: STILL EXPERIENCING SYMPTOMS ──
+      color = const Color(0xFFD97706);
+      bgColor = const Color(0xFFFEF3C7);
+      statusIcon = Icons.healing_rounded;
+      statusTitle = 'Recovery In Progress';
+      final drug = _recoveryDrug.isNotEmpty ? _recoveryDrug : 'medication';
+      statusSubtitle = 'Symptoms remain after taking $drug. Healing takes time — continue your care plan and monitor closely.';
+      displaySeverity = _lastLogSeverity > 0 ? _lastLogSeverity : 4;
+      severityLabel = null;
+      dateLabel = _recoveryVerdictTime != null
+          ? 'Updated on ${_formatReadableDate(_recoveryVerdictTime!)} at ${_formatTimeOnly(_recoveryVerdictTime!)}'
+          : 'Updated recently';
+    } else if (hasActiveTracker && _trackerStatus == 'COUNTDOWN') {
+      // ── TRACKER ACTIVE: PILL TIMER RUNNING ──
+      color = const Color(0xFF0284C7);
+      bgColor = const Color(0xFFE0F2FE);
+      statusIcon = Icons.medication_rounded;
+      statusTitle = 'Under Active Treatment 💊';
+      final drug = _activeTrackerDrug ?? 'medication';
+      statusSubtitle = 'Currently monitoring $drug (Dose $_trackerDoseNumber of $_trackerMaxDoses). Anti-overdose safety interval in progress.';
+      displaySeverity = _lastLogSeverity;
+      severityLabel = null;
+      dateLabel = _lastLogDate != 'No recent checks'
+          ? 'Symptom check on $_lastLogDate${_lastLogTime.isNotEmpty ? " at $_lastLogTime" : ""}'
+          : 'Treatment started';
+    } else if (hasActiveTracker && _trackerStatus == 'CHECKIN_DUE') {
+      // ── TRACKER ACTIVE: CHECK-IN DUE ──
+      color = const Color(0xFFD97706);
+      bgColor = const Color(0xFFFEF3C7);
+      statusIcon = Icons.notifications_active_rounded;
+      statusTitle = 'Check-In Due ⏰';
+      statusSubtitle = 'The safe interval has completed. Please do a recovery check-in below to update your health status.';
+      displaySeverity = _lastLogSeverity;
+      severityLabel = null;
+      dateLabel = 'Waiting for recovery check-in';
+    } else if (hasActiveTracker && _trackerStatus == 'ESCALATE' && !isLatestGreen) {
+      // ── TRACKER: ESCALATION ──
+      color = const Color(0xFFDC2626);
+      bgColor = const Color(0xFFFEE2E2);
+      statusIcon = Icons.local_hospital_rounded;
+      statusTitle = 'Clinic Consultation Advised 🏥';
+      statusSubtitle = 'Multiple doses taken without improvement. Professional medical evaluation is recommended.';
+      displaySeverity = _lastLogSeverity > 0 ? _lastLogSeverity : 7;
+      severityLabel = null;
+      dateLabel = 'Professional help recommended';
     } else {
-      statusTitle = 'No Check-In Recorded';
-      statusSubtitle = 'You have not completed any symptom checks recently. Start a check-in to track your wellness.';
-    }
+      // ── FALLBACK: ORIGINAL AI TRIAGE TIER ──
+      color = _getTierColor(_lastLogTier);
+      bgColor = _getTierBgColor(_lastLogTier);
 
-    String dateWithTime = _lastLogDate;
-    if (_lastLogTime.isNotEmpty && _lastLogDate != 'No recent checks') {
-      dateWithTime = '$_lastLogDate at $_lastLogTime';
+      if (_lastLogTier == 'GREEN') {
+        statusIcon = Icons.check_circle_rounded;
+        statusTitle = 'Low Clinical Risk';
+        statusSubtitle = 'Your latest check indicates a stable, manageable condition. Continue your routine care and hydration.';
+      } else if (_lastLogTier == 'YELLOW') {
+        statusIcon = Icons.warning_amber_rounded;
+        statusTitle = 'Moderate Caution';
+        statusSubtitle = 'Your recent report shows mild-to-moderate symptoms. Follow the suggested care plan and monitor closely.';
+      } else if (_lastLogTier == 'RED') {
+        statusIcon = Icons.health_and_safety_rounded;
+        statusTitle = 'Attention Advised';
+        statusSubtitle = 'High severity or critical symptoms detected. Please consult a qualified physician or healthcare clinic immediately.';
+      } else {
+        statusIcon = Icons.health_and_safety_rounded;
+        statusTitle = 'No Check-In Recorded';
+        statusSubtitle = 'You have not completed any symptom checks recently. Start a check-in to track your wellness.';
+      }
+
+      displaySeverity = _lastLogSeverity;
+      severityLabel = null;
+      dateLabel = _lastLogDate != 'No recent checks'
+          ? 'Last evaluated on $_lastLogDate${_lastLogTime.isNotEmpty ? " at $_lastLogTime" : ""}'
+          : 'No recorded checks';
     }
 
     return Container(
@@ -1976,7 +2056,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     BoxShadow(color: color.withOpacity(0.2), blurRadius: 6, offset: const Offset(0, 2))
                   ]),
                   child: Icon(
-                    _lastLogTier == 'GREEN' ? Icons.check_circle_rounded : (_lastLogTier == 'YELLOW' ? Icons.warning_amber_rounded : Icons.health_and_safety_rounded),
+                    statusIcon,
                     color: color,
                     size: 24,
                   ),
@@ -1992,13 +2072,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _lastLogDate != 'No recent checks' ? 'Last evaluated on $dateWithTime' : 'No recorded checks',
+                        dateLabel,
                         style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
                       ),
                     ],
                   ),
                 ),
-                if (_lastLogSeverity > 0)
+                if (displaySeverity > 0 || severityLabel != null)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
@@ -2008,8 +2088,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     ),
                     child: Column(
                       children: [
-                        const Text('SEVERITY', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
-                        Text('$_lastLogSeverity/10', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+                        Text(
+                          severityLabel != null ? 'STATUS' : 'SEVERITY',
+                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                        ),
+                        Text(
+                          severityLabel ?? '$displaySeverity/10',
+                          style: TextStyle(fontSize: severityLabel != null ? 11 : 14, fontWeight: FontWeight.bold, color: color),
+                        ),
                       ],
                     ),
                   ),
@@ -2029,7 +2115,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Latest Symptom: "$_lastLogSymptoms"',
+                          'Latest Symptom: "${_cleanSymptomDisplay(_lastLogSymptoms)}"',
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
                         ),
                       ),
@@ -2041,7 +2127,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                   statusSubtitle,
                   style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.45),
                 ),
-                if (_lastLogNotes.isNotEmpty) ...[
+                if (_lastLogNotes.isNotEmpty && !hasVerdict && !hasActiveTracker) ...[
                   const SizedBox(height: 12),
                   Container(
                     width: double.infinity,
@@ -2337,103 +2423,77 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     );
   }
 
-  Widget _buildRecentCheckInsSection() {
-    if (_recentLogs.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Recent Symptom Checks', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-        const SizedBox(height: 4),
-        const Text('Your latest consultations and risk ratings.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-        const SizedBox(height: 14),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: _recentLogs.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 10),
-          itemBuilder: (ctx, i) {
-            final log = _recentLogs[i];
-            final tier = (log['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
-            final color = _getTierColor(tier);
-            final symptoms = log['symptoms']?.toString() ?? 'Symptom Check';
-            final createdAt = log['created_at']?.toString() ?? '';
-            final severity = log['severity_score'] is int
-                ? log['severity_score']
-                : (int.tryParse(log['severity_score']?.toString() ?? '0') ?? 0);
-
-            return InkWell(
-              onTap: () => _showConsultationDetailSheet(log),
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding: const EdgeInsets.all(14),
+  Widget _buildMedicalHistoryShortcut() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 8, offset: const Offset(0, 2)),
-                  ],
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Row(
+                child: const Icon(Icons.folder_shared_rounded, color: Color(0xFF0052CC), size: 22),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 10,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: color,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
+                    Text(
+                      'Medical History & Records',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0A2540)),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            symptoms,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0A2540)),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            createdAt,
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                          ),
-                        ],
-                      ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Past AI diagnoses, prescriptions & PDF reports.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                     ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: _getTierBgColor(tier),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            tier.contains('GREEN') ? 'SAFE' : (tier.contains('YELLOW') ? 'WARN' : 'CRIT'),
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: color),
-                          ),
-                        ),
-                        if (severity > 0) ...[
-                          const SizedBox(height: 3),
-                          Text('$severity/10', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey.shade600)),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8), size: 20),
                   ],
                 ),
               ),
-            );
-          },
-        ),
-      ],
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const HistoryScreen()),
+                ).then((_) => _loadData());
+              },
+              icon: const Icon(Icons.history_rounded, size: 18),
+              label: const Text('View Full Medical History', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0052CC),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2488,8 +2548,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     _buildCarePlanSection(),
                     const SizedBox(height: 20),
 
-                    // 4. Recent Check-Ins Timeline
-                    _buildRecentCheckInsSection(),
+                    // 4. Medical History & Archives Shortcut
+                    _buildMedicalHistoryShortcut(),
                     const SizedBox(height: 100), // Generous bottom space so floating button never covers content
                   ],
                 ),

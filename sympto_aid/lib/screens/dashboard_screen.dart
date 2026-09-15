@@ -30,6 +30,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _lastCheckDate = "Loading...";
   String _healthScore = "Loading...";
   Color _healthScoreColor = Colors.grey;
+  IconData _healthScoreIcon = Icons.check_circle_rounded;
   
   List<dynamic> _activeAnnouncements = [];
   bool _hasUnreadAnnouncements = false;
@@ -85,6 +86,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _recordActivity();
     AppUpdateService.checkForUpdate(context, silent: true);
 
+    // Read local active recovery check-in if present
+    final prefix = 'med_tracker_${userId}_';
+    final recoveryVerdict = prefs.getString('${prefix}recovery_verdict') ?? '';
+    final recoveryVerdictTimeStr = prefs.getString('${prefix}recovery_verdict_time');
+    DateTime? verdictTime;
+    if (recoveryVerdictTimeStr != null) {
+      verdictTime = DateTime.tryParse(recoveryVerdictTimeStr);
+    }
+
     try {
       // Call the history endpoint we built earlier
       final response = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
@@ -93,9 +103,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final data = jsonDecode(response.body);
         final List history = data['history'] ?? [];
         
+        DateTime? latestLogDate;
+        if (history.isNotEmpty) {
+          final first = history[0];
+          if (first['created_at_raw'] != null) {
+            latestLogDate = DateTime.tryParse(first['created_at_raw'].toString());
+          }
+          if (latestLogDate == null && first['created_at'] != null) {
+            final datePart = first['created_at'].toString().split(' - ')[0];
+            latestLogDate = DateTime.tryParse(datePart);
+          }
+        }
+
+        bool hasActiveRecovery = recoveryVerdict.isNotEmpty;
+        // If a new AI consultation log exists that is NEWER than the recovery verdict, the new consultation takes precedence
+        if (hasActiveRecovery && verdictTime != null && latestLogDate != null) {
+          if (latestLogDate.isAfter(verdictTime)) {
+            hasActiveRecovery = false;
+          }
+        }
+
         if (mounted) {
           setState(() {
-            if (history.isNotEmpty) {
+            if (hasActiveRecovery) {
+              if (recoveryVerdict == 'BETTER') {
+                _healthScore = 'GREEN';
+                _healthScoreColor = const Color(0xFF16A34A);
+                _healthScoreIcon = Icons.check_circle_rounded;
+              } else if (recoveryVerdict == 'WORSE') {
+                _healthScore = 'RED';
+                _healthScoreColor = const Color(0xFFDC2626);
+                _healthScoreIcon = Icons.warning_rounded;
+              } else if (recoveryVerdict == 'PERSIST') {
+                _healthScore = 'YELLOW';
+                _healthScoreColor = const Color(0xFFD97706);
+                _healthScoreIcon = Icons.warning_amber_rounded;
+              }
+              if (verdictTime != null) {
+                const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                final dayStr = verdictTime.day < 10 ? '0${verdictTime.day}' : '${verdictTime.day}';
+                _lastCheckDate = '${months[verdictTime.month - 1]} $dayStr, ${verdictTime.year}';
+              }
+            } else if (history.isNotEmpty) {
               // Grab the most recent log (the first item in the list)
               var recentLog = history[0];
               
@@ -103,12 +152,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _lastCheckDate = recentLog['created_at'].split(' - ')[0]; 
               
               // Update the Health Score based on the triage tier
-              _healthScore = recentLog['triage_tier'];
+              final rawTier = (recentLog['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
+              _healthScore = rawTier;
               _healthScoreColor = _getTierColor(_healthScore);
+              if (rawTier.contains('GREEN')) {
+                _healthScoreIcon = Icons.check_circle_rounded;
+              } else if (rawTier.contains('RED')) {
+                _healthScoreIcon = Icons.warning_rounded;
+              } else {
+                _healthScoreIcon = Icons.warning_amber_rounded;
+              }
             } else {
               _lastCheckDate = "No checks yet";
               _healthScore = "Unknown";
               _healthScoreColor = Colors.grey;
+              _healthScoreIcon = Icons.help_outline_rounded;
             }
           });
         }
@@ -720,8 +778,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Colors.blue.withOpacity(0.3), width: 1.5),
-                            boxShadow: [BoxShadow(color: Colors.blue.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 6))],
+                            border: Border.all(color: _healthScoreColor.withOpacity(0.35), width: 1.5),
+                            boxShadow: [BoxShadow(color: _healthScoreColor.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 6))],
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -729,8 +787,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Icon(Icons.check_circle, color: _healthScoreColor, size: 28),
-                                  Icon(Icons.arrow_forward_ios, color: Colors.blue.shade400, size: 16),
+                                  Icon(_healthScoreIcon, color: _healthScoreColor, size: 28),
+                                  Icon(Icons.arrow_forward_ios, color: _healthScoreColor.withOpacity(0.7), size: 16),
                                 ],
                               ),
                               const SizedBox(height: 16),

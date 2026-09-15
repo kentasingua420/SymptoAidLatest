@@ -3554,17 +3554,18 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.5+16 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.6+17 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.5",
-        "version_code": 16,
+        "version_name": "1.1.6",
+        "version_code": 17,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Fixed Full Delete to completely erase active Health Track medication reminders and prevent AI memory retention; updated Clear Screen soft-delete safeguards."
+        "release_notes": "Added Smart Recovery tracking, resolved medication card layout spacing, and removed fast-forward test timer controls."
     }
+
 
 # --- APK DOWNLOAD ENDPOINT ---
 @app.get("/download/app")

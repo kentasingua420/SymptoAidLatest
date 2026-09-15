@@ -767,6 +767,43 @@ class _ChatScreenState extends State<ChatScreen> {
             aiMessage.clarifyingQuestions = questions;
             aiMessage.logId = logId;
           });
+
+          // ── AUTO-RESOLVE MED TRACKER ONLY ON TRUE SYMPTOM RESOLUTION ──
+          if (triage.toUpperCase().contains('GREEN') && severity <= 1 && otc.isEmpty) {
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              final prefix = 'med_tracker_${userId}_';
+              final activeDrug = prefs.getString('${prefix}drug');
+              final currentStatus = prefs.getString('${prefix}status') ?? 'IDLE';
+              if (activeDrug != null || currentStatus != 'IDLE') {
+                final drugName = activeDrug ?? (prefs.getString('${prefix}recovery_drug') ?? 'medication');
+                await prefs.setString('${prefix}recovery_verdict', 'BETTER');
+                await prefs.setString('${prefix}recovery_drug', drugName);
+                await prefs.setString('${prefix}recovery_verdict_time', DateTime.now().toIso8601String());
+                await prefs.remove('${prefix}drug');
+                await prefs.remove('${prefix}dose');
+                await prefs.remove('${prefix}interval');
+                await prefs.remove('${prefix}start_time');
+                await prefs.setString('${prefix}status', 'RESOLVED');
+                await NotificationService.cancelAllDoseReminders();
+              }
+            } catch (_) {}
+          } else if (severity > 1 || otc.isNotEmpty) {
+            // New active symptom check (e.g. cough, fever)! Clear old recovery verdict & reset tracker
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              final prefix = 'med_tracker_${userId}_';
+              await prefs.remove('${prefix}recovery_verdict');
+              await prefs.remove('${prefix}recovery_drug');
+              await prefs.remove('${prefix}recovery_verdict_time');
+              await prefs.remove('${prefix}drug');
+              await prefs.remove('${prefix}dose');
+              await prefs.remove('${prefix}interval');
+              await prefs.remove('${prefix}start_time');
+              await prefs.setString('${prefix}status', 'IDLE');
+              await NotificationService.cancelAllDoseReminders();
+            } catch (_) {}
+          }
         }
       } else {
         _showErrorBubble();
