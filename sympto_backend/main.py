@@ -503,6 +503,9 @@ class OfflineSymptomUpdateRequest(BaseModel):
     medical_source: Optional[str] = None
     is_active: Optional[bool] = None
 
+class CheckEmailRequest(BaseModel):
+    email: str
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
@@ -606,7 +609,7 @@ class UserProfileUpdateRequest(BaseModel):
     user_id: int
     email: str
     full_name: str
-    phone_number: str
+    phone_number: str = "Not specified"
 
 class MedicalProfileUpdateRequest(BaseModel):
     user_id: int
@@ -778,6 +781,25 @@ async def deliver_email(to_email: str, subject: str, html_body: str, plain_text:
 
 
 # --- SECURE AUTHENTICATION ENDPOINTS ---
+@app.post("/api/check-email-availability")
+async def check_email_availability(request: EmailRequest):
+    email = request.email.strip().lower()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        if cursor.fetchone():
+            raise HTTPException(
+                status_code=409,
+                detail="This email address is already registered. Please log in to your account."
+            )
+        return {"status": "available", "message": "Email is available"}
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 @app.post("/api/send-verification-code")
 async def send_verification_code(request: EmailRequest, check_existing: bool = True):
     email = request.email.strip().lower()
@@ -1030,6 +1052,25 @@ async def reset_forgotten_password(request: ForgotPasswordResetRequest):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
+@app.post("/api/check-email-availability")
+async def check_email_availability(request: CheckEmailRequest):
+    email = request.email.strip().lower()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        if cursor.fetchone():
+            raise HTTPException(
+                status_code=409,
+                detail="This email address is already registered. Please log in to your account."
+            )
+        return {"status": "available", "message": "Email is available"}
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 @app.post("/api/register")
 async def register(request: RegisterRequest):
     email = request.email.strip().lower()
@@ -1055,7 +1096,7 @@ async def register(request: RegisterRequest):
         
         conn.commit()
         user_id = cursor.lastrowid
-        cursor.execute("INSERT INTO user_profiles (user_id, full_name, phone_number) VALUES (%s, %s, %s)", (user_id, request.full_name, request.phone_number))
+        cursor.execute("INSERT INTO user_profiles (user_id, full_name, phone_number) VALUES (%s, %s, %s)", (user_id, request.full_name, request.phone_number or 'Not specified'))
         cursor.execute("INSERT INTO medical_profiles (user_id, gender, age, height, weight, bmi, allergies, chronic_condition, current_medications) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (user_id, "Not specified", "Not specified", "Not specified", "Not specified", "Not specified", "None", "None", "None"))
 
         # Auto-enroll registering device as a trusted device
@@ -2226,7 +2267,7 @@ async def update_user_profile(request: UserProfileUpdateRequest):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, request.phone_number, request.user_id))
+        cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, request.phone_number or 'Not specified', request.user_id))
         cursor.execute("UPDATE users SET email=%s WHERE id=%s", (request.email, request.user_id))
         conn.commit()
         return {"status": "success"}
@@ -3554,16 +3595,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.6+17 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.7+18 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.6",
-        "version_code": 17,
+        "version_name": "1.1.7",
+        "version_code": 18,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Added Smart Recovery tracking, resolved medication card layout spacing, and removed fast-forward test timer controls."
+        "release_notes": "Removed phone number requirement, added password confirmation matching validation, and streamlined pure email verification."
     }
 
 

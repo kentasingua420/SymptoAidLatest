@@ -22,7 +22,7 @@ CREATE TABLE user_profiles (
     profile_id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     full_name VARCHAR(255) NOT NULL,
-    phone_number VARCHAR(50) NOT NULL,
+    phone_number VARCHAR(50) DEFAULT 'Not specified',
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 

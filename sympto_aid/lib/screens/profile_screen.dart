@@ -1,10 +1,7 @@
-import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:intl_phone_field/intl_phone_field.dart';
 import '../constants.dart';
 import '../widgets/user_avatar.dart';
 import 'settings_screen.dart';
@@ -19,7 +16,6 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
-  String _completePhoneNumber = '';
   
   bool _isLoading = true;
   bool _isSaving = false;
@@ -37,7 +33,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final prefs = await SharedPreferences.getInstance();
     _userId = prefs.getInt('user_id');
     final int? userId = _userId;
-    final String userName = prefs.getString('user_name') ?? "Patient";
     
     setState(() {
       _userEmail = prefs.getString('user_email') ?? "";
@@ -53,7 +48,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         setState(() {
           // --- Load Profile ---
           _fullNameController.text = profile['full_name'] == "Unknown Patient" ? "" : profile['full_name'];
-          _completePhoneNumber = profile['phone_number'] == "Not specified" ? "" : profile['phone_number'];
           _emailController.text = profile['email'] ?? "Unknown";
         });
       }
@@ -80,7 +74,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'user_id': userId,
           'email': _emailController.text.isEmpty ? "Unknown" : _emailController.text,
           'full_name': _fullNameController.text.isEmpty ? "Unknown Patient" : _fullNameController.text,
-          'phone_number': _completePhoneNumber.isEmpty ? "Not specified" : _completePhoneNumber,
+          'phone_number': 'Not specified',
         }),
       );
 
@@ -215,45 +209,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     iconColor: Colors.blue.shade600,
                   ),
 
-                  _buildInputLabel('Phone Number'),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20.0),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: [
-                          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 8, offset: const Offset(0, 2))
-                        ],
-                      ),
-                      child: IntlPhoneField(
-                        initialValue: _completePhoneNumber.isEmpty ? null : _completePhoneNumber,
-                        decoration: InputDecoration(
-                          hintText: 'e.g. 912 345 6789',
-                          hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade200),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade200),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Color(0xFF0052CC), width: 1.5),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-                        ),
-                        initialCountryCode: 'PH',
-                        keyboardType: TextInputType.phone,
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                        onChanged: (phone) {
-                          _completePhoneNumber = phone.completeNumber;
-                        },
-                      ),
-                    ),
-                  ),
+
                   
                   const SizedBox(height: 16),
                   

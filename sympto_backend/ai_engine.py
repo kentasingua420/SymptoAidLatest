@@ -93,22 +93,83 @@ def extract_symptom_features(text: str):
     features = [1 if sym in text else 0 for sym in SYMPTOMS]
     return np.array([features])
 
+TAGALOG_WORDS = {
+    'ang', 'mga', 'ng', 'sa', 'ay', 'kung', 'dahil', 'kasi', 'hindi', 'meron', 'mayroon',
+    'wala', 'nito', 'dito', 'niyan', 'diyan', 'noon', 'doon', 'nandoon', 'nandito',
+    'ano', 'sino', 'bakit', 'paano', 'kailan', 'nasaan', 'saan', 'alin',
+    'kamusta', 'kumusta', 'opo', 'po', 'salamat', 'naman', 'talaga', 'sobra', 'sobrang',
+    'masakit', 'sumasakit', 'kumikirot', 'lagnat', 'nilalagnat', 'inuubo', 'sipon',
+    'sinisipon', 'nahihilo', 'hilo', 'gamot', 'uminom', 'inumin', 'pakiramdam',
+    'maramdaman', 'tiyan', 'leeg', 'likod', 'dibdib', 'ulo', 'katawan', 'bata',
+    'matanda', 'buntis', 'baka', 'kailangan', 'dapat', 'pwede', 'maaari',
+    'subalit', 'ngunit', 'pero', 'tatae', 'pagduduwal', 'nagsusuka', 'suka',
+    'pababa', 'pataas', 'araw', 'gabi', 'kahapon', 'ngayon', 'bukas', 'simula',
+    'akong', 'kanyang', 'aming', 'inyong', 'nilang'
+}
+
+BISAYA_WORDS = {
+    'unsa', 'ngano', 'kanus-a', 'diin', 'asa', 'giunsa', 'pila', 'tagpila', 'kinsa',
+    'naa', 'naay', 'aduna', 'dili', 'ayaw', 'walay', 'nako', 'nimo', 'niya', 'namo',
+    'ninyo', 'nila', 'akoa', 'akong', 'imoha', 'imong', 'iyaha', 'iyang', 'amoa',
+    'among', 'inyoha', 'inyong', 'ilaha', 'ilang', 'kini', 'kani', 'niini', 'niana',
+    'kadto', 'dinhi', 'diri', 'diha', 'didto', 'kaayo', 'gyud', 'jud', 'pud', 'pod',
+    'sad', 'bitaw', 'lagi', 'intawon', 'hilanat', 'gihilantan', 'hilantan', 'giubo',
+    'kahuot', 'hangak', 'kasukaon', 'kalibanga', 'panuhot', 'tul-an', 'liog', 'bukobuko',
+    'tiil', 'hawak', 'labad', 'pamati', 'gibati', 'karon', 'kagahapon', 'gahapon',
+    'ugma', 'motumar', 'tambal', 'tambalan', 'mainom', 'paimna', 'nagsugod', 'sugod',
+    'tungod', 'apan', 'lami', 'hilabihan', 'daghang', 'panahon', 'buhat', 'kulang',
+    'gaw', 'unya', 'ug', 'og'
+}
+
+ENGLISH_WORDS = {
+    'the', 'be', 'to', 'of', 'and', 'a', 'in', 'that', 'have', 'has', 'had', 'i', 'it',
+    'for', 'not', 'on', 'with', 'he', 'as', 'you', 'do', 'does', 'did', 'at', 'this',
+    'but', 'his', 'by', 'from', 'they', 'we', 'say', 'her', 'she', 'or', 'an', 'will',
+    'my', 'one', 'all', 'would', 'there', 'their', 'what', 'so', 'up', 'out', 'if',
+    'about', 'who', 'get', 'which', 'go', 'me', 'when', 'make', 'can', 'cannot', 'cant',
+    'like', 'time', 'no', 'just', 'him', 'know', 'take', 'taking', 'people', 'into',
+    'year', 'your', 'good', 'some', 'could', 'them', 'see', 'other', 'than', 'then',
+    'now', 'look', 'only', 'come', 'its', 'over', 'think', 'also', 'back', 'after',
+    'use', 'two', 'how', 'our', 'work', 'first', 'well', 'way', 'even', 'new', 'want',
+    'because', 'any', 'these', 'give', 'day', 'days', 'most', 'us', 'feel', 'feeling',
+    'felt', 'fever', 'feverish', 'cough', 'coughing', 'cold', 'colds', 'headache',
+    'throat', 'sore', 'pain', 'stomach', 'ache', 'aches', 'started', 'today', 'yesterday',
+    'scale', 'severe', 'severity', 'breathing', 'breathe', 'nose', 'nasal', 'congestion',
+    'experience', 'experiencing', 'symptoms', 'symptom', 'medicine', 'pill', 'pills',
+    'body', 'head', 'chest', 'arm', 'leg', 'hours', 'sleep', 'swollen', 'rash', 'vomit',
+    'vomiting', 'nausea', 'dizzy', 'dizziness', 'diarrhea', 'flu', 'sick', 'doctor', 'doc',
+    'questions', 'question', 'answers', 'answer', 'such', 'difficulty', 'hard', 'relief'
+}
+
 def detect_user_language(text: str) -> str:
-    lower_text = text.lower()
-    tagalog_keywords = {
-        "kamusta", "sakit", "gamot", "lagnat", "ubo", "sakit ng ulo", "hindi", "po", "opo", "salamat", "kung", "puso", "tatae", "pagduduwal", "pila", "nasaan", "kailangan", "pagkain", "inom", "baka", "saan"
-    }
-    bisaya_keywords = {
-        "kumusta", "unsa", "naay", "dili", "sakit", "ubo", "lami", "daghang", "salamat", "pwede", "kaon", "likay", "panahon", "hilabihan", "panuhot", "hilantad", "buhat", "asa", "ngano", "kulang", "gaw", "ulo", "sakit sa ulo"
-    }
+    tokens = re.findall(r"[a-zA-Z'-]+", text.lower())
+    if not tokens:
+        return "English"
 
-    tagalog_matches = sum(1 for word in tagalog_keywords if word in lower_text)
-    bisaya_matches = sum(1 for word in bisaya_keywords if word in lower_text)
+    en_matches = sum(1 for w in tokens if w in ENGLISH_WORDS)
+    tl_matches = sum(1 for w in tokens if w in TAGALOG_WORDS)
+    ceb_matches = sum(1 for w in tokens if w in BISAYA_WORDS)
 
-    if tagalog_matches > bisaya_matches and tagalog_matches >= 1:
+    # If English words dominate, return English or code-switched English
+    if en_matches >= 2 and en_matches > tl_matches and en_matches > ceb_matches:
+        if ceb_matches > tl_matches and ceb_matches >= 2 and ceb_matches >= en_matches * 0.35:
+            return "Bisaya-English mix"
+        if tl_matches >= 2 and tl_matches >= en_matches * 0.35:
+            return "Taglish"
+        if ceb_matches >= 2 and ceb_matches >= en_matches * 0.35:
+            return "Bisaya-English mix"
+        return "English"
+
+    if tl_matches > ceb_matches and tl_matches >= 1:
+        if en_matches >= 2 and en_matches >= tl_matches * 0.35:
+            return "Taglish"
         return "Tagalog"
-    if bisaya_matches > tagalog_matches and bisaya_matches >= 1:
+
+    if ceb_matches > tl_matches and ceb_matches >= 1:
+        if en_matches >= 2 and en_matches >= ceb_matches * 0.35:
+            return "Bisaya-English mix"
         return "Bisaya"
+
     return "English"
 
 async def call_gemini_analysis(
@@ -123,10 +184,11 @@ async def call_gemini_analysis(
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
     detected_language = detect_user_language(symptoms_text)
     
-    language_instruction = f"Strict Language Rule: You MUST reply entirely in {language_preference}."
+    language_instruction = f"Strict Language Rule: The user explicitly selected {language_preference}. You MUST reply entirely in {language_preference}."
     if language_preference == "Auto Detect":
         language_instruction = f"""
     Strict Language Rule: You MUST match the language and tone of the user's input. (DETECTED: {detected_language})
+    - If the user types in English (or answers survey questions in English), you MUST reply entirely in English. NEVER reply in Tagalog or Bisaya if the user communicated in English.
     - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
     - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
     - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.
@@ -335,10 +397,11 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
     detected_language = detect_user_language(symptoms_text)
 
-    language_instruction = f"Strict Language Rule: You MUST reply entirely in {language_preference}."
+    language_instruction = f"Strict Language Rule: The user explicitly selected {language_preference}. You MUST reply entirely in {language_preference}."
     if language_preference == "Auto Detect":
         language_instruction = f"""
     Strict Language Rule: You MUST match the language and tone of the user's input. (DETECTED: {detected_language})
+    - If the user types in English (or answers survey questions in English), you MUST reply entirely in English. NEVER reply in Tagalog or Bisaya if the user communicated in English.
     - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
     - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
     - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.

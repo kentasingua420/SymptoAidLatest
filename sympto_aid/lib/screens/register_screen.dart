@@ -1,12 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:intl_phone_field/intl_phone_field.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
-import 'pin_screen.dart';
 import 'verification_success_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -20,17 +17,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  String _completePhoneNumber = '';
+  final _confirmPasswordController = TextEditingController();
   bool _isLoading = false;
   bool _isPasswordVisible = false;
+  bool _isConfirmPasswordVisible = false;
+
+  @override
+  void dispose() {
+    _fullNameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
 
   Future<void> _register() async {
-    if (_fullNameController.text.trim().isEmpty ||
-        _completePhoneNumber.trim().isEmpty ||
-        _emailController.text.trim().isEmpty ||
-        _passwordController.text.trim().isEmpty) {
+    final name = _fullNameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final confirmPassword = _confirmPasswordController.text;
+
+    if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please fill in all fields before registering.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (password != confirmPassword) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Passwords do not match. Please verify and try again.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (password.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Password must be at least 6 characters long.'), backgroundColor: Colors.red),
       );
       return;
     }
@@ -59,9 +82,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
         if (!mounted) return;
         _showAlreadyRegisteredDialog(_emailController.text.trim());
       } else {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send verification code'), backgroundColor: Colors.red));
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -477,7 +502,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           'email': _emailController.text.trim(),
           'password': _passwordController.text,
           'full_name': _fullNameController.text.trim(),
-          'phone_number': _completePhoneNumber,
+          'phone_number': 'Not specified',
           'device_id': deviceId,
           'device_name': deviceName,
         }),
@@ -514,7 +539,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         );
       } else if (response.statusCode == 409 || (data['detail'] != null && data['detail'].toString().toLowerCase().contains('already registered'))) {
         if (!mounted) return;
-        Navigator.pop(context); // Close OTP dialog
+        Navigator.pop(context);
         _showAlreadyRegisteredDialog(_emailController.text.trim());
       } else {
         if (!mounted) return;
@@ -574,23 +599,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                       textCapitalization: TextCapitalization.words,
                     ),
-                    const SizedBox(height: 20),
-                    IntlPhoneField(
-                      decoration: InputDecoration(
-                        labelText: 'Phone Number',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-                      ),
-                      initialCountryCode: 'PH',
-                      keyboardType: TextInputType.phone,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (phone) {
-                        _completePhoneNumber = phone.completeNumber;
-                      },
-                      onCountryChanged: (country) {
-                        // The dialing code updates automatically by the package.
-                      },
-                    ),
+
                     const SizedBox(height: 20),
                     TextField(
                       controller: _emailController,
@@ -620,6 +629,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ),
                       ),
                       obscureText: !_isPasswordVisible,
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _confirmPasswordController,
+                      autofillHints: const [],
+                      decoration: InputDecoration(
+                        labelText: 'Confirm Password',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                        suffixIcon: IconButton(
+                          icon: Icon(_isConfirmPasswordVisible ? Icons.visibility : Icons.visibility_off),
+                          onPressed: () {
+                            setState(() {
+                              _isConfirmPasswordVisible = !_isConfirmPasswordVisible;
+                            });
+                          },
+                        ),
+                      ),
+                      obscureText: !_isConfirmPasswordVisible,
                     ),
                     const SizedBox(height: 32),
                     SizedBox(
