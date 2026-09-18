@@ -5,6 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../widgets/user_avatar.dart';
 import 'prescription_screen.dart';
+import 'dashboard_screen.dart';
+import 'chat_screen.dart';
+import 'history_screen.dart';
+import 'profile_screen.dart';
 
 class MedicalProfileScreen extends StatefulWidget {
   const MedicalProfileScreen({super.key});
@@ -219,6 +223,46 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
               fontWeight: FontWeight.bold,
             ),
           )
+        ],
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
+        currentIndex: 3,
+        selectedItemColor: const Color(0xFF0052CC),
+        unselectedItemColor: Colors.grey,
+        onTap: (index) {
+          if (index == 0) {
+            if (Navigator.canPop(context)) {
+              Navigator.popUntil(context, (route) => route.isFirst);
+            } else {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (context) => const DashboardScreen()),
+              );
+            }
+          } else if (index == 1) {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (context) => const ChatScreen()),
+            );
+          } else if (index == 2) {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (context) => const HistoryScreen()),
+            );
+          } else if (index == 4) {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (context) => const ProfileScreen()),
+            );
+          }
+        },
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+          BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
+          BottomNavigationBarItem(icon: Icon(Icons.access_time), label: 'History'),
+          BottomNavigationBarItem(icon: Icon(Icons.medical_information_outlined), label: 'Medical'),
+          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
       ),
       body: _isLoading

@@ -3595,16 +3595,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.2.1+22 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.2.2+23 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.2.1",
-        "version_code": 22,
+        "version_name": "1.2.2",
+        "version_code": 23,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Preserved notification drawables (ic_launcher, app_icon) and raw audio (pill_alarm) by disabling release resource shrinking and adding keep.xml."
+        "release_notes": "Added bottom navigation bar across Profile and Medical screens, and cleaned up test alarm options from tracker options menu."
     }
 
 
