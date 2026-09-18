@@ -210,6 +210,17 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         }
         _saveTrackerState();
         setState(() {});
+
+        // Fire instant heads-up alarm notification & chime
+        NotificationService.showDoseCompletionNotification(
+          drugName: _activeTrackerDrug ?? 'Medication',
+          doseNumber: _trackerDoseNumber > 0 ? _trackerDoseNumber : 1,
+        );
+
+        // Auto-present Recovery Check-In dialog if currently viewing screen
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          _showRecoveryCheckInDialog();
+        }
       } else {
         final hours = remaining.inHours;
         final minutes = remaining.inMinutes % 60;
@@ -539,7 +550,47 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     );
   }
 
-    void _startOneMinuteTest() async {
+  void _startOneMinuteTest() async {
+    // Check permission status
+    final notifsEnabled = await NotificationService.areNotificationsEnabled();
+    if (!notifsEnabled && mounted) {
+      final grant = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.notifications_off_rounded, color: Color(0xFFEA580C)),
+              SizedBox(width: 8),
+              Text('Notifications Disabled', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: const Text(
+            'Notifications are disabled for SymptoAid in your phone settings. Without permission, the background alarm cannot ring when the app is closed.\n\nWould you like to grant notification permission now?',
+            style: TextStyle(fontSize: 13.5, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(dialogCtx, true);
+                await NotificationService.requestPermissions();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Allow Permissions'),
+            ),
+          ],
+        ),
+      );
+      if (grant != true) return;
+    }
+
     if (_activeTrackerDrug == null || _activeTrackerDrug!.isEmpty) {
       _activeTrackerDrug = 'Test Medication';
       _trackerDoseNumber = 1;
@@ -570,7 +621,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
             SizedBox(width: 12),
             Expanded(
               child: Text(
-                '🧪 1-Minute Test Alarm Armed! Close/swipe away SymptoAid now to verify closed-app delivery.',
+                '🧪 1-Minute Test Alarm Armed! You can close/swipe away SymptoAid or keep it open.',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Colors.white),
               ),
             ),
@@ -612,14 +663,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
               ListTile(
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
+                  decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.volume_up_rounded, color: Color(0xFF16A34A)),
                 ),
-                title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
-                subtitle: const Text('Clear active dose tracker and cancel alarms.'),
+                title: const Text('🔊 Test Alarm Sound (Instant)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
+                subtitle: const Text('Play pill alarm chime & show test notification right now.'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _resetTracker();
+                  NotificationService.showInstantTestNotification();
                 },
               ),
               const Divider(height: 1),
@@ -636,7 +687,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                   _startOneMinuteTest();
                 },
               ),
-
+              const Divider(height: 1),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.restart_alt_rounded, color: Color(0xFFDC2626)),
+                ),
+                title: const Text('Reset / Stop Tracker', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+                subtitle: const Text('Clear active dose tracker and cancel alarms.'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _resetTracker();
+                },
+              ),
             ],
           ),
         ),

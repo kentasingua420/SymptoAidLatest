@@ -13,10 +13,24 @@ class NotificationService {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  static const String channelId = 'sympto_pill_chime_v4';
+  static const String channelId = 'sympto_pill_chime_v5';
   static const String channelName = 'Medication & Recovery Reminders';
   static const String channelDesc =
       'High-priority medical alarm that rings when your recovery interval completes.';
+
+  /// Android high-priority notification channel
+  static final AndroidNotificationChannel _androidChannel =
+      AndroidNotificationChannel(
+    channelId,
+    channelName,
+    description: channelDesc,
+    importance: Importance.max,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound('pill_alarm'),
+    enableVibration: true,
+    vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
+    audioAttributesUsage: AudioAttributesUsage.alarm,
+  );
 
   static final NotificationDetails _notificationDetails = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -35,6 +49,7 @@ class NotificationService {
       vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
       styleInformation: const BigTextStyleInformation(''),
       icon: '@mipmap/ic_launcher',
+      fullScreenIntent: true,
     ),
     iOS: const DarwinNotificationDetails(
       presentAlert: true,
@@ -44,7 +59,7 @@ class NotificationService {
     ),
   );
 
-  /// Initialize notification plugin, timezone database, and tap listener
+  /// Initialize notification plugin, timezone database, and register OS-level channel
   static Future<void> initialize() async {
     tz.initializeTimeZones();
 
@@ -64,10 +79,9 @@ class NotificationService {
           }
         }
       }
-      if (matched != null) {
-        tz.setLocalLocation(matched);
-        debugPrint('NotificationService local timezone set to: ${matched.name}');
-      }
+      matched ??= tz.getLocation('UTC');
+      tz.setLocalLocation(matched);
+      debugPrint('NotificationService local timezone set to: ${matched.name}');
     } catch (e) {
       debugPrint('Error setting timezone location: $e');
     }
@@ -89,6 +103,61 @@ class NotificationService {
       initSettings,
       onDidReceiveNotificationResponse: _onNotificationTapped,
     );
+
+    // CRITICAL: Explicitly register the Notification Channel in Android OS!
+    await _registerAndroidChannel();
+  }
+
+  /// Explicitly registers notification channel in Android's NotificationManager
+  static Future<void> _registerAndroidChannel() async {
+    try {
+      final android = _notificationsPlugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        await android.createNotificationChannel(_androidChannel);
+        // Clean up legacy stale channels to prevent OS audio confusion
+        for (final stale in [
+          'sympto_pill_chime_v1',
+          'sympto_pill_chime_v2',
+          'sympto_pill_chime_v3',
+          'sympto_pill_chime_v4'
+        ]) {
+          try {
+            await android.deleteNotificationChannel(stale);
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      debugPrint('Error creating Android notification channel: $e');
+    }
+  }
+
+  /// Check whether notifications are enabled in Android OS settings
+  static Future<bool> areNotificationsEnabled() async {
+    try {
+      final android = _notificationsPlugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        final enabled = await android.areNotificationsEnabled();
+        return enabled ?? true;
+      }
+    } catch (e) {
+      debugPrint('Error checking notification status: $e');
+    }
+    return true;
+  }
+
+  /// Check if exact alarms can be scheduled (Android 12+)
+  static Future<bool> canScheduleExactAlarms() async {
+    try {
+      final android = _notificationsPlugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        final canExact = await android.canScheduleExactNotifications();
+        return canExact ?? true;
+      }
+    } catch (_) {}
+    return true;
   }
 
   /// Request notification and exact alarm permissions (Android 13+)
@@ -99,6 +168,9 @@ class NotificationService {
       final notifGranted = await android.requestNotificationsPermission();
       try {
         await android.requestExactAlarmsPermission();
+      } catch (_) {}
+      try {
+        await android.requestFullScreenIntentPermission();
       } catch (_) {}
       return notifGranted ?? false;
     }
@@ -168,38 +240,42 @@ class NotificationService {
       final duration = targetTime.difference(DateTime.now());
       if (duration.isNegative || duration.inSeconds < 2) return;
 
+      // Always ensure channel exists before scheduling
+      await _registerAndroidChannel();
+
       // Calculate relative TZ time from current device local instant
       final tzTime = tz.TZDateTime.now(tz.local).add(duration);
 
       try {
-        // Mode 1: alarmClock (highest priority in Android - wakes device in Doze mode)
+        // Strategy 1: exactAllowWhileIdle (works with standard exact alarm permissions in Doze)
         await _notificationsPlugin.zonedSchedule(
           id,
           title,
           body,
           tzTime,
           _notificationDetails,
-          androidScheduleMode: AndroidScheduleMode.alarmClock,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
           payload: 'health_track',
         );
       } catch (e) {
-        debugPrint('alarmClock mode failed, falling back to exactAllowWhileIdle: $e');
+        debugPrint('exactAllowWhileIdle failed ($e), trying alarmClock mode...');
         try {
+          // Strategy 2: alarmClock (hardware RTC timer)
           await _notificationsPlugin.zonedSchedule(
             id,
             title,
             body,
             tzTime,
             _notificationDetails,
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            androidScheduleMode: AndroidScheduleMode.alarmClock,
             uiLocalNotificationDateInterpretation:
                 UILocalNotificationDateInterpretation.absoluteTime,
             payload: 'health_track',
           );
         } catch (e2) {
-          debugPrint('exactAllowWhileIdle failed, falling back to inexact: $e2');
+          debugPrint('alarmClock failed ($e2), falling back to inexactAllowWhileIdle...');
           await _notificationsPlugin.zonedSchedule(
             id,
             title,
@@ -231,6 +307,43 @@ class NotificationService {
     );
   }
 
+  /// Immediately fires the completion heads-up notification with sound & vibration
+  /// Used when countdown expires in foreground or foreground service
+  static Future<void> showDoseCompletionNotification({
+    required String drugName,
+    required int doseNumber,
+  }) async {
+    try {
+      await _registerAndroidChannel();
+      await _notificationsPlugin.show(
+        8888,
+        '🔔 Time for Dose #$doseNumber Check-In!',
+        'Safe interval for $drugName has finished. Tap to log your recovery check-in.',
+        _notificationDetails,
+        payload: 'health_track',
+      );
+    } catch (e) {
+      debugPrint('Error firing dose completion notification: $e');
+    }
+  }
+
+  /// Instantly displays a test notification to verify sound and vibration
+  static Future<void> showInstantTestNotification() async {
+    try {
+      await requestPermissions();
+      await _registerAndroidChannel();
+      await _notificationsPlugin.show(
+        9999,
+        '🔔 SymptoAid Pill Alarm Test',
+        'Pill alarm sound and vibration are working! Tap to open Health Track.',
+        _notificationDetails,
+        payload: 'health_track',
+      );
+    } catch (e) {
+      debugPrint('Error firing instant test notification: $e');
+    }
+  }
+
   /// Legacy compatibility wrapper
   static Future<void> scheduleDoseReminder({
     required int id,
@@ -243,22 +356,6 @@ class NotificationService {
       doseNumber: doseNumber,
       scheduledTime: scheduledTime,
     );
-  }
-
-  /// Instantly displays a test notification to verify sound and vibration
-  static Future<void> showInstantTestNotification() async {
-    try {
-      await requestPermissions();
-      await _notificationsPlugin.show(
-        9999,
-        '🔔 SymptoAid Pill Alarm Test',
-        'Pill alarm sound and vibration are working! Tap to open Health Track.',
-        _notificationDetails,
-        payload: 'health_track',
-      );
-    } catch (e) {
-      debugPrint('Error firing test notification: $e');
-    }
   }
 
   /// Cancels specific scheduled reminder
