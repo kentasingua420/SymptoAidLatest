@@ -539,6 +539,47 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     );
   }
 
+    void _startOneMinuteTest() async {
+    if (_activeTrackerDrug == null || _activeTrackerDrug!.isEmpty) {
+      _activeTrackerDrug = 'Test Medication';
+      _trackerDoseNumber = 1;
+    }
+    _trackerIntervalMinutes = 1;
+    _trackerDoseStartTime = DateTime.now();
+    _trackerNextDoseTime = _trackerDoseStartTime!.add(const Duration(minutes: 1));
+    _trackerStatus = 'COUNTDOWN';
+    _countdownDisplay = '00:01:00';
+    _countdownProgress = 0.0;
+
+    _saveTrackerState();
+    _startCountdownTicker();
+
+    await NotificationService.scheduleOneMinuteTestReminder(drugName: _activeTrackerDrug!);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF0F5132),
+        elevation: 6,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+        content: const Row(
+          children: [
+            Icon(Icons.alarm_on_rounded, color: Color(0xFF4ADE80)),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                '🧪 1-Minute Test Alarm Armed! Close/swipe away SymptoAid now to verify closed-app delivery.',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showTrackerOptionsMenu() {
     showModalBottomSheet(
       context: context,
@@ -579,6 +620,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _resetTracker();
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+                  child: const Icon(Icons.timer_outlined, color: Color(0xFF2563EB)),
+                ),
+                title: const Text('🧪 Test 1-Min Background Alarm', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
+                subtitle: const Text('Set countdown to 1 min to test alarm with app closed & offline.'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _startOneMinuteTest();
                 },
               ),
 

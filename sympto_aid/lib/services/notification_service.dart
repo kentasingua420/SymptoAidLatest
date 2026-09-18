@@ -13,10 +13,10 @@ class NotificationService {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  static const String channelId = 'sympto_pill_chime_v3';
+  static const String channelId = 'sympto_pill_chime_v4';
   static const String channelName = 'Medication & Recovery Reminders';
   static const String channelDesc =
-      'Alerts you with sound when your safe medication interval has finished.';
+      'High-priority medical alarm that rings when your recovery interval completes.';
 
   static final NotificationDetails _notificationDetails = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -29,8 +29,10 @@ class NotificationService {
       sound: const RawResourceAndroidNotificationSound('pill_alarm'),
       enableVibration: true,
       channelShowBadge: true,
-      fullScreenIntent: true,
-      vibrationPattern: Int64List.fromList([0, 500, 250, 500, 250, 500]),
+      category: AndroidNotificationCategory.alarm,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      ticker: 'Medication dose reminder',
+      vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
       styleInformation: const BigTextStyleInformation(''),
       icon: '@mipmap/ic_launcher',
     ),
@@ -163,40 +165,70 @@ class NotificationService {
     required DateTime targetTime,
   }) async {
     try {
-      final tzTime = tz.TZDateTime.from(targetTime, tz.local);
-      final nowTz = tz.TZDateTime.now(tz.local);
-      if (tzTime.isBefore(nowTz)) return;
+      final duration = targetTime.difference(DateTime.now());
+      if (duration.isNegative || duration.inSeconds < 2) return;
+
+      // Calculate relative TZ time from current device local instant
+      final tzTime = tz.TZDateTime.now(tz.local).add(duration);
 
       try {
+        // Mode 1: alarmClock (highest priority in Android - wakes device in Doze mode)
         await _notificationsPlugin.zonedSchedule(
           id,
           title,
           body,
           tzTime,
           _notificationDetails,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          androidScheduleMode: AndroidScheduleMode.alarmClock,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
           payload: 'health_track',
         );
       } catch (e) {
-        // Fallback for Android devices restricting exact alarm permissions
-        debugPrint('Exact alarm failed, falling back to inexact: $e');
-        await _notificationsPlugin.zonedSchedule(
-          id,
-          title,
-          body,
-          tzTime,
-          _notificationDetails,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          payload: 'health_track',
-        );
+        debugPrint('alarmClock mode failed, falling back to exactAllowWhileIdle: $e');
+        try {
+          await _notificationsPlugin.zonedSchedule(
+            id,
+            title,
+            body,
+            tzTime,
+            _notificationDetails,
+            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: 'health_track',
+          );
+        } catch (e2) {
+          debugPrint('exactAllowWhileIdle failed, falling back to inexact: $e2');
+          await _notificationsPlugin.zonedSchedule(
+            id,
+            title,
+            body,
+            tzTime,
+            _notificationDetails,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: 'health_track',
+          );
+        }
       }
     } catch (e) {
       debugPrint('Error scheduling single reminder #$id: $e');
     }
+  }
+
+  /// Schedules a 1-minute test background alarm to verify closed-app delivery
+  static Future<void> scheduleOneMinuteTestReminder({required String drugName}) async {
+    await requestPermissions();
+    await cancelAllDoseReminders();
+    final targetTime = DateTime.now().add(const Duration(minutes: 1));
+    await _scheduleSingle(
+      id: 8888,
+      title: '🔔 [TEST] Time for $drugName Check-In!',
+      body: '1-minute background test alarm finished! Tap to open Health Track.',
+      targetTime: targetTime,
+    );
   }
 
   /// Legacy compatibility wrapper

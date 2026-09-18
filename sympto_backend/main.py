@@ -3595,16 +3595,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.7+18 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.8+19 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.7",
-        "version_code": 18,
+        "version_name": "1.1.8",
+        "version_code": 19,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Removed phone number requirement, added password confirmation matching validation, and streamlined pure email verification."
+        "release_notes": "Resolved closed-app background alarm suppression with high-priority Android alarmClock scheduling, bumped notification channel to v4, and added 1-minute test alarm."
     }
 
 
