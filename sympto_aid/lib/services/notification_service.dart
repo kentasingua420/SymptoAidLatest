@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -13,7 +14,7 @@ class NotificationService {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  static const String channelId = 'sympto_pill_chime_v5';
+  static const String channelId = 'sympto_pill_chime_v6';
   static const String channelName = 'Medication & Recovery Reminders';
   static const String channelDesc =
       'High-priority medical alarm that rings when your recovery interval completes.';
@@ -26,7 +27,7 @@ class NotificationService {
     description: channelDesc,
     importance: Importance.max,
     playSound: true,
-    sound: RawResourceAndroidNotificationSound('pill_alarm'),
+    sound: const RawResourceAndroidNotificationSound('pill_alarm'),
     enableVibration: true,
     vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
     audioAttributesUsage: AudioAttributesUsage.alarm,
@@ -48,7 +49,7 @@ class NotificationService {
       ticker: 'Medication dose reminder',
       vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
       styleInformation: const BigTextStyleInformation(''),
-      icon: '@mipmap/ic_launcher',
+      icon: 'ic_launcher',
       fullScreenIntent: true,
     ),
     iOS: const DarwinNotificationDetails(
@@ -87,7 +88,7 @@ class NotificationService {
     }
 
     const androidSettings =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('ic_launcher');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -99,10 +100,15 @@ class NotificationService {
       iOS: iosSettings,
     );
 
-    await _notificationsPlugin.initialize(
-      initSettings,
-      onDidReceiveNotificationResponse: _onNotificationTapped,
-    );
+    try {
+      final inited = await _notificationsPlugin.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: _onNotificationTapped,
+      );
+      debugPrint('NotificationService initialized successfully: $inited');
+    } catch (e) {
+      debugPrint('Error during _notificationsPlugin.initialize: $e');
+    }
 
     // CRITICAL: Explicitly register the Notification Channel in Android OS!
     await _registerAndroidChannel();
@@ -314,6 +320,7 @@ class NotificationService {
     required int doseNumber,
   }) async {
     try {
+      HapticFeedback.heavyImpact();
       await _registerAndroidChannel();
       await _notificationsPlugin.show(
         8888,
@@ -328,9 +335,13 @@ class NotificationService {
   }
 
   /// Instantly displays a test notification to verify sound and vibration
-  static Future<void> showInstantTestNotification() async {
+  static Future<String?> showInstantTestNotification() async {
     try {
-      await requestPermissions();
+      HapticFeedback.heavyImpact();
+      final notifGranted = await requestPermissions();
+      if (!notifGranted) {
+        return 'Notification permission denied. Please allow notifications in phone Settings.';
+      }
       await _registerAndroidChannel();
       await _notificationsPlugin.show(
         9999,
@@ -339,8 +350,10 @@ class NotificationService {
         _notificationDetails,
         payload: 'health_track',
       );
+      return null;
     } catch (e) {
       debugPrint('Error firing instant test notification: $e');
+      return e.toString();
     }
   }
 

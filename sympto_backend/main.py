@@ -3595,16 +3595,16 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.1.9+20 Release) ---
+# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.2.0+21 Release) ---
 @app.get("/api/app-version")
 async def get_app_version():
     """Returns current release version details for mobile in-app updates."""
     return {
-        "version_name": "1.1.9",
-        "version_code": 20,
+        "version_name": "1.2.0",
+        "version_code": 21,
         "download_url": "/download/app",
         "force_update": False,
-        "release_notes": "Registered OS-level notification channel v5 with alarm audio attributes, added foreground chime & instant check-in modal, full-screen intent support, and instant audio testing."
+        "release_notes": "Fixed Android drawable icon resource resolution (ic_launcher), registered alarm channel v6, added HapticFeedback, and interactive audio test feedback."
     }
 
 

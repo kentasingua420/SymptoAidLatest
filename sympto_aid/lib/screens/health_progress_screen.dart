@@ -668,9 +668,47 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 ),
                 title: const Text('🔊 Test Alarm Sound (Instant)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
                 subtitle: const Text('Play pill alarm chime & show test notification right now.'),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
-                  NotificationService.showInstantTestNotification();
+                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Row(
+                        children: [
+                          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                          SizedBox(width: 12),
+                          Text('🔊 Triggering test alarm & notification...'),
+                        ],
+                      ),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                  final err = await NotificationService.showInstantTestNotification();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                  if (err != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: Colors.red.shade700,
+                        duration: const Duration(seconds: 5),
+                        content: Text('⚠️ Alarm failed: $err'),
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        backgroundColor: Color(0xFF0F5132),
+                        duration: Duration(seconds: 4),
+                        content: Row(
+                          children: [
+                            Icon(Icons.check_circle_rounded, color: Color(0xFF4ADE80)),
+                            SizedBox(width: 10),
+                            Expanded(child: Text('🔔 Alarm notification fired! Check top bar & sound.')),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
                 },
               ),
               const Divider(height: 1),
