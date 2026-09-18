@@ -49,7 +49,7 @@ class NotificationService {
       ticker: 'Medication dose reminder',
       vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 600]),
       styleInformation: const BigTextStyleInformation(''),
-      icon: 'ic_launcher',
+      icon: 'app_icon',
       fullScreenIntent: true,
     ),
     iOS: const DarwinNotificationDetails(
@@ -88,7 +88,7 @@ class NotificationService {
     }
 
     const androidSettings =
-        AndroidInitializationSettings('ic_launcher');
+        AndroidInitializationSettings('app_icon');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
