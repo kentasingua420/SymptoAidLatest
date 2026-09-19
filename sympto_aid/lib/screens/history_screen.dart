@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
+import 'chat_screen.dart';
+import '../widgets/skeleton_loader.dart';
+import '../utils/responsive.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -647,6 +650,98 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
+  Widget _buildEmptyState() {
+    return RefreshIndicator(
+      onRefresh: _fetchHistory,
+      color: const Color(0xFF0052CC),
+      child: ResponsiveCenter(
+        maxWidth: 600,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: Responsive.horizontalPadding(context),
+                      vertical: 32.0,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        MedicalHistoryEmptyIllustration(
+                          size: Responsive.isCompact(context) ? 175 : 210,
+                        ),
+                      const SizedBox(height: 28),
+                      const Text(
+                        'History is empty',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0A2540),
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                        child: Text(
+                          'Please check your symptoms to start\nrecording your medical history',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            color: Colors.grey.shade600,
+                            height: 1.45,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 34),
+                      SizedBox(
+                        width: 220,
+                        height: 52,
+                        child: ElevatedButton(
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (context) => const ChatScreen()),
+                            ).then((_) => _fetchHistory());
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0052CC),
+                            foregroundColor: Colors.white,
+                            elevation: 8,
+                            shadowColor: const Color(0xFF0052CC).withValues(alpha: 0.4),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
+                          ),
+                          child: const Text(
+                            'Check Symptoms',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -658,11 +753,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
         iconTheme: const IconThemeData(color: Color(0xFF0A2540)),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const MedicalHistorySkeleton()
           : _historyLogs.isEmpty
-              ? const Center(child: Text('No past symptom checks found.', style: TextStyle(color: Colors.grey, fontSize: 16)))
-              : Column(
-                  children: [
+              ? _buildEmptyState()
+              : ResponsiveCenter(
+                  maxWidth: 720,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     // --- THE UX LEGEND ---
                     Container(
                       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -840,11 +938,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                   ],
                 ),
+              ),
       bottomNavigationBar: _historyLogs.isNotEmpty
           ? SafeArea(
-              child: Padding(
+              child: ResponsiveCenter(
+                maxWidth: 720,
+                heightFactor: 1.0,
                 padding: const EdgeInsets.all(16.0),
-                child: ElevatedButton(
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
                   onPressed: _isDownloading ? null : _downloadMedicalReport,
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -862,10 +965,230 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           "Download Medical Record",
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
+                  ),
                 ),
               ),
             )
           : null,
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Medical History Empty State Illustration (Custom Vector Art)
+// ---------------------------------------------------------------------------
+class MedicalHistoryEmptyIllustration extends StatelessWidget {
+  final double size;
+  const MedicalHistoryEmptyIllustration({super.key, this.size = 210});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _MedicalEmptyPainter(),
+      ),
+    );
+  }
+}
+
+class _MedicalEmptyPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 200.0;
+    canvas.save();
+    canvas.scale(scale, scale);
+
+    final darkOutline = Paint()
+      ..color = const Color(0xFF0A2540)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final primaryBlueFill = Paint()
+      ..color = const Color(0xFF0052CC)
+      ..style = PaintingStyle.fill;
+
+    final softBlueFill = Paint()
+      ..color = const Color(0xFF60A5FA)
+      ..style = PaintingStyle.fill;
+
+    final cyanAccentFill = Paint()
+      ..color = const Color(0xFF38BDF8)
+      ..style = PaintingStyle.fill;
+
+    final lightGreyFill = Paint()
+      ..color = const Color(0xFFE2E8F0)
+      ..style = PaintingStyle.fill;
+
+    final whiteFill = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    // 1. Ground baseline
+    const baselineY = 172.0;
+    canvas.drawLine(const Offset(32, baselineY), const Offset(168, baselineY), darkOutline);
+
+    // 2. Wheels / Stand under clipboard
+    canvas.drawCircle(const Offset(68, baselineY - 4), 6.5, softBlueFill);
+    canvas.drawCircle(const Offset(68, baselineY - 4), 6.5, darkOutline);
+    canvas.drawCircle(const Offset(132, baselineY - 4), 6.5, softBlueFill);
+    canvas.drawCircle(const Offset(132, baselineY - 4), 6.5, darkOutline);
+
+    // 3. Main Medical Clipboard Body (Medical Sky Blue)
+    final boardRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(50, 48, 100, 114),
+      const Radius.circular(16),
+    );
+    canvas.drawRRect(boardRect, softBlueFill);
+    canvas.drawRRect(boardRect, darkOutline);
+
+    // 4. White Medical Record Paper Sheet
+    final paperRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(62, 62, 76, 92),
+      const Radius.circular(10),
+    );
+    canvas.drawRRect(paperRect, whiteFill);
+    final paperBorder = Paint()
+      ..color = const Color(0xFFCBD5E1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    canvas.drawRRect(paperRect, paperBorder);
+
+    // Medical Cross Icon at top left of paper
+    final crossPaint = Paint()
+      ..color = const Color(0xFF0052CC)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(71, 74, 12, 4), const Radius.circular(2)),
+      crossPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(75, 70, 4, 12), const Radius.circular(2)),
+      crossPaint,
+    );
+
+    // Document header line
+    final docHeaderPaint = Paint()
+      ..color = const Color(0xFF94A3B8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(const Offset(89, 76), const Offset(126, 76), docHeaderPaint);
+
+    // Document content placeholder lines
+    final docLinePaint = Paint()
+      ..color = const Color(0xFFE2E8F0)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(const Offset(72, 94), const Offset(126, 94), docLinePaint);
+    canvas.drawLine(const Offset(72, 106), const Offset(126, 106), docLinePaint);
+    canvas.drawLine(const Offset(72, 118), const Offset(118, 118), docLinePaint);
+    canvas.drawLine(const Offset(72, 130), const Offset(102, 130), docLinePaint);
+
+    // 5. Metallic Clip on top of clipboard
+    final clipRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(76, 40, 48, 16),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(clipRect, lightGreyFill);
+    canvas.drawRRect(clipRect, darkOutline);
+
+    final clipHole = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(88, 44, 24, 6),
+      const Radius.circular(3),
+    );
+    canvas.drawRRect(clipHole, whiteFill);
+    canvas.drawRRect(
+      clipHole,
+      Paint()
+        ..color = const Color(0xFF0A2540)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+
+    // 6. Royal Blue "0" Badge (sitting on top-right of clipboard)
+    const badgeCenter = Offset(144, 48);
+    const badgeRadius = 21.0;
+    canvas.drawCircle(badgeCenter, badgeRadius, primaryBlueFill);
+    canvas.drawCircle(badgeCenter, badgeRadius, darkOutline);
+
+    // Draw white "0" inside badge
+    final textPainter = TextPainter(
+      text: const TextSpan(
+        text: '0',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 22,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    );
+    textPainter.layout();
+    textPainter.paint(
+      canvas,
+      Offset(badgeCenter.dx - (textPainter.width / 2), badgeCenter.dy - (textPainter.height / 2)),
+    );
+
+    // 7. Floating Geometric Accents in Blue & Slate
+    // Shape A: Floating tilted rounded square (top-left)
+    canvas.save();
+    canvas.translate(50, 22);
+    canvas.rotate(-0.28);
+    final squareRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-12, -12, 24, 24),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(squareRect, lightGreyFill);
+    canvas.drawRRect(squareRect, darkOutline);
+    canvas.restore();
+
+    // Shape B: Floating tilted cyan triangle (top-center)
+    canvas.save();
+    canvas.translate(102, 16);
+    canvas.rotate(0.18);
+    final triPath = Path()
+      ..moveTo(0, -11)
+      ..lineTo(11, 9)
+      ..lineTo(-11, 9)
+      ..close();
+    canvas.drawPath(triPath, cyanAccentFill);
+    canvas.drawPath(triPath, darkOutline);
+    canvas.restore();
+
+    // Shape C: Floating tilted sky-blue accent (top-right)
+    canvas.save();
+    canvas.translate(166, 32);
+    canvas.rotate(0.45);
+    final tri2Path = Path()
+      ..moveTo(0, -9)
+      ..lineTo(9, 8)
+      ..lineTo(-9, 8)
+      ..close();
+    canvas.drawPath(tri2Path, softBlueFill);
+    canvas.drawPath(tri2Path, darkOutline);
+    canvas.restore();
+
+    // Shape D: Small medical sparkle / plus on left
+    final plusPaint = Paint()
+      ..color = const Color(0xFF0052CC)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(const Offset(32, 76), const Offset(40, 76), plusPaint);
+    canvas.drawLine(const Offset(36, 72), const Offset(36, 80), plusPaint);
+
+    // Shape E: Small decorative circle on right
+    canvas.drawCircle(const Offset(170, 84), 4.5, cyanAccentFill);
+    canvas.drawCircle(const Offset(170, 84), 4.5, darkOutline);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

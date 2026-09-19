@@ -9,6 +9,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/offline_symptom_service.dart';
 import '../services/notification_service.dart';
+import '../utils/responsive.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -1363,8 +1364,10 @@ class _ChatScreenState extends State<ChatScreen> {
           )
         ],
       ),
-      body: Column(
-        children: [
+      body: ResponsiveCenter(
+        maxWidth: 750,
+        child: Column(
+          children: [
           _buildDailyUsageBanner(),
           // ── Offline Banner ────────────────────────────────────────────────
           if (_isOffline)
@@ -1564,6 +1567,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1935,7 +1939,9 @@ class _ChatScreenState extends State<ChatScreen> {
         alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
           padding: EdgeInsets.all(message.isUser ? 14.0 : 20.0),
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
+          constraints: BoxConstraints(
+            maxWidth: (MediaQuery.of(context).size.width * 0.85).clamp(260.0, 580.0),
+          ),
           decoration: BoxDecoration(
             color: message.isUser ? const Color(0xFF0052CC) : Colors.white, // User: Blue, AI: White Card
             boxShadow: message.isUser ? [] : [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],

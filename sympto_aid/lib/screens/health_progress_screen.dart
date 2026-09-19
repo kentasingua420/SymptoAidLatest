@@ -8,6 +8,8 @@ import '../models/chat_message.dart';
 import '../services/notification_service.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
+import '../widgets/skeleton_loader.dart';
+import '../utils/responsive.dart';
 
 class HealthProgressScreen extends StatefulWidget {
   const HealthProgressScreen({super.key});
@@ -2637,15 +2639,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const HealthTrackSkeleton()
           : RefreshIndicator(
               onRefresh: _loadData,
               color: const Color(0xFF0A2540),
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              child: ResponsiveCenter(
+                maxWidth: 720,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: Responsive.horizontalPadding(context),
+                    vertical: 20,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Hi $_userName! 👋', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
                     const SizedBox(height: 4),
@@ -2677,6 +2684,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 ),
               ),
             ),
+          ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
           Navigator.push(

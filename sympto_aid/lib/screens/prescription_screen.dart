@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
+import '../utils/responsive.dart';
 
 class PrescriptionScreen extends StatefulWidget {
   const PrescriptionScreen({super.key});
@@ -643,10 +644,12 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                     ],
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                  itemCount: _prescriptions.length,
-                  itemBuilder: (context, index) {
+              : ResponsiveCenter(
+                  maxWidth: 720,
+                  child: ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+                    itemCount: _prescriptions.length,
+                    itemBuilder: (context, index) {
                     final p = _prescriptions[index];
                     return Container(
                       margin: const EdgeInsets.only(bottom: 16),
@@ -747,6 +750,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                     );
                   },
                 ),
+              ),
     );
   }
 

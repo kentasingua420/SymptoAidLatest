@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
+import '../utils/responsive.dart';
 import 'verification_success_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -239,9 +240,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
             }
 
             Widget buildDigitBox(int index) {
+              final isCompact = Responsive.isCompact(dialogContext);
               return SizedBox(
-                width: 40,
-                height: 50,
+                width: isCompact ? 36 : 40,
+                height: isCompact ? 46 : 50,
                 child: TextField(
                   controller: digitControllers[index],
                   focusNode: focusNodes[index],
@@ -566,10 +568,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ),
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
+          padding: EdgeInsets.symmetric(
+            horizontal: Responsive.horizontalPadding(context),
+            vertical: 24.0,
+          ),
+          child: ResponsiveCenter(
+            maxWidth: 480,
+            padding: EdgeInsets.zero,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
               const Icon(Icons.security, size: 60, color: Color(0xFF00875A)), // Medical Green Icon
               const SizedBox(height: 16),
               const Text('Secure Registration', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF0A2540))),
@@ -670,6 +678,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),

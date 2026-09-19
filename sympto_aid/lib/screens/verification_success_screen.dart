@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../utils/responsive.dart';
 import 'pin_screen.dart';
 
 class VerificationSuccessScreen extends StatefulWidget {
@@ -157,10 +158,12 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen>
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 20.0),
-          child: Column(
-            children: [
+        child: ResponsiveCenter(
+          maxWidth: 480,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 20.0),
+            child: Column(
+              children: [
               const Spacer(flex: 3),
 
               // ── ANIMATED BADGE SECTION ──
@@ -307,6 +310,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen>
               const SizedBox(height: 10),
             ],
           ),
+        ),
         ),
       ),
     );

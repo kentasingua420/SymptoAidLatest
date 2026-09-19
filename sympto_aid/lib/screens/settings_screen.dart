@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 import '../constants.dart';
 import '../services/app_update_service.dart';
+import '../utils/responsive.dart';
 import 'login_screen.dart';
 import 'pin_screen.dart';
 import 'onboarding_screen.dart';
@@ -1617,10 +1618,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         iconTheme: const IconThemeData(color: Color(0xFF0052CC)),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+        padding: EdgeInsets.symmetric(
+          horizontal: Responsive.horizontalPadding(context),
+          vertical: 24,
+        ),
+        child: ResponsiveCenter(
+          maxWidth: 600,
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             const Text(
               'Security',
               style: TextStyle(
@@ -1705,6 +1712,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ],
+        ),
         ),
       ),
     );

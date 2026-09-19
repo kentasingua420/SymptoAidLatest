@@ -9,6 +9,8 @@ import 'dashboard_screen.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
 import 'profile_screen.dart';
+import '../widgets/skeleton_loader.dart';
+import '../utils/responsive.dart';
 
 class MedicalProfileScreen extends StatefulWidget {
   const MedicalProfileScreen({super.key});
@@ -266,11 +268,13 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
         ],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ? const MedicalProfileSkeleton()
+          : ResponsiveCenter(
+              maxWidth: 600,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(Responsive.horizontalPadding(context)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('Update your medical records.', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0A2540))),
                   const SizedBox(height: 16),
@@ -529,6 +533,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                 ],
               ),
             ),
+          ),
     );
   }
 

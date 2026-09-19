@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
+import '../utils/responsive.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 import 'onboarding_screen.dart';
@@ -830,9 +831,15 @@ Version: 1.0''';
       backgroundColor: Colors.white,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            children: [
+          padding: EdgeInsets.symmetric(
+            horizontal: Responsive.isCompact(context) ? 16.0 : 32.0,
+            vertical: 12.0,
+          ),
+          child: ResponsiveCenter(
+            maxWidth: 450,
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
               const SizedBox(height: 16),
 
               // App logo / icon
@@ -948,8 +955,9 @@ Version: 1.0''';
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: row.map((key) {
+                        final isCompact = Responsive.isCompact(context);
                         if (key.isEmpty) {
-                          return const SizedBox(width: 80, height: 64);
+                          return SizedBox(width: isCompact ? 70 : 80, height: isCompact ? 56 : 64);
                         }
                         if (key == 'del') {
                           return _buildKeyButton(
@@ -1012,6 +1020,7 @@ Version: 1.0''';
 
               const SizedBox(height: 16),
             ],
+          ),
           ),
         ),
       ),
@@ -1176,8 +1185,14 @@ class _ForgotPinRecoveryScreenState extends State<ForgotPinRecoveryScreen> {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 36),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          padding: EdgeInsets.symmetric(
+            horizontal: Responsive.horizontalPadding(context),
+            vertical: 28.0,
+          ),
+          child: ResponsiveCenter(
+            maxWidth: 480,
+            padding: EdgeInsets.zero,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(
               width: 76,
               height: 76,
@@ -1254,6 +1269,7 @@ class _ForgotPinRecoveryScreenState extends State<ForgotPinRecoveryScreen> {
               ),
             ),
           ]),
+          ),
         ),
       ),
     );
@@ -1309,6 +1325,7 @@ class _PinKeyButtonState extends State<_PinKeyButton>
 
   @override
   Widget build(BuildContext context) {
+    final isCompact = Responsive.isCompact(context);
     return GestureDetector(
       onTapDown: widget.isLocked ? null : (_) => _controller.forward(),
       onTapUp: widget.isLocked ? null : (_) {
@@ -1319,8 +1336,8 @@ class _PinKeyButtonState extends State<_PinKeyButton>
       child: ScaleTransition(
         scale: _scaleAnimation,
         child: Container(
-          width: 80,
-          height: 64,
+          width: isCompact ? 70 : 80,
+          height: isCompact ? 56 : 64,
           decoration: BoxDecoration(
             color: widget.isLocked ? Colors.grey.shade100 : const Color(0xFFF4F7FF),
             borderRadius: BorderRadius.circular(16),

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
 import '../services/app_update_service.dart';
+import '../utils/responsive.dart';
 import 'register_screen.dart';
 import 'pin_screen.dart';
 
@@ -332,9 +333,10 @@ class _LoginScreenState extends State<LoginScreen> {
             }
 
             Widget buildDigitBox(int index) {
+              final isCompact = Responsive.isCompact(dialogContext);
               return SizedBox(
-                width: 40,
-                height: 50,
+                width: isCompact ? 36 : 42,
+                height: isCompact ? 46 : 50,
                 child: TextField(
                   controller: digitControllers[index],
                   focusNode: focusNodes[index],
@@ -758,10 +760,16 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: const Color(0xFFF5F8FC),
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
+          padding: EdgeInsets.symmetric(
+            horizontal: Responsive.horizontalPadding(context),
+            vertical: 24.0,
+          ),
+          child: ResponsiveCenter(
+            maxWidth: 460,
+            padding: EdgeInsets.zero,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
               // Logo/Icon
               Container(
                 padding: const EdgeInsets.all(20),
@@ -892,6 +900,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: const Text('New User? Create an account here.', style: TextStyle(color: Color(0xFF0052CC), fontWeight: FontWeight.w600)),
               )
             ],
+          ),
           ),
         ),
       ),

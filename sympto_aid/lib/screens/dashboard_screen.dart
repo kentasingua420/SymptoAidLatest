@@ -13,6 +13,7 @@ import 'profile_screen.dart';
 import 'medical_profile_screen.dart';
 import 'health_progress_screen.dart';
 import '../services/app_update_service.dart';
+import '../utils/responsive.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -322,11 +323,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: RefreshIndicator(
           onRefresh: _loadDashboardData,
           color: const Color(0xFF0052CC),
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: ResponsiveCenter(
+            maxWidth: 720,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.all(Responsive.horizontalPadding(context)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
             children: [
 
               Row(
@@ -808,6 +811,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
         ),
+      ),
       ),
       ),
     );
