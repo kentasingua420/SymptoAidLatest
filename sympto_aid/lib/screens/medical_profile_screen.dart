@@ -36,6 +36,12 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
   
   String _unitSystem = 'metric';
 
+  void _onUserTyped() {
+    if (!_isUserEditing) {
+      _isUserEditing = true;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -43,10 +49,26 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     _heightController.addListener(_calculateBmi);
     _heightInchesController.addListener(_calculateBmi);
     _weightController.addListener(_calculateBmi);
+    _genderController.addListener(_onUserTyped);
+    _ageController.addListener(_onUserTyped);
+    _heightController.addListener(_onUserTyped);
+    _heightInchesController.addListener(_onUserTyped);
+    _weightController.addListener(_onUserTyped);
+    _allergiesController.addListener(_onUserTyped);
+    _conditionsController.addListener(_onUserTyped);
+    _medicationsController.addListener(_onUserTyped);
   }
 
   @override
   void dispose() {
+    _genderController.removeListener(_onUserTyped);
+    _ageController.removeListener(_onUserTyped);
+    _heightController.removeListener(_onUserTyped);
+    _heightInchesController.removeListener(_onUserTyped);
+    _weightController.removeListener(_onUserTyped);
+    _allergiesController.removeListener(_onUserTyped);
+    _conditionsController.removeListener(_onUserTyped);
+    _medicationsController.removeListener(_onUserTyped);
     _heightController.removeListener(_calculateBmi);
     _heightInchesController.removeListener(_calculateBmi);
     _weightController.removeListener(_calculateBmi);
@@ -104,10 +126,47 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     }
   }
 
+  bool _isUserEditing = false;
+
+  void _populateFromProfileMap(Map<String, dynamic> profile) {
+    _genderController.text = profile['gender'] == "Not specified" ? "" : (profile['gender'] ?? "");
+    _ageController.text = profile['age'] == "Not specified" ? "" : (profile['age'] ?? "");
+    
+    String hText = profile['height'] ?? "Not specified";
+    if (hText != "Not specified" && hText.isNotEmpty) {
+      if (hText.contains('ft') || hText.contains('in')) {
+        _unitSystem = 'us';
+        List<String> parts = hText.split('ft');
+        _heightController.text = parts[0].trim();
+        if (parts.length > 1) {
+          _heightInchesController.text = parts[1].replaceAll('in', '').trim();
+        }
+      } else {
+        _unitSystem = 'metric';
+        _heightController.text = hText.replaceAll('cm', '').trim();
+      }
+    }
+    
+    String wText = profile['weight'] ?? "Not specified";
+    if (wText != "Not specified" && wText.isNotEmpty) {
+      if (wText.contains('lb')) {
+        _unitSystem = 'us';
+        _weightController.text = wText.replaceAll('lbs', '').replaceAll('lb', '').trim();
+      } else {
+        _unitSystem = 'metric';
+        _weightController.text = wText.replaceAll('kg', '').trim();
+      }
+    }
+
+    _bmiController.text = profile['bmi'] == "Not specified" ? "" : (profile['bmi'] ?? "");
+    _allergiesController.text = profile['allergies'] == "None" ? "" : (profile['allergies'] ?? "");
+    _conditionsController.text = profile['chronic_condition'] == "None" ? "" : (profile['chronic_condition'] ?? "");
+    _medicationsController.text = profile['current_medications'] == "None" ? "" : (profile['current_medications'] ?? "");
+  }
+
   Future<void> _loadProfile() async {
     final prefs = await SharedPreferences.getInstance();
     final int? userId = prefs.getInt('user_id');
-    final String userName = prefs.getString('user_name') ?? "Patient";
     
     setState(() {
       _userEmail = prefs.getString('user_email') ?? "";
@@ -115,49 +174,40 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
 
     if (userId == null) return;
 
+    // --- 1. INSTANT LOCAL CACHE LOAD (0ms) ---
+    final cachedStr = prefs.getString('cached_medical_profile_$userId');
+    if (cachedStr != null) {
+      try {
+        final cachedData = jsonDecode(cachedStr);
+        if (cachedData is Map<String, dynamic>) {
+          setState(() {
+            _populateFromProfileMap(cachedData);
+            _isLoading = false;
+          });
+        }
+      } catch (_) {}
+    }
+
+    // --- 2. SILENT BACKGROUND REFRESH ---
     try {
       final response = await http.get(Uri.parse('$backendUrl/api/profile/$userId'));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final profile = data['profile'];
-        setState(() {
-          _genderController.text = profile['gender'] == "Not specified" ? "" : profile['gender'];
-          _ageController.text = profile['age'] == "Not specified" ? "" : profile['age'];
-          
-          String hText = profile['height'] ?? "Not specified";
-          if (hText != "Not specified" && hText.isNotEmpty) {
-            if (hText.contains('ft') || hText.contains('in')) {
-              _unitSystem = 'us';
-              List<String> parts = hText.split('ft');
-              _heightController.text = parts[0].trim();
-              if (parts.length > 1) {
-                _heightInchesController.text = parts[1].replaceAll('in', '').trim();
-              }
-            } else {
-              _unitSystem = 'metric';
-              _heightController.text = hText.replaceAll('cm', '').trim();
-            }
+        if (profile is Map<String, dynamic>) {
+          await prefs.setString('cached_medical_profile_$userId', jsonEncode(profile));
+          if (!_isUserEditing && mounted) {
+            setState(() {
+              _populateFromProfileMap(profile);
+              _isLoading = false;
+            });
           }
-          
-          String wText = profile['weight'] ?? "Not specified";
-          if (wText != "Not specified" && wText.isNotEmpty) {
-            if (wText.contains('lb')) {
-              _unitSystem = 'us';
-              _weightController.text = wText.replaceAll('lbs', '').replaceAll('lb', '').trim();
-            } else {
-              _unitSystem = 'metric';
-              _weightController.text = wText.replaceAll('kg', '').trim();
-            }
-          }
-
-          _bmiController.text = profile['bmi'] == "Not specified" ? "" : profile['bmi'];
-          _allergiesController.text = profile['allergies'] == "None" ? "" : profile['allergies'];
-          _conditionsController.text = profile['chronic_condition'] == "None" ? "" : profile['chronic_condition'];
-          _medicationsController.text = profile['current_medications'] == "None" ? "" : profile['current_medications'];
-        });
+        }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
+      if (mounted && _isLoading) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -190,6 +240,21 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       );
 
       if (response.statusCode == 200) {
+        _isUserEditing = false;
+        final savedMap = {
+          'gender': _genderController.text.isEmpty ? "Not specified" : _genderController.text,
+          'age': _ageController.text.isEmpty ? "Not specified" : _ageController.text,
+          'height': _unitSystem == 'metric' 
+              ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
+              : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not specified" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
+          'weight': _weightController.text.isEmpty ? "Not specified" : "${_weightController.text} ${_unitSystem == 'metric' ? 'kg' : 'lbs'}",
+          'bmi': _bmiController.text.isEmpty ? "Not specified" : _bmiController.text,
+          'allergies': _allergiesController.text.isEmpty ? "None" : _allergiesController.text,
+          'chronic_condition': _conditionsController.text.isEmpty ? "None" : _conditionsController.text,
+          'current_medications': _medicationsController.text.isEmpty ? "None" : _medicationsController.text,
+        };
+        await prefs.setString('cached_medical_profile_$userId', jsonEncode(savedMap));
+
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Medical Profile saved securely!'),

@@ -1378,8 +1378,6 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-
     try {
       final prefs = await SharedPreferences.getInstance();
       final int? userId = prefs.getInt('user_id');
@@ -1396,249 +1394,272 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         return;
       }
 
-      final res = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
-      List<dynamic> history = [];
-
-      if (res.statusCode == 200) {
-        final parsed = jsonDecode(res.body) as Map<String, dynamic>?;
-        history = parsed != null ? List.from(parsed['history'] ?? []) : [];
+      // --- 1. INSTANT LOCAL CACHE LOAD (0ms) ---
+      final cachedHistoryStr = prefs.getString('cached_history_$userId');
+      if (cachedHistoryStr != null) {
+        try {
+          final parsed = jsonDecode(cachedHistoryStr) as Map<String, dynamic>?;
+          final cachedHistory = parsed != null ? List.from(parsed['history'] ?? []) : [];
+          _processHistoryData(cachedHistory, prefs, userId);
+        } catch (_) {}
       }
 
-      // ── Process Week at a Glance ──
-      final now = DateTime.now();
-      final weekStart = now.subtract(Duration(days: now.weekday - 1));
-      final weekEnd = weekStart.add(const Duration(days: 6));
-      final weekDaysList = <Map<String, dynamic>>[];
-      const dayNames = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-
-      final counts = {'GREEN': 0, 'YELLOW': 0, 'RED': 0, 'TOTAL': 0};
-
-      for (int i = 0; i < 7; i++) {
-        final dayDate = weekStart.add(Duration(days: i));
-        weekDaysList.add({
-          'dayName': dayNames[i],
-          'dayNumber': dayDate.day,
-          'date': dayDate,
-          'tier': 'NONE',
-          'hasCheck': false,
-          'symptoms': '',
-          'severity': 0,
-          'notes': '',
-        });
-      }
-
-      DateTime? latestDate;
-      Map<String, dynamic>? latestEntry;
-      final parsedRecentLogs = <Map<String, dynamic>>[];
-
-      for (final raw in history) {
-        final entry = Map<String, dynamic>.from(raw);
-        DateTime? entryDate;
-        if (entry['created_at_raw'] != null) {
-          entryDate = DateTime.tryParse(entry['created_at_raw'].toString());
-        }
-        if (entryDate == null && entry['created_at'] != null) {
-          final datePart = entry['created_at'].toString().split(' - ')[0];
-          entryDate = DateTime.tryParse(datePart);
-        }
-        if (entryDate == null) continue;
-
-        entry['parsedDate'] = entryDate;
-        parsedRecentLogs.add(entry);
-
-        if (latestDate == null || entryDate.isAfter(latestDate)) {
-          latestDate = entryDate;
-          latestEntry = entry;
-        }
-
-        // Check if within current week
-        final entryDayOnly = DateTime(entryDate.year, entryDate.month, entryDate.day);
-        final startDayOnly = DateTime(weekStart.year, weekStart.month, weekStart.day);
-        final endDayOnly = DateTime(weekEnd.year, weekEnd.month, weekEnd.day);
-
-        if (!entryDayOnly.isBefore(startDayOnly) && !entryDayOnly.isAfter(endDayOnly)) {
-          final dayIdx = entryDate.weekday - 1;
-          if (dayIdx >= 0 && dayIdx < 7) {
-            final tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
-            final currentTier = weekDaysList[dayIdx]['tier'] as String;
-
-            bool shouldUpdate = false;
-            if (currentTier == 'NONE') {
-              shouldUpdate = true;
-            } else if (currentTier == 'GREEN' && (tier.contains('YELLOW') || tier.contains('RED'))) {
-              shouldUpdate = true;
-            } else if (currentTier == 'YELLOW' && tier.contains('RED')) {
-              shouldUpdate = true;
-            }
-
-            if (shouldUpdate) {
-              String normalizedTier = 'GREEN';
-              if (tier.contains('RED')) {
-                normalizedTier = 'RED';
-              } else if (tier.contains('YELLOW')) {
-                normalizedTier = 'YELLOW';
-              }
-
-              weekDaysList[dayIdx]['tier'] = normalizedTier;
-              weekDaysList[dayIdx]['hasCheck'] = true;
-              weekDaysList[dayIdx]['symptoms'] = entry['symptoms']?.toString() ?? 'Routine check';
-              weekDaysList[dayIdx]['severity'] = entry['severity_score'] is int ? entry['severity_score'] : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
-              weekDaysList[dayIdx]['notes'] = entry['ai_response']?.toString() ?? '';
-            }
-          }
-        }
-      }
-
-      // Tally weekly stats
-      for (final day in weekDaysList) {
-        final tier = day['tier'] as String;
-        if (tier == 'GREEN') counts['GREEN'] = counts['GREEN']! + 1;
-        if (tier == 'YELLOW') counts['YELLOW'] = counts['YELLOW']! + 1;
-        if (tier == 'RED') counts['RED'] = counts['RED']! + 1;
-        if (day['hasCheck'] == true) counts['TOTAL'] = counts['TOTAL']! + 1;
-      }
-
-      // ── Process Latest Log Details ──
-      String lastLogTier = 'UNKNOWN';
-      String lastLogDateStr = 'No recent checks';
-      String lastLogTimeStr = '';
-      String lastLogSymptoms = '';
-      String lastLogNotes = '';
-      int lastLogSeverity = 0;
-
-      if (latestEntry != null && latestDate != null) {
-        lastLogTier = (latestEntry['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
-        lastLogDateStr = _formatReadableDate(latestDate);
-        if (latestEntry['created_at'] != null && latestEntry['created_at'].toString().contains(' - ')) {
-          lastLogTimeStr = latestEntry['created_at'].toString().split(' - ').last;
-        }
-        lastLogSymptoms = latestEntry['symptoms']?.toString() ?? '';
-        lastLogNotes = latestEntry['ai_response']?.toString() ?? '';
-        lastLogSeverity = latestEntry['severity_score'] is int 
-            ? latestEntry['severity_score'] 
-            : (int.tryParse(latestEntry['severity_score']?.toString() ?? '0') ?? 0);
-
-        final rawOtcList = latestEntry['otc_medications'];
-        final bool hasOtcMeds = rawOtcList is List && rawOtcList.isNotEmpty;
-        final bool isResolvedRecovery = lastLogTier.contains('GREEN') && 
-            lastLogSeverity <= 1 && 
-            !hasOtcMeds;
-
-        if (isResolvedRecovery) {
-          // ── AI CONSULTATION CONFIRMED SYMPTOMS RESOLVED (Low severity <=1 and no OTC meds) ──
-          _recoveryVerdict = 'BETTER';
-          _recoveryVerdictTime = latestDate;
-          if (_activeTrackerDrug != null && _activeTrackerDrug!.isNotEmpty) {
-            _recoveryDrug = _activeTrackerDrug!;
-          }
-          _trackerStatus = 'RESOLVED';
-          _activeTrackerDrug = null;
-          _saveTrackerState();
-          NotificationService.cancelAllDoseReminders();
+      // --- 2. SILENT BACKGROUND REFRESH ---
+      try {
+        final res = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
+        if (res.statusCode == 200) {
+          await prefs.setString('cached_history_$userId', res.body);
+          final parsed = jsonDecode(res.body) as Map<String, dynamic>?;
+          final freshHistory = parsed != null ? List.from(parsed['history'] ?? []) : [];
+          _processHistoryData(freshHistory, prefs, userId);
         } else {
-          // ── NEW ACTIVE SYMPTOM CHECK (e.g. cough, headache, fever) ──
-          // Clear previous recovery verdict & reset old tracker so it doesn't mask the new check
-          _recoveryVerdict = '';
-          _recoveryVerdictTime = null;
-          _recoveryDrug = '';
-          if (_trackerStatus == 'ESCALATE' || _trackerStatus == 'RESOLVED') {
-            _trackerStatus = 'IDLE';
-            _activeTrackerDrug = null;
+          if (mounted && _weekDays.isEmpty) {
+            setState(() => _isLoading = false);
           }
-          _saveTrackerState();
         }
-      }
-
-      // ── Process Recommendations (Direct DB with Smart Aggregate Fallback) ──
-      final otcSet = <String>{};
-      final eatSet = <String>{};
-      final avoidSet = <String>{};
-      final lifeSet = <String>{};
-
-      void extractFromListOrString(dynamic source, Set<String> target) {
-        if (source == null) return;
-        if (source is List) {
-          for (final item in source) {
-            final str = item.toString().trim();
-            if (str.isNotEmpty) target.add(str);
-          }
-        } else if (source is String && source.trim().isNotEmpty) {
-          try {
-            final decoded = jsonDecode(source);
-            if (decoded is List) {
-              for (final item in decoded) {
-                final s = item.toString().trim();
-                if (s.isNotEmpty) target.add(s);
-              }
-              return;
-            }
-          } catch (_) {}
-          target.add(source.trim());
+      } catch (_) {
+        if (mounted && _isLoading) {
+          setState(() => _isLoading = false);
         }
-      }
-
-      // 1. First priority: from latest log
-      if (latestEntry != null) {
-        extractFromListOrString(latestEntry['otc_medications'], otcSet);
-        extractFromListOrString(latestEntry['foods_to_eat'], eatSet);
-        extractFromListOrString(latestEntry['foods_to_avoid'], avoidSet);
-        extractFromListOrString(latestEntry['lifestyle_changes'], lifeSet);
-      }
-
-      // 2. Second priority: if any list is empty, scan up to 5 recent logs
-      if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
-        for (final entry in parsedRecentLogs.take(5)) {
-          if (otcSet.isEmpty) extractFromListOrString(entry['otc_medications'], otcSet);
-          if (eatSet.isEmpty) extractFromListOrString(entry['foods_to_eat'], eatSet);
-          if (avoidSet.isEmpty) extractFromListOrString(entry['foods_to_avoid'], avoidSet);
-          if (lifeSet.isEmpty) extractFromListOrString(entry['lifestyle_changes'], lifeSet);
-        }
-      }
-
-      // 3. Third priority: local chat history cache fallback
-      if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
-        final String? savedChat = prefs.getString('chat_history_$userId');
-        if (savedChat != null) {
-          try {
-            final List<dynamic> decodedChat = jsonDecode(savedChat);
-            final assistantMessages = decodedChat
-                .map((item) => ChatMessage.fromJson(Map<String, dynamic>.from(item)))
-                .where((msg) => !msg.isUser)
-                .take(3)
-                .toList();
-
-            for (final msg in assistantMessages) {
-              if (otcSet.isEmpty) otcSet.addAll(msg.otcMeds);
-              if (eatSet.isEmpty) eatSet.addAll(msg.foodsToEat);
-              if (avoidSet.isEmpty) avoidSet.addAll(msg.foodsToAvoid);
-              if (lifeSet.isEmpty) lifeSet.addAll(msg.lifestyleChanges);
-            }
-          } catch (_) {}
-        }
-      }
-
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _weekLabel = _formatWeekLabel(weekStart, weekEnd);
-          _weekDays = weekDaysList;
-          _counts = counts;
-          _lastLogTier = lastLogTier;
-          _lastLogDate = lastLogDateStr;
-          _lastLogTime = lastLogTimeStr;
-          _lastLogSymptoms = lastLogSymptoms;
-          _lastLogNotes = lastLogNotes;
-          _lastLogSeverity = lastLogSeverity;
-          _otcMeds = otcSet.toList();
-          _foodsToEat = eatSet.toList();
-          _foodsToAvoid = avoidSet.toList();
-          _lifestyleChanges = lifeSet.toList();
-        });
       }
     } catch (_) {
       if (mounted) {
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  void _processHistoryData(List<dynamic> history, SharedPreferences prefs, int userId) {
+    // ── Process Week at a Glance ──
+    final now = DateTime.now();
+    final weekStart = now.subtract(Duration(days: now.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 6));
+    final weekDaysList = <Map<String, dynamic>>[];
+    const dayNames = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+    final counts = {'GREEN': 0, 'YELLOW': 0, 'RED': 0, 'TOTAL': 0};
+
+    for (int i = 0; i < 7; i++) {
+      final dayDate = weekStart.add(Duration(days: i));
+      weekDaysList.add({
+        'dayName': dayNames[i],
+        'dayNumber': dayDate.day,
+        'date': dayDate,
+        'tier': 'NONE',
+        'hasCheck': false,
+        'symptoms': '',
+        'severity': 0,
+        'notes': '',
+      });
+    }
+
+    DateTime? latestDate;
+    Map<String, dynamic>? latestEntry;
+    final parsedRecentLogs = <Map<String, dynamic>>[];
+
+    for (final raw in history) {
+      final entry = Map<String, dynamic>.from(raw);
+      DateTime? entryDate;
+      if (entry['created_at_raw'] != null) {
+        entryDate = DateTime.tryParse(entry['created_at_raw'].toString());
+      }
+      if (entryDate == null && entry['created_at'] != null) {
+        final datePart = entry['created_at'].toString().split(' - ')[0];
+        entryDate = DateTime.tryParse(datePart);
+      }
+      if (entryDate == null) continue;
+
+      entry['parsedDate'] = entryDate;
+      parsedRecentLogs.add(entry);
+
+      if (latestDate == null || entryDate.isAfter(latestDate)) {
+        latestDate = entryDate;
+        latestEntry = entry;
+      }
+
+      // Check if within current week
+      final entryDayOnly = DateTime(entryDate.year, entryDate.month, entryDate.day);
+      final startDayOnly = DateTime(weekStart.year, weekStart.month, weekStart.day);
+      final endDayOnly = DateTime(weekEnd.year, weekEnd.month, weekEnd.day);
+
+      if (!entryDayOnly.isBefore(startDayOnly) && !entryDayOnly.isAfter(endDayOnly)) {
+        final dayIdx = entryDate.weekday - 1;
+        if (dayIdx >= 0 && dayIdx < 7) {
+          final tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
+          final currentTier = weekDaysList[dayIdx]['tier'] as String;
+
+          bool shouldUpdate = false;
+          if (currentTier == 'NONE') {
+            shouldUpdate = true;
+          } else if (currentTier == 'GREEN' && (tier.contains('YELLOW') || tier.contains('RED'))) {
+            shouldUpdate = true;
+          } else if (currentTier == 'YELLOW' && tier.contains('RED')) {
+            shouldUpdate = true;
+          }
+
+          if (shouldUpdate) {
+            String normalizedTier = 'GREEN';
+            if (tier.contains('RED')) {
+              normalizedTier = 'RED';
+            } else if (tier.contains('YELLOW')) {
+              normalizedTier = 'YELLOW';
+            }
+
+            weekDaysList[dayIdx]['tier'] = normalizedTier;
+            weekDaysList[dayIdx]['hasCheck'] = true;
+            weekDaysList[dayIdx]['symptoms'] = entry['symptoms']?.toString() ?? 'Routine check';
+            weekDaysList[dayIdx]['severity'] = entry['severity_score'] is int ? entry['severity_score'] : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
+            weekDaysList[dayIdx]['notes'] = entry['ai_response']?.toString() ?? '';
+          }
+        }
+      }
+    }
+
+    // Tally weekly stats
+    for (final day in weekDaysList) {
+      final tier = day['tier'] as String;
+      if (tier == 'GREEN') counts['GREEN'] = counts['GREEN']! + 1;
+      if (tier == 'YELLOW') counts['YELLOW'] = counts['YELLOW']! + 1;
+      if (tier == 'RED') counts['RED'] = counts['RED']! + 1;
+      if (day['hasCheck'] == true) counts['TOTAL'] = counts['TOTAL']! + 1;
+    }
+
+    // ── Process Latest Log Details ──
+    String lastLogTier = 'UNKNOWN';
+    String lastLogDateStr = 'No recent checks';
+    String lastLogTimeStr = '';
+    String lastLogSymptoms = '';
+    String lastLogNotes = '';
+    int lastLogSeverity = 0;
+
+    if (latestEntry != null && latestDate != null) {
+      lastLogTier = (latestEntry['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
+      lastLogDateStr = _formatReadableDate(latestDate);
+      if (latestEntry['created_at'] != null && latestEntry['created_at'].toString().contains(' - ')) {
+        lastLogTimeStr = latestEntry['created_at'].toString().split(' - ').last;
+      }
+      lastLogSymptoms = latestEntry['symptoms']?.toString() ?? '';
+      lastLogNotes = latestEntry['ai_response']?.toString() ?? '';
+      lastLogSeverity = latestEntry['severity_score'] is int 
+          ? latestEntry['severity_score'] 
+          : (int.tryParse(latestEntry['severity_score']?.toString() ?? '0') ?? 0);
+
+      final rawOtcList = latestEntry['otc_medications'];
+      final bool hasOtcMeds = rawOtcList is List && rawOtcList.isNotEmpty;
+      final bool isResolvedRecovery = lastLogTier.contains('GREEN') && 
+          lastLogSeverity <= 1 && 
+          !hasOtcMeds;
+
+      if (isResolvedRecovery) {
+        // ── AI CONSULTATION CONFIRMED SYMPTOMS RESOLVED (Low severity <=1 and no OTC meds) ──
+        _recoveryVerdict = 'BETTER';
+        _recoveryVerdictTime = latestDate;
+        if (_activeTrackerDrug != null && _activeTrackerDrug!.isNotEmpty) {
+          _recoveryDrug = _activeTrackerDrug!;
+        }
+        _trackerStatus = 'RESOLVED';
+        _activeTrackerDrug = null;
+        _saveTrackerState();
+        NotificationService.cancelAllDoseReminders();
+      } else {
+        // ── NEW ACTIVE SYMPTOM CHECK (e.g. cough, headache, fever) ──
+        // Clear previous recovery verdict & reset old tracker so it doesn't mask the new check
+        _recoveryVerdict = '';
+        _recoveryVerdictTime = null;
+        _recoveryDrug = '';
+        if (_trackerStatus == 'ESCALATE' || _trackerStatus == 'RESOLVED') {
+          _trackerStatus = 'IDLE';
+          _activeTrackerDrug = null;
+        }
+        _saveTrackerState();
+      }
+    }
+
+    // ── Process Recommendations (Direct DB with Smart Aggregate Fallback) ──
+    final otcSet = <String>{};
+    final eatSet = <String>{};
+    final avoidSet = <String>{};
+    final lifeSet = <String>{};
+
+    void extractFromListOrString(dynamic source, Set<String> target) {
+      if (source == null) return;
+      if (source is List) {
+        for (final item in source) {
+          final str = item.toString().trim();
+          if (str.isNotEmpty) target.add(str);
+        }
+      } else if (source is String && source.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(source);
+          if (decoded is List) {
+            for (final item in decoded) {
+              final s = item.toString().trim();
+              if (s.isNotEmpty) target.add(s);
+            }
+            return;
+          }
+        } catch (_) {}
+        target.add(source.trim());
+      }
+    }
+
+    // 1. First priority: from latest log
+    if (latestEntry != null) {
+      extractFromListOrString(latestEntry['otc_medications'], otcSet);
+      extractFromListOrString(latestEntry['foods_to_eat'], eatSet);
+      extractFromListOrString(latestEntry['foods_to_avoid'], avoidSet);
+      extractFromListOrString(latestEntry['lifestyle_changes'], lifeSet);
+    }
+
+    // 2. Second priority: if any list is empty, scan up to 5 recent logs
+    if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
+      for (final entry in parsedRecentLogs.take(5)) {
+        if (otcSet.isEmpty) extractFromListOrString(entry['otc_medications'], otcSet);
+        if (eatSet.isEmpty) extractFromListOrString(entry['foods_to_eat'], eatSet);
+        if (avoidSet.isEmpty) extractFromListOrString(entry['foods_to_avoid'], avoidSet);
+        if (lifeSet.isEmpty) extractFromListOrString(entry['lifestyle_changes'], lifeSet);
+      }
+    }
+
+    // 3. Third priority: local chat history cache fallback
+    if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
+      final String? savedChat = prefs.getString('chat_history_$userId');
+      if (savedChat != null) {
+        try {
+          final List<dynamic> decodedChat = jsonDecode(savedChat);
+          final assistantMessages = decodedChat
+              .map((item) => ChatMessage.fromJson(Map<String, dynamic>.from(item)))
+              .where((msg) => !msg.isUser)
+              .take(3)
+              .toList();
+
+          for (final msg in assistantMessages) {
+            if (otcSet.isEmpty) otcSet.addAll(msg.otcMeds);
+            if (eatSet.isEmpty) eatSet.addAll(msg.foodsToEat);
+            if (avoidSet.isEmpty) avoidSet.addAll(msg.foodsToAvoid);
+            if (lifeSet.isEmpty) lifeSet.addAll(msg.lifestyleChanges);
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        _weekLabel = _formatWeekLabel(weekStart, weekEnd);
+        _weekDays = weekDaysList;
+        _counts = counts;
+        _lastLogTier = lastLogTier;
+        _lastLogDate = lastLogDateStr;
+        _lastLogTime = lastLogTimeStr;
+        _lastLogSymptoms = lastLogSymptoms;
+        _lastLogNotes = lastLogNotes;
+        _lastLogSeverity = lastLogSeverity;
+        _otcMeds = otcSet.toList();
+        _foodsToEat = eatSet.toList();
+        _foodsToAvoid = avoidSet.toList();
+        _lifestyleChanges = lifeSet.toList();
+      });
     }
   }
 

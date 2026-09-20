@@ -36,9 +36,33 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     final hiddenIds = prefs.getStringList('hidden_history_ids_$userId') ?? [];
 
+    // --- 1. INSTANT LOCAL CACHE LOAD (0ms) ---
+    final cachedHistoryStr = prefs.getString('cached_history_$userId');
+    if (cachedHistoryStr != null) {
+      try {
+        final data = jsonDecode(cachedHistoryStr);
+        final List<dynamic> allLogs = data['history'] ?? [];
+        final filteredLogs = allLogs.where((log) {
+          final idStr = log['id']?.toString() ?? '';
+          return !hiddenIds.contains(idStr);
+        }).toList();
+
+        if (mounted) {
+          setState(() {
+            _historyLogs = filteredLogs;
+            _isLoading = false;
+          });
+        }
+      } catch (e) {
+        debugPrint('Error parsing cached history: $e');
+      }
+    }
+
+    // --- 2. SILENT BACKGROUND REFRESH ---
     try {
       final response = await http.get(Uri.parse('$backendUrl/api/history/$userId'));
       if (response.statusCode == 200) {
+        await prefs.setString('cached_history_$userId', response.body);
         final data = jsonDecode(response.body);
         final List<dynamic> allLogs = data['history'] ?? [];
         final filteredLogs = allLogs.where((log) {
@@ -52,11 +76,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
             _isLoading = false;
           });
         }
+      } else {
+        if (mounted && _historyLogs.isEmpty) {
+          setState(() => _isLoading = false);
+        }
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load history.')));
+        if (_historyLogs.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load history.')));
+        }
       }
     }
   }
@@ -163,6 +193,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
           if (!hiddenIds.contains(idStr)) {
             hiddenIds.add(idStr);
             await prefs.setStringList('hidden_history_ids_$userId', hiddenIds);
+          }
+
+          // Update cached history immediately
+          final cachedHistoryStr = prefs.getString('cached_history_$userId');
+          if (cachedHistoryStr != null) {
+            try {
+              final cachedData = jsonDecode(cachedHistoryStr);
+              final List<dynamic> allLogs = List.from(cachedData['history'] ?? []);
+              allLogs.removeWhere((l) => (l['id']?.toString() ?? '') == idStr);
+              cachedData['history'] = allLogs;
+              await prefs.setString('cached_history_$userId', jsonEncode(cachedData));
+            } catch (_) {}
           }
 
           // Backend hide sync

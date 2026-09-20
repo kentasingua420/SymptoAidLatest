@@ -27,10 +27,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _isSaving = false;
   String _userEmail = "";
 
+  bool _isUserEditing = false;
+
+  void _onUserTyped() {
+    if (!_isUserEditing) {
+      _isUserEditing = true;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _fullNameController.addListener(_onUserTyped);
+    _emailController.addListener(_onUserTyped);
     _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    _fullNameController.removeListener(_onUserTyped);
+    _emailController.removeListener(_onUserTyped);
+    _fullNameController.dispose();
+    _emailController.dispose();
+    super.dispose();
   }
 
   int? _userId;
@@ -40,30 +59,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _userId = prefs.getInt('user_id');
     final int? userId = _userId;
     
+    final cachedEmail = prefs.getString('user_email') ?? "";
+    final cachedName = prefs.getString('user_name') ?? "";
+
     setState(() {
-      _userEmail = prefs.getString('user_email') ?? "";
+      _userEmail = cachedEmail;
+      if (cachedName.isNotEmpty && cachedName != "Patient") {
+        _fullNameController.text = cachedName;
+      }
+      if (cachedEmail.isNotEmpty) {
+        _emailController.text = cachedEmail;
+      }
     });
 
-    if (userId == null) return;
+    if (userId == null) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
 
+    // --- 1. INSTANT LOCAL CACHE LOAD (0ms) ---
+    final cachedDataStr = prefs.getString('cached_user_profile_$userId');
+    if (cachedDataStr != null) {
+      try {
+        final profile = jsonDecode(cachedDataStr);
+        if (profile is Map<String, dynamic>) {
+          setState(() {
+            _fullNameController.text = profile['full_name'] == "Unknown Patient" ? "" : (profile['full_name'] ?? "");
+            _emailController.text = profile['email'] ?? cachedEmail;
+            _isLoading = false;
+          });
+        }
+      } catch (_) {}
+    } else if (cachedName.isNotEmpty && cachedName != "Patient") {
+      // Pre-fill from SharedPreferences immediately
+      setState(() => _isLoading = false);
+    }
+
+    // --- 2. SILENT BACKGROUND REFRESH ---
     try {
       final response = await http.get(Uri.parse('$backendUrl/api/profile/$userId'));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final profile = data['profile'];
-        setState(() {
-          // --- Load Profile ---
-          _fullNameController.text = profile['full_name'] == "Unknown Patient" ? "" : profile['full_name'];
-          _emailController.text = profile['email'] ?? "Unknown";
-        });
+        if (profile is Map<String, dynamic>) {
+          await prefs.setString('cached_user_profile_$userId', jsonEncode(profile));
+          if (profile['full_name'] != null && profile['full_name'] != "Unknown Patient") {
+            await prefs.setString('user_name', profile['full_name']);
+          }
+          if (!_isUserEditing && mounted) {
+            setState(() {
+              _fullNameController.text = profile['full_name'] == "Unknown Patient" ? "" : (profile['full_name'] ?? "");
+              _emailController.text = profile['email'] ?? "Unknown";
+              _isLoading = false;
+            });
+          }
+        }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
+      if (mounted && _isLoading) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
-
 
   Future<void> _saveProfile() async {
     setState(() => _isSaving = true);
@@ -85,6 +142,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
 
       if (response.statusCode == 200) {
+        _isUserEditing = false;
+        final updatedMap = {
+          'full_name': _fullNameController.text.isEmpty ? "Unknown Patient" : _fullNameController.text,
+          'email': _emailController.text.isEmpty ? "Unknown" : _emailController.text,
+        };
+        await prefs.setString('cached_user_profile_$userId', jsonEncode(updatedMap));
+        if (_fullNameController.text.isNotEmpty) {
+          await prefs.setString('user_name', _fullNameController.text);
+        }
+        if (_emailController.text.isNotEmpty) {
+          await prefs.setString('user_email', _emailController.text);
+        }
+
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Profile saved securely!'),
