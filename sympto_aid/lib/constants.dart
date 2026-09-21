@@ -4,6 +4,6 @@ const String backendUrl = 'https://symptoaid.onrender.com';
 // Local Development (comment out production above and uncomment below):
 // const String backendUrl = 'http://192.168.1.6:8000';
 
-// Current Client App Version (matches pubspec.yaml 1.2.4+25)
-const int currentAppVersionCode = 25;
-const String currentAppVersionName = '1.2.4';
+// Current Client App Version (matches pubspec.yaml 1.2.5+26)
+const int currentAppVersionCode = 26;
+const String currentAppVersionName = '1.2.5';

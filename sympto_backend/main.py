@@ -54,6 +54,42 @@ async def ping():
     """Ultra-lightweight keep-alive endpoint for uptime monitors and app health checks."""
     return {"status": "ok", "message": "pong"}
 
+# --- APP VERSION & UPDATE ENDPOINT ---
+# Bump these values whenever you release a new APK.
+APP_LATEST_VERSION_CODE = 26
+APP_LATEST_VERSION_NAME = "1.2.5"
+APP_FORCE_UPDATE = False
+APP_RELEASE_NOTES = (
+    "• Fixed Change Password verification code — no more 'already registered' error.\n"
+    "• Fixed Change Email — your own email now verifies correctly.\n"
+    "• Fixed 2FA Resend Code button for logged-in accounts.\n"
+    "• Responsive OTP digit boxes on all screen sizes.\n"
+    "• General stability improvements."
+)
+
+@app.get("/api/app-version")
+async def get_app_version():
+    """Returns latest app version info for in-app update checks."""
+    return {
+        "version_code": APP_LATEST_VERSION_CODE,
+        "version_name": APP_LATEST_VERSION_NAME,
+        "force_update": APP_FORCE_UPDATE,
+        "release_notes": APP_RELEASE_NOTES,
+        "download_url": "/api/download/app",
+    }
+
+@app.get("/api/download/app")
+async def download_app():
+    """Serves the latest SymptoAid APK binary directly to the device."""
+    apk_path = os.path.join("downloads", "SymptoAid.apk")
+    if not os.path.exists(apk_path):
+        raise HTTPException(status_code=404, detail="APK not found on server.")
+    return FileResponse(
+        path=apk_path,
+        media_type="application/vnd.android.package-archive",
+        filename="SymptoAid.apk",
+    )
+
 # Ensure uploads directory exists
 os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
