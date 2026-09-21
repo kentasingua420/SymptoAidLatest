@@ -197,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               try {
                                 final response = await http.post(
                                   Uri.parse(
-                                    '$backendUrl/api/send-verification-code',
+                                    '$backendUrl/api/send-verification-code?check_existing=false',
                                   ),
                                   headers: {'Content-Type': 'application/json'},
                                   body: jsonEncode({
@@ -356,7 +356,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               final sendResponse = await http
                                   .post(
                                     Uri.parse(
-                                      '$backendUrl/api/send-verification-code',
+                                      '$backendUrl/api/send-verification-code?check_existing=false',
                                     ),
                                     headers: {
                                       'Content-Type': 'application/json',
@@ -862,7 +862,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             return;
                           }
                           response = await http.post(
-                            Uri.parse('$backendUrl/api/send-verification-code'),
+                            Uri.parse('$backendUrl/api/send-verification-code?check_existing=false'),
                             headers: {'Content-Type': 'application/json'},
                             body: jsonEncode({'email': oldEmail}),
                           );

@@ -1364,7 +1364,81 @@ async def change_password(request: ChangePasswordRequest):
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
+# --- EMAIL CHANGE ENDPOINTS ---
+class VerifyCurrentEmailForChangeRequest(BaseModel):
+    user_id: int
+    old_email: str
+    code: str
+
+class ChangeEmailRequest(BaseModel):
+    user_id: int
+    new_email: str
+    code: str
+
+@app.post("/api/verify-current-email-for-change")
+async def verify_current_email_for_change(request: VerifyCurrentEmailForChangeRequest):
+    """Step 1 of Change Email: verify the OTP sent to the user's current (old) email."""
+    email = request.old_email.strip().lower()
+    otp_data = otp_store.get(email)
+    if not otp_data or time.time() > otp_data["expires_at"]:
+        raise HTTPException(status_code=400, detail="Verification code expired or not found. Please request a new code.")
+    if otp_data["code"] != request.code.strip():
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    # Confirm the provided old_email actually belongs to this user
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id FROM users WHERE id = %s AND email = %s", (request.user_id, email))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=403, detail="Email does not match the account.")
+        otp_store.pop(email, None)
+        return {"status": "success", "message": "Current email verified."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/change-email")
+async def change_email(request: ChangeEmailRequest):
+    """Step 3 of Change Email: verify OTP for new email and update the user's email in the DB."""
+    new_email = request.new_email.strip().lower()
+    otp_data = otp_store.get(new_email)
+    if not otp_data or time.time() > otp_data["expires_at"]:
+        raise HTTPException(status_code=400, detail="Verification code expired or not found. Please request a new code.")
+    if otp_data["code"] != request.code.strip():
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        # Make sure new email isn't already taken by another user
+        cursor.execute("SELECT id FROM users WHERE email = %s", (new_email,))
+        existing = cursor.fetchone()
+        if existing and existing["id"] != request.user_id:
+            raise HTTPException(status_code=409, detail="This email address is already registered to a different account.")
+        cursor.execute("UPDATE users SET email = %s WHERE id = %s", (new_email, request.user_id))
+        log_important_user_activity(conn, request.user_id, "Email changed", f"New email: {new_email}")
+        conn.commit()
+        otp_store.pop(new_email, None)
+        return {"status": "success", "message": "Email updated successfully."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 # --- ACCOUNT DELETION & DEACTIVATION ENDPOINTS ---
+
 @app.post("/api/user/deactivate")
 async def deactivate_account(request: UserDeleteRequest):
     try:
