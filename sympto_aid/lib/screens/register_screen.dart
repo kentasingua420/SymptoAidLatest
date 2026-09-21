@@ -242,18 +242,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
             Widget buildDigitBox(int index) {
               final isCompact = Responsive.isCompact(dialogContext);
               return SizedBox(
-                width: isCompact ? 36 : 40,
-                height: isCompact ? 46 : 50,
+                height: isCompact ? 46 : 52,
                 child: TextField(
                   controller: digitControllers[index],
                   focusNode: focusNodes[index],
                   keyboardType: TextInputType.number,
                   textAlign: TextAlign.center,
                   maxLength: 1,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0A2540)),
+                  style: TextStyle(
+                    fontSize: isCompact ? 18 : 20,
+                    fontWeight: FontWeight.bold,
+                    color: const Color(0xFF0A2540),
+                  ),
                   decoration: InputDecoration(
                     counterText: '',
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    contentPadding: EdgeInsets.symmetric(vertical: isCompact ? 8 : 12),
                     filled: true,
                     fillColor: const Color(0xFFF5F8FC),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE0E7EF))),
@@ -274,9 +277,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
             return Dialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
               backgroundColor: Colors.white,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
               child: SingleChildScrollView(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: Responsive.isCompact(dialogContext) ? 14 : 18,
+                    vertical: 24,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -328,8 +335,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     // 6 Digit Boxes
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: List.generate(6, (index) => buildDigitBox(index)),
+                      children: [
+                        for (int i = 0; i < 6; i++) ...[
+                          if (i > 0) SizedBox(width: Responsive.isCompact(dialogContext) ? 4 : 6),
+                          Expanded(child: buildDigitBox(i)),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 24),
 
