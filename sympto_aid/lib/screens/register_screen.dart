@@ -63,7 +63,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       final response = await http.post(
-        Uri.parse('$backendUrl/api/send-verification-code'),
+        Uri.parse('$backendUrl/api/send-verification-code?check_existing=true'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'email': _emailController.text.trim(),
@@ -426,7 +426,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         });
                         try {
                           final response = await http.post(
-                            Uri.parse('$backendUrl/api/send-verification-code'),
+                            Uri.parse('$backendUrl/api/send-verification-code?check_existing=true'),
                             headers: {'Content-Type': 'application/json'},
                             body: jsonEncode({'email': _emailController.text.trim()}),
                           ).timeout(const Duration(seconds: 60));

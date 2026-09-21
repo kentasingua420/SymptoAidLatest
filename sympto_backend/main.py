@@ -801,10 +801,10 @@ async def check_email_availability(request: EmailRequest):
         if conn: conn.close()
 
 @app.post("/api/send-verification-code")
-async def send_verification_code(request: EmailRequest, check_existing: bool = True):
+async def send_verification_code(request: EmailRequest, check_existing: bool = False):
     email = request.email.strip().lower()
 
-    # 1. For registration, verify email does not already exist
+    # 1. For registration, verify email does not already exist (only when explicitly requested)
     if check_existing:
         conn = None
         cursor = None
