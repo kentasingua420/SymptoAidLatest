@@ -13,6 +13,7 @@ import 'profile_screen.dart';
 import 'medical_profile_screen.dart';
 import 'health_progress_screen.dart';
 import '../services/app_update_service.dart';
+import '../services/session_service.dart';
 import '../utils/responsive.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -43,6 +44,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _loadDashboardData();
+    // Start active single-session monitoring
+    SessionService.startMonitoring();
     // Check for app updates right on the dashboard
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -60,6 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    SessionService.stopMonitoring();
     _announcementTimer?.cancel();
     _activityTimer?.cancel();
     super.dispose();
@@ -255,6 +259,160 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _openAnnouncementsDialog() async {
+    // Always fetch fresh announcements from server
+    try {
+      final response = await http.get(Uri.parse('$backendUrl/api/announcement'));
+      if (response.statusCode == 200) {
+        final annData = jsonDecode(response.body);
+        final List<dynamic> freshAnns = annData['announcements'] ?? [];
+        final prefs = await SharedPreferences.getInstance();
+        final List<String> clearedAnnouncements = prefs.getStringList('cleared_announcements') ?? [];
+        final List<dynamic> visibleAnns = freshAnns.where((ann) => !clearedAnnouncements.contains(ann['id'].toString())).toList();
+        setState(() {
+          _activeAnnouncements = visibleAnns;
+        });
+      }
+    } catch (_) {}
+
+    if (_activeAnnouncements.isNotEmpty) {
+      // Mark all as read
+      final prefs = await SharedPreferences.getInstance();
+      final List<String> readAnnouncements = prefs.getStringList('read_announcements_v2') ?? [];
+      for (var ann in _activeAnnouncements) {
+        final idStr = ann['id'].toString();
+        if (!readAnnouncements.contains(idStr)) {
+          readAnnouncements.add(idStr);
+        }
+      }
+      await prefs.setStringList('read_announcements_v2', readAnnouncements);
+      
+      setState(() {
+        _hasUnreadAnnouncements = false;
+        _unreadCount = 0;
+      });
+
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.campaign, color: Colors.blue),
+              SizedBox(width: 8),
+              Expanded(child: Text("Announcements", style: TextStyle(fontSize: 18))),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 300,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: _activeAnnouncements.length,
+              itemBuilder: (context, index) {
+                final ann = _activeAnnouncements[index];
+                final dateStr = ann['created_at'] != null ? ann['created_at'].toString().split('T')[0] : '';
+                final isMaintenance = ann['type'] == 'maintenance';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.black.withOpacity(0.15),
+                      width: 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isMaintenance ? Colors.orange.shade100 : Colors.blue.shade100,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              isMaintenance ? '⚠ Maintenance' : '🚀 Feature',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isMaintenance ? Colors.orange.shade800 : Colors.blue.shade800),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        ann['title'],
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        ann['message'],
+                        style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.4),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text("By: Admin", style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic)),
+                          Text(dateStr, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0052CC),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () async {
+                final prefs = await SharedPreferences.getInstance();
+                final List<String> cleared = prefs.getStringList('cleared_announcements') ?? [];
+                for (var ann in _activeAnnouncements) {
+                  final idStr = ann['id'].toString();
+                  if (!cleared.contains(idStr)) cleared.add(idStr);
+                }
+                await prefs.setStringList('cleared_announcements', cleared);
+                
+                setState(() {
+                  _activeAnnouncements.clear();
+                  _hasUnreadAnnouncements = false;
+                  _unreadCount = 0;
+                });
+                if (mounted) Navigator.pop(context);
+              },
+              child: const Text('Clear', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+          ],
+        ),
+      );
+    } else {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No active announcements.'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
   Future<void> _logout() async {
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -276,9 +434,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (confirm != true) return;
 
+    await SessionService.notifyManualLogout(_userId);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('user_id');
-    await prefs.remove('user_name'); 
+    await prefs.remove('user_name');
+    await prefs.remove('session_token');
     if (!mounted) return;
     Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginScreen()));
   }
@@ -371,199 +531,108 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ],
                     ),
                   ),
-                  Stack(
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          _hasUnreadAnnouncements ? Icons.notifications_active : Icons.notifications_none, 
-                          color: _hasUnreadAnnouncements ? Colors.blue.shade700 : Colors.grey, 
-                          size: 28
-                        ),
-                        onPressed: () async {
-                          // Always fetch fresh announcements from server
-                          try {
-                            final response = await http.get(Uri.parse('$backendUrl/api/announcement'));
-                            if (response.statusCode == 200) {
-                              final annData = jsonDecode(response.body);
-                              final List<dynamic> freshAnns = annData['announcements'] ?? [];
-                              final prefs = await SharedPreferences.getInstance();
-                              final List<String> clearedAnnouncements = prefs.getStringList('cleared_announcements') ?? [];
-                              final List<dynamic> visibleAnns = freshAnns.where((ann) => !clearedAnnouncements.contains(ann['id'].toString())).toList();
-                              setState(() {
-                                _activeAnnouncements = visibleAnns;
-                              });
-                            }
-                          } catch (_) {}
-
-                          if (_activeAnnouncements.isNotEmpty) {
-                            // Mark all as read
-                            final prefs = await SharedPreferences.getInstance();
-                            final List<String> readAnnouncements = prefs.getStringList('read_announcements_v2') ?? [];
-                            for (var ann in _activeAnnouncements) {
-                              final idStr = ann['id'].toString();
-                              if (!readAnnouncements.contains(idStr)) {
-                                readAnnouncements.add(idStr);
-                              }
-                            }
-                            await prefs.setStringList('read_announcements_v2', readAnnouncements);
-                            
-                            setState(() {
-                              _hasUnreadAnnouncements = false;
-                            });
-
-                            if (!mounted) return;
-                            showDialog(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                title: const Row(
-                                  children: [
-                                    Icon(Icons.campaign, color: Colors.blue),
-                                    SizedBox(width: 8),
-                                    Expanded(child: Text("Announcements", style: TextStyle(fontSize: 18))),
-                                  ],
-                                ),
-                                content: SizedBox(
-                                  width: double.maxFinite,
-                                  height: 300,
-                                  child: ListView.builder(
-                                    shrinkWrap: true,
-                                    itemCount: _activeAnnouncements.length,
-                                    itemBuilder: (context, index) {
-                                      final ann = _activeAnnouncements[index];
-                                      final dateStr = ann['created_at'] != null ? ann['created_at'].toString().split('T')[0] : '';
-                                      final isMaintenance = ann['type'] == 'maintenance';
-                                      return Container(
-                                        margin: const EdgeInsets.only(bottom: 12),
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(12),
-                                          border: Border.all(
-                                            color: Colors.black.withOpacity(0.15),
-                                            width: 1,
-                                          ),
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: isMaintenance ? Colors.orange.shade100 : Colors.blue.shade100,
-                                                    borderRadius: BorderRadius.circular(6),
-                                                  ),
-                                                  child: Text(
-                                                    isMaintenance ? '⚠ Maintenance' : '🚀 Feature',
-                                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isMaintenance ? Colors.orange.shade800 : Colors.blue.shade800),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Text(
-                                              ann['title'],
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 15,
-                                                color: Colors.black87,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              ann['message'],
-                                              style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.4),
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Row(
-                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                              children: [
-                                                Text("By: Admin", style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic)),
-                                                Text(dateStr, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    }
-                                  ),
-                                ),
-                                actions: [
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF0052CC),
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                    ),
-                                    onPressed: () async {
-                                      final prefs = await SharedPreferences.getInstance();
-                                      final List<String> cleared = prefs.getStringList('cleared_announcements') ?? [];
-                                      for (var ann in _activeAnnouncements) {
-                                        final idStr = ann['id'].toString();
-                                        if (!cleared.contains(idStr)) cleared.add(idStr);
-                                      }
-                                      await prefs.setStringList('cleared_announcements', cleared);
-                                      
-                                      setState(() {
-                                        _activeAnnouncements.clear();
-                                        _hasUnreadAnnouncements = false;
-                                        _unreadCount = 0;
-                                      });
-                                      if (mounted) Navigator.pop(context);
-                                    },
-                                    child: const Text('Clear', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                  ),
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                  ),
-                                ],
-                              ),
-                            );
-                          } else {
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                              content: Text('No active announcements.'),
-                              behavior: SnackBarBehavior.floating,
-                            ));
-                          }
-                        },
-                        tooltip: 'Notifications',
+                  // Notification Bell Button (styled card matching design)
+                  Tooltip(
+                    message: _hasUnreadAnnouncements && _unreadCount > 0
+                        ? '$_unreadCount new notification${_unreadCount > 1 ? 's' : ''}'
+                        : 'Notifications',
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.04),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
-                      if (_hasUnreadAnnouncements)
-                        Positioned(
-                          right: 6,
-                          top: 6,
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-                            decoration: const BoxDecoration(
-                              color: Colors.red,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              '$_unreadCount',
-                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                              textAlign: TextAlign.center,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _openAnnouncementsDialog,
+                          child: Center(
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(
+                                  _hasUnreadAnnouncements
+                                      ? Icons.notifications_active_outlined
+                                      : Icons.notifications_outlined,
+                                  color: const Color(0xFF475569),
+                                  size: 22,
+                                ),
+                                if (_hasUnreadAnnouncements)
+                                  Positioned(
+                                    top: -2,
+                                    right: -2,
+                                    child: Container(
+                                      width: 9,
+                                      height: 9,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEF4444),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: Colors.white, width: 1.5),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                  TextButton.icon(
-                    onPressed: _logout,
-                    icon: const Icon(Icons.logout, color: Colors.grey, size: 20),
-                    label: const Text(
-                      'Logout',
-                      style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  const SizedBox(width: 8),
+                  // Logout Button (matching card style with icon and 'Logout' text)
+                  Tooltip(
+                    message: 'Logout',
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.04),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _logout,
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.logout_rounded,
+                                color: Color(0xFF475569),
+                                size: 20,
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                'Logout',
+                                style: TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],

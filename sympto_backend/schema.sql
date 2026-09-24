@@ -165,3 +165,14 @@ CREATE TABLE offline_symptoms (
     INDEX idx_offline_slug (slug),
     INDEX idx_offline_active (is_active)
 );
+
+-- TABLE: user_active_sessions (Single Active Session & Concurrent Login Enforcement)
+CREATE TABLE user_active_sessions (
+    user_id INT PRIMARY KEY,
+    device_id VARCHAR(255) NOT NULL,
+    device_name VARCHAR(255) NULL DEFAULT 'Mobile Device',
+    session_token VARCHAR(255) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_seen DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);

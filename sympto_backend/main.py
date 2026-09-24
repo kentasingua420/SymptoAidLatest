@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import shutil
 import uuid
+import secrets
 from typing import Optional
 from pydantic import BaseModel
 import mysql.connector
@@ -56,15 +57,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 26
-APP_LATEST_VERSION_NAME = "1.2.5"
+APP_LATEST_VERSION_CODE = 27
+APP_LATEST_VERSION_NAME = "1.2.6"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Fixed Change Password verification code — no more 'already registered' error.\n"
-    "• Fixed Change Email — your own email now verifies correctly.\n"
-    "• Fixed 2FA Resend Code button for logged-in accounts.\n"
-    "• Responsive OTP digit boxes on all screen sizes.\n"
-    "• General stability improvements."
+    "• Single active session enforcement with automatic remote logout.\n"
+    "• Redesigned Dashboard Bell & Logout card buttons with badge indicator.\n"
+    "• Enhanced device detection (Web Browser, Android, iOS, Windows PC).\n"
+    "• Security and performance improvements."
 )
 
 @app.get("/api/app-version")
@@ -144,6 +144,31 @@ def ensure_user_trusted_devices_table():
         conn.commit()
     except mysql.connector.Error as error:
         print(f"User trusted devices setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def ensure_user_active_sessions_table():
+    """Create the user active sessions table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_active_sessions (
+                user_id INT PRIMARY KEY,
+                device_id VARCHAR(255) NOT NULL,
+                device_name VARCHAR(255) NULL DEFAULT 'Mobile Device',
+                session_token VARCHAR(255) NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                last_seen DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except Exception as error:
+        print(f"User active sessions setup failed: {error}")
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
@@ -501,6 +526,7 @@ def ensure_offline_symptoms_table():
 async def on_startup():
     ensure_user_activity_log_table()
     ensure_user_trusted_devices_table()
+    ensure_user_active_sessions_table()
     ensure_admin_table()
     ensure_ai_token_usage_table()
     ensure_offline_symptoms_table()
@@ -1231,10 +1257,22 @@ async def login(request: LoginRequest):
                                 "UPDATE user_trusted_devices SET last_login = CURRENT_TIMESTAMP WHERE id = %s",
                                 (trusted_device["id"],)
                             )
+                            # Establish new single active session (invalidates any older device)
+                            session_token = secrets.token_hex(24)
+                            cursor.execute("""
+                                INSERT INTO user_active_sessions (user_id, device_id, device_name, session_token)
+                                VALUES (%s, %s, %s, %s)
+                                ON DUPLICATE KEY UPDATE
+                                    device_id = VALUES(device_id),
+                                    device_name = VALUES(device_name),
+                                    session_token = VALUES(session_token),
+                                    last_seen = CURRENT_TIMESTAMP
+                            """, (user["id"], request.device_id, request.device_name or "Mobile Device", session_token))
                             conn.commit()
                             return {
                                 "status": "success",
                                 "user_id": user["id"],
+                                "session_token": session_token,
                                 "message": "Login successful",
                                 "has_pin": has_pin,
                                 "requires_2fa": False
@@ -1318,6 +1356,18 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
             VALUES (%s, %s, %s)
             ON DUPLICATE KEY UPDATE last_login = CURRENT_TIMESTAMP, device_name = VALUES(device_name)
         """, (user["id"], request.device_id, request.device_name or "Mobile Device"))
+
+        # Establish new single active session (invalidates any older device)
+        session_token = secrets.token_hex(24)
+        cursor.execute("""
+            INSERT INTO user_active_sessions (user_id, device_id, device_name, session_token)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                device_id = VALUES(device_id),
+                device_name = VALUES(device_name),
+                session_token = VALUES(session_token),
+                last_seen = CURRENT_TIMESTAMP
+        """, (user["id"], request.device_id, request.device_name or "Mobile Device", session_token))
         conn.commit()
 
         # Clear OTP
@@ -1328,6 +1378,7 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
         return {
             "status": "success",
             "user_id": user["id"],
+            "session_token": session_token,
             "message": "Device verified and trusted successfully.",
             "has_pin": has_pin
         }
@@ -1335,6 +1386,79 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
         raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+# --- ACTIVE SESSION ENFORCEMENT ENDPOINTS ---
+class ValidateSessionRequest(BaseModel):
+    user_id: int
+    device_id: str
+    session_token: Optional[str] = None
+
+@app.post("/api/user/validate-session")
+async def validate_session(request: ValidateSessionRequest):
+    """Checks if the calling device is still the active session for this user."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT device_id, device_name, session_token, last_seen FROM user_active_sessions WHERE user_id = %s",
+            (request.user_id,)
+        )
+        active = cursor.fetchone()
+        if not active:
+            # First time adoption: register this session as active
+            new_token = secrets.token_hex(24)
+            cursor.execute("""
+                INSERT INTO user_active_sessions (user_id, device_id, device_name, session_token)
+                VALUES (%s, %s, 'Mobile Device', %s)
+            """, (request.user_id, request.device_id, new_token))
+            conn.commit()
+            return {"valid": True, "session_token": new_token}
+
+        if active["device_id"] == request.device_id:
+            # Device matches! Update last_seen
+            cursor.execute("UPDATE user_active_sessions SET last_seen = CURRENT_TIMESTAMP WHERE user_id = %s", (request.user_id,))
+            conn.commit()
+            return {"valid": True}
+        else:
+            # Different device has logged in!
+            other_device = active.get("device_name") or "another device"
+            return {
+                "valid": False,
+                "reason": "concurrent_login",
+                "device_name": other_device,
+                "message": f"Your account was logged in from {other_device}."
+            }
+    except Exception as e:
+        return {"valid": True, "error": str(e)}
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+class LogoutSessionRequest(BaseModel):
+    user_id: int
+    device_id: Optional[str] = None
+
+@app.post("/api/user/logout-session")
+async def logout_session(request: LogoutSessionRequest):
+    """Clears the active session for this user on logout."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        if request.device_id:
+            cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s AND device_id = %s", (request.user_id, request.device_id))
+        else:
+            cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s", (request.user_id,))
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        return {"status": "error", "detail": str(e)}
     finally:
         if cursor: cursor.close()
         if conn: conn.close()

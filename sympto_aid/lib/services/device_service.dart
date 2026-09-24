@@ -1,5 +1,7 @@
 import 'dart:math';
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,8 +23,18 @@ class DeviceService {
     return deviceId;
   }
 
-  /// Returns a device label (e.g. "Mobile Device").
+  /// Returns a descriptive device label (e.g. "Web Browser (Chrome)", "Android Phone").
   static String getDeviceName() {
+    if (kIsWeb) {
+      return 'Web Browser (Chrome)';
+    }
+    try {
+      if (Platform.isAndroid) return 'Android Phone';
+      if (Platform.isIOS) return 'iPhone';
+      if (Platform.isWindows) return 'Windows PC';
+      if (Platform.isMacOS) return 'Mac';
+      if (Platform.isLinux) return 'Linux PC';
+    } catch (_) {}
     return 'Mobile Device';
   }
 }
