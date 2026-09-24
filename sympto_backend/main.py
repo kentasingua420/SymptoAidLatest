@@ -506,14 +506,21 @@ def ensure_offline_symptoms_table():
         if cursor: cursor.close()
         if conn: conn.close()
 
+async def _run_startup_checks():
+    try:
+        await asyncio.to_thread(ensure_user_activity_log_table)
+        await asyncio.to_thread(ensure_user_trusted_devices_table)
+        await asyncio.to_thread(ensure_user_active_sessions_table)
+        await asyncio.to_thread(ensure_admin_table)
+        await asyncio.to_thread(ensure_ai_token_usage_table)
+        await asyncio.to_thread(ensure_offline_symptoms_table)
+        print("[DB] Background schema verifications completed successfully.")
+    except Exception as e:
+        print(f"[DB WARN] Background schema verification issue: {e}")
+
 @app.on_event("startup")
 async def on_startup():
-    ensure_user_activity_log_table()
-    ensure_user_trusted_devices_table()
-    ensure_user_active_sessions_table()
-    ensure_admin_table()
-    ensure_ai_token_usage_table()
-    ensure_offline_symptoms_table()
+    asyncio.create_task(_run_startup_checks())
 
 # 4. Data Models
 class OfflineDraftRequest(BaseModel):
