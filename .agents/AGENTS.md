@@ -69,6 +69,13 @@
   3. Copy the compiled APK to the backend downloads folder:
      `Copy-Item -Path "sympto_aid\build\app\outputs\flutter-apk\app-release.apk" -Destination "sympto_backend\downloads\SymptoAid.apk" -Force`
   4. Commit & push `sympto_backend/downloads/SymptoAid.apk`, `pubspec.yaml`, and `constants.dart` to GitHub so Render automatically deploys the updated APK.
-- **Detailed Reference:** See `.agents/APK_DEPLOYMENT_GUIDE.md` for full troubleshooting steps.
+## Backend Fast Startup & Cloudflare / ISP Accessibility Rule
+
+**CRITICAL: Backend startup MUST take under 1 second. Never run heavy computation or blocking I/O at module import time.**
+
+- **The Issue & ISP Access:** Render runs behind Cloudflare's global edge network. When container startup takes too long (exceeding Render's port scan timeout), Cloudflare marks the backend origin as unhealthy or dead. Certain Philippine ISPs (PLDT, Converge, Globe) cache this failed route, causing `https://symptoaid.onrender.com/` to hang indefinitely unless users route through Cloudflare WARP/VPN.
+- **Rule 1: Pre-compiled ML Models:** In `ai_engine.py`, never train `RandomForestClassifier` or parse `dataset.csv` synchronously at import. Always use the pre-compiled `ml_model.joblib` binary, keep an instant lightweight fallback at line 1, and run any retraining strictly in a background daemon thread (`threading.Thread(..., daemon=True)`).
+- **Rule 2: Asynchronous Startup Hooks:** In `main.py`, never run synchronous database queries directly inside `@app.on_event("startup")`. Always delegate schema checks and database initialization to `asyncio.create_task(_run_startup_checks())` so Uvicorn binds port 10000 immediately (< 0.5s).
+- **Rule 3: Clean Dependencies:** Keep `requirements.txt` lean. Avoid importing deprecated or unused heavy packages (like legacy `google-generativeai`) to ensure rapid container building and dependency resolution.
 
 
