@@ -50,7 +50,24 @@ async def favicon():
         return FileResponse(favicon_path, media_type="image/png")
     raise HTTPException(status_code=404)
 
+@app.get("/", include_in_schema=False)
+@app.head("/", include_in_schema=False)
+async def root_index():
+    index_path = os.path.join("public_site", "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path, media_type="text/html")
+    return {"status": "ok", "app": "SymptoAid Backend"}
+
+@app.get("/healthz", include_in_schema=False)
+@app.head("/healthz", include_in_schema=False)
+@app.get("/health", include_in_schema=False)
+@app.head("/health", include_in_schema=False)
+async def healthz():
+    """Health check endpoint for cloud platforms and load balancers."""
+    return {"status": "ok", "healthy": True}
+
 @app.get("/api/ping")
+@app.head("/api/ping")
 async def ping():
     """Ultra-lightweight keep-alive endpoint for uptime monitors and app health checks."""
     return {"status": "ok", "message": "pong"}
@@ -457,65 +474,32 @@ def ensure_offline_symptoms_table():
             }
         ]
 
-        # Always ensure the 6 core baseline symptoms are present in the database (cannot be deleted)
-        for b in defaults:
-            cursor.execute("""
-                INSERT IGNORE INTO offline_symptoms 
-                (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
-            """, (
-                b["name"],
-                b["slug"],
-                json.dumps(b["keywords"]),
-                b["reply"],
-                b["tier"],
-                b["severity"],
-                json.dumps(b["otc"]),
-                json.dumps(b["eat"]),
-                json.dumps(b["avoid"]),
-                json.dumps(b["life"]),
-                json.dumps(b["questions"])
-            ))
-            # Sync Philippine OTC medication guidance to existing baseline entries
-            cursor.execute("""
-                UPDATE offline_symptoms 
-                SET otc_meds = %s 
-                WHERE slug = %s
-            """, (json.dumps(b["otc"]), b["slug"]))
-        conn.commit()
-        print("Ensured 6 core baseline offline symptoms are present and updated with Philippine OTC brands.")
+        cursor.execute("SELECT COUNT(*) AS cnt FROM offline_symptoms")
+        cnt_res = cursor.fetchone()
+        row_count = cnt_res.get("cnt", 0) if cnt_res else 0
 
-        # Ensure all existing rows have empty clarifying_questions, proper keywords and clean formatted reply
-        cursor.execute("UPDATE offline_symptoms SET clarifying_questions = '[]'")
-        conn.commit()
-
-        cursor.execute("SELECT id, symptom_name, slug, keywords, reply FROM offline_symptoms")
-        existing_rows = cursor.fetchall() or []
-        for row in existing_rows:
-            try:
-                row_kw = json.loads(row["keywords"]) if isinstance(row["keywords"], str) else (row["keywords"] or [])
-                kw_list = [k.lower().strip() for k in row_kw if isinstance(k, str) and k.strip()]
-                s_name = (row["symptom_name"] or "").lower().split('(')[0].strip()
-                s_slug = (row["slug"] or "").replace('_', ' ').strip()
-                changed = False
-                for essential in [s_name, s_slug]:
-                    if essential and essential not in kw_list:
-                        kw_list.insert(0, essential)
-                        changed = True
-                if 'paa' in s_name and 'paa' not in kw_list:
-                    kw_list.insert(0, 'paa')
-                    changed = True
-
-                # Sanitize reply to eliminate raw hashtags (#, ##, ###) and asterisk bullets
-                clean_rep = sanitize_clinical_reply(row.get("reply") or "")
-                reply_changed = clean_rep != row.get("reply")
-
-                if changed or reply_changed:
-                    cursor.execute("UPDATE offline_symptoms SET keywords = %s, reply = %s WHERE id = %s", 
-                                   (json.dumps(kw_list), clean_rep, row["id"]))
-            except Exception as kw_err:
-                print(f"Error repairing symptom {row.get('id')}: {kw_err}")
-        conn.commit()
+        # Only seed baseline if table is freshly created or missing core entries
+        if row_count < 6:
+            for b in defaults:
+                cursor.execute("""
+                    INSERT IGNORE INTO offline_symptoms 
+                    (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+                """, (
+                    b["name"],
+                    b["slug"],
+                    json.dumps(b["keywords"]),
+                    b["reply"],
+                    b["tier"],
+                    b["severity"],
+                    json.dumps(b["otc"]),
+                    json.dumps(b["eat"]),
+                    json.dumps(b["avoid"]),
+                    json.dumps(b["life"]),
+                    json.dumps(b["questions"])
+                ))
+            conn.commit()
+            print("Ensured 6 core baseline offline symptoms are present.")
     except mysql.connector.Error as error:
         print(f"Offline symptoms table setup failed: {error}")
     finally:
