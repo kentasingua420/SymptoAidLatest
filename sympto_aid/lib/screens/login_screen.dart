@@ -271,7 +271,7 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       }
     } catch (e) {
-      _showError('Cannot connect to server. Ensure the backend is running.');
+      _showError('Unable to connect to server. Please check your internet connection and try again.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

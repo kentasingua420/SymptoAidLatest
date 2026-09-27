@@ -74,14 +74,15 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 27
-APP_LATEST_VERSION_NAME = "1.2.6"
+APP_LATEST_VERSION_CODE = 28
+APP_LATEST_VERSION_NAME = "1.2.7"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Single active session enforcement with automatic remote logout.\n"
-    "• Redesigned Dashboard Bell & Logout card buttons with badge indicator.\n"
-    "• Enhanced device detection (Web Browser, Android, iOS, Windows PC).\n"
-    "• Security and performance improvements."
+    "• Dual AI Modes: Fast Mode (instant reply) and Deep Clinical (thorough reasoning).\n"
+    "• Faster, smoother message streaming typewriter animation.\n"
+    "• User-friendly connection and error notices.\n"
+    "• Hold-press descriptions for AI modes.\n"
+    "• Performance and stability enhancements."
 )
 
 @app.get("/api/app-version")
@@ -585,6 +586,7 @@ class SymptomRequest(BaseModel):
     history: list[str] = []
     language_preference: str = "Auto Detect"
     active_medication: Optional[str] = None
+    ai_mode: Optional[str] = "fast"
 
 class FeedbackRequest(BaseModel):
     log_id: int
@@ -2823,7 +2825,8 @@ async def check_symptoms(request: SymptomRequest):
             profile=profile,
             history_text=history_text,
             language_preference=request.language_preference,
-            active_medication=request.active_medication
+            active_medication=request.active_medication,
+            ai_mode=request.ai_mode or "fast"
         )
         if "_usage" in ai_data:
             record_ai_token_usage(ai_data["_usage"])

@@ -7,6 +7,7 @@ import threading
 from typing import Optional
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 from sklearn.ensemble import RandomForestClassifier
 import numpy as np
 import pandas as pd
@@ -210,7 +211,8 @@ async def call_gemini_analysis(
     profile: dict, 
     history_text: str, 
     language_preference: str,
-    active_medication: Optional[str] = None
+    active_medication: Optional[str] = None,
+    ai_mode: str = "fast"
 ) -> dict:
     # ML Prediction
     features = extract_symptom_features(symptoms_text)
@@ -305,7 +307,20 @@ async def call_gemini_analysis(
     }}
     """
     
-    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    models_to_try = ["gemini-2.5-flash"]
+
+    # Configure thinking budget: Fast Mode (0 = instant response), Deep Mode (1024 = thorough clinical reasoning)
+    if ai_mode == "deep":
+        gen_config = types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(thinking_budget=1024),
+            response_mime_type="application/json"
+        )
+    else:
+        gen_config = types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
+            response_mime_type="application/json"
+        )
+
     response = None
     last_error = None
     chosen_key_index = None
@@ -325,7 +340,8 @@ async def call_gemini_analysis(
                 try:
                     response = await api_client.aio.models.generate_content(
                         model=model_name,
-                        contents=prompt
+                        contents=prompt,
+                        config=gen_config
                     )
                     break  
                 except Exception as e:

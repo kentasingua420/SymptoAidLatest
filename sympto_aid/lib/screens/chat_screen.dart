@@ -39,6 +39,8 @@ class _ChatScreenState extends State<ChatScreen> {
   String _selectedLanguage = 'Auto Detect';
   final List<String> _languages = ['Auto Detect', 'English', 'Tagalog', 'Bisaya', 'Taglish (Tagalog & English)', 'EngBis (English & Bisaya)'];
 
+  String _aiMode = 'fast'; // 'fast' = Fast Mode (2-4s), 'deep' = Deep Clinical Mode (thorough reasoning)
+
   bool _isOffline = false;
 
   int _dailyLimit = 15;
@@ -56,6 +58,24 @@ class _ChatScreenState extends State<ChatScreen> {
     _initConnectivity();
     _fetchDailyUsage();
     _initSpeech();
+    _loadAiModePreference();
+  }
+
+  Future<void> _loadAiModePreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() {
+        _aiMode = prefs.getString('sympto_ai_mode') ?? 'fast';
+      });
+    }
+  }
+
+  Future<void> _setAiMode(String mode) async {
+    setState(() {
+      _aiMode = mode;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('sympto_ai_mode', mode);
   }
 
   @override
@@ -698,6 +718,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'history': pastSymptoms,
           'language_preference': _selectedLanguage,
           'active_medication': activeMedicationContext,
+          'ai_mode': _aiMode,
         }),
       ).timeout(const Duration(seconds: 60));
 
@@ -753,7 +774,7 @@ class _ChatScreenState extends State<ChatScreen> {
           setState(() {
             aiMessage.text = currentText;
           });
-          await Future.delayed(const Duration(milliseconds: 22));
+          await Future.delayed(const Duration(milliseconds: 10));
         }
 
         if (mounted && !_isCancelled && requestId == _activeRequestId) {
@@ -814,7 +835,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (requestId == _activeRequestId && !_isCancelled && mounted) {
         setState(() {
-          aiMessage.text = 'Connection error. Ensure your backend is running.';
+          aiMessage.text = 'Unable to connect. Please check your internet connection and try again.';
         });
       }
     } finally {
@@ -866,7 +887,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showErrorBubble() {
     if (!mounted) return;
-    setState(() => _messages.insert(0, ChatMessage(text: "Connection error. Ensure your backend is running.", isUser: false, timestamp: DateTime.now())));
+    setState(() => _messages.insert(0, ChatMessage(text: "Unable to connect. Please check your internet connection and try again.", isUser: false, timestamp: DateTime.now())));
   }
 
   Future<void> _submitFeedback(ChatMessage message, int rating, {String comment = ''}) async {
@@ -1403,9 +1424,26 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0052CC))),
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _aiMode == 'deep' ? const Color(0xFF7C3AED) : const Color(0xFF0052CC),
+                    ),
+                  ),
                   const SizedBox(width: 12),
-                  Text('Analyzing your symptoms…', style: TextStyle(color: Colors.grey.shade600, fontSize: 13, fontStyle: FontStyle.italic))
+                  Text(
+                    _aiMode == 'deep'
+                        ? 'Deep thinking…'
+                        : 'Analyzing your symptoms…',
+                    style: TextStyle(
+                      color: _aiMode == 'deep' ? const Color(0xFF7C3AED) : Colors.grey.shade600,
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: _aiMode == 'deep' ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  )
                 ],
               )
             ),
@@ -1466,6 +1504,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (!_isOffline) _buildAiModeSelector(),
                   _buildSuggestionBar(),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
@@ -1568,6 +1607,141 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+      ),
+    );
+  }
+
+  Widget _buildAiModeSelector() {
+    final isFast = _aiMode == 'fast';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFBFD),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.8),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Tooltip(
+                  message: 'Fast Mode: Instant replies for common symptoms and quick health questions.',
+                  triggerMode: TooltipTriggerMode.longPress,
+                  preferBelow: false,
+                  child: GestureDetector(
+                    onTap: () => _setAiMode('fast'),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isFast ? const Color(0xFF0052CC) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: isFast
+                            ? [
+                                BoxShadow(
+                                  color: const Color(0xFF0052CC).withOpacity(0.2),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                )
+                              ]
+                            : [],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 13,
+                            color: isFast ? Colors.white : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Fast',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isFast ? Colors.white : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: 'Deep Clinical: Thorough medical reasoning, history checks, and drug safety analysis.',
+                  triggerMode: TooltipTriggerMode.longPress,
+                  preferBelow: false,
+                  child: GestureDetector(
+                    onTap: () => _setAiMode('deep'),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: !isFast ? const Color(0xFF7C3AED) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: !isFast
+                            ? [
+                                BoxShadow(
+                                  color: const Color(0xFF7C3AED).withOpacity(0.2),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                )
+                              ]
+                            : [],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.psychology_rounded,
+                            size: 13,
+                            color: !isFast ? Colors.white : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Deep Clinical',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: !isFast ? Colors.white : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          Tooltip(
+            message: isFast
+                ? 'Fast Mode: Instant replies for common symptoms and quick health questions.'
+                : 'Deep Clinical: Thorough medical reasoning, history checks, and drug safety analysis.',
+            triggerMode: TooltipTriggerMode.tap,
+            preferBelow: false,
+            child: Text(
+              isFast ? '⚡ Fast Reply' : '🧠 Deep Thinking',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: isFast ? const Color(0xFF1D4ED8) : const Color(0xFF7C3AED),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
