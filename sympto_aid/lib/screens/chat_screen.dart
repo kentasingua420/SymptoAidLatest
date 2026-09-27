@@ -43,9 +43,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _isOffline = false;
 
-  int _dailyLimit = 15;
+  int _dailyLimit = 20;
   int _usedToday = 0;
-  int _remainingToday = 15;
+  int _remainingToday = 20;
   int _usagePercentage = 100;
   bool _isUsageBannerCollapsed = false;
 
@@ -422,9 +422,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final savedDate = prefs.getString('daily_usage_date_$userId');
     if (savedDate == todayStr && mounted) {
       setState(() {
-        _dailyLimit = prefs.getInt('daily_usage_limit_$userId') ?? 15;
+        _dailyLimit = prefs.getInt('daily_usage_limit_$userId') ?? 20;
         _usedToday = prefs.getInt('daily_usage_used_$userId') ?? 0;
-        _remainingToday = prefs.getInt('daily_usage_remaining_$userId') ?? 15;
+        _remainingToday = prefs.getInt('daily_usage_remaining_$userId') ?? 20;
         _usagePercentage = prefs.getInt('daily_usage_pct_$userId') ?? 100;
       });
     }
@@ -456,16 +456,17 @@ class _ChatScreenState extends State<ChatScreen> {
     if (userId == 0) return;
 
     try {
+      final int tzOffsetMinutes = DateTime.now().timeZoneOffset.inMinutes;
       final res = await http.get(
-        Uri.parse('$backendUrl/api/user/daily-usage?user_id=$userId'),
+        Uri.parse('$backendUrl/api/user/daily-usage?user_id=$userId&tz_offset_minutes=$tzOffsetMinutes'),
       ).timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final dynamic rawData = jsonDecode(res.body);
         if (mounted && rawData is Map) {
-          final int limit = (rawData['daily_limit'] as num?)?.toInt() ?? 30;
+          final int limit = (rawData['daily_limit'] as num?)?.toInt() ?? 20;
           final int used = (rawData['used_today'] as num?)?.toInt() ?? 0;
-          final int remaining = (rawData['remaining'] as num?)?.toInt() ?? 30;
+          final int remaining = (rawData['remaining'] as num?)?.toInt() ?? 20;
           final int pct = (rawData['percentage'] as num?)?.toInt() ?? 100;
           setState(() {
             _dailyLimit = limit;
@@ -719,6 +720,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'language_preference': _selectedLanguage,
           'active_medication': activeMedicationContext,
           'ai_mode': _aiMode,
+          'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
         }),
       ).timeout(const Duration(seconds: 60));
 
@@ -732,9 +734,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
         if (data['usage'] != null && data['usage'] is Map) {
           final dynamic u = data['usage'];
-          final int limit = (u['daily_limit'] as num?)?.toInt() ?? 30;
+          final int limit = (u['daily_limit'] as num?)?.toInt() ?? 20;
           final int used = (u['used_today'] as num?)?.toInt() ?? 0;
-          final int remaining = (u['remaining'] as num?)?.toInt() ?? 30;
+          final int remaining = (u['remaining'] as num?)?.toInt() ?? 20;
           final int pct = (u['percentage'] as num?)?.toInt() ?? 100;
           setState(() {
             _dailyLimit = limit;

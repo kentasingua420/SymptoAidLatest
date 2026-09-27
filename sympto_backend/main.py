@@ -74,14 +74,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 28
-APP_LATEST_VERSION_NAME = "1.2.7"
+APP_LATEST_VERSION_CODE = 29
+APP_LATEST_VERSION_NAME = "1.2.8"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Dual AI Modes: Fast Mode (instant reply) and Deep Clinical (thorough reasoning).\n"
-    "• Faster, smoother message streaming typewriter animation.\n"
-    "• User-friendly connection and error notices.\n"
-    "• Hold-press descriptions for AI modes.\n"
+    "• Increased daily symptom check quota to 20 checks/day.\n"
+    "• Midnight reset: Limit now resets at exactly 12:00 AM in user's local timezone worldwide.\n"
+    "• Dual AI Modes (⚡ Fast & 🧠 Deep Clinical) optimizations.\n"
     "• Performance and stability enhancements."
 )
 
@@ -587,6 +586,7 @@ class SymptomRequest(BaseModel):
     language_preference: str = "Auto Detect"
     active_medication: Optional[str] = None
     ai_mode: Optional[str] = "fast"
+    tz_offset_minutes: Optional[int] = 480
 
 class FeedbackRequest(BaseModel):
     log_id: int
@@ -2709,16 +2709,25 @@ async def delete_prescription(prescription_id: int):
 
 # --- USER DAILY AI USAGE ENDPOINT ---
 @app.get("/api/user/daily-usage")
-async def get_user_daily_usage(user_id: int):
-    """Retrieve today's AI symptom check usage and remaining quota for a user (15/day limit)."""
-    daily_limit = 15
+async def get_user_daily_usage(user_id: int, tz_offset_minutes: int = 480):
+    """Retrieve today's AI symptom check usage and remaining quota for a user (20/day limit, resets at 12:00 AM local time)."""
+    daily_limit = 20
     used_today = 0
     try:
+        try:
+            offset_min = int(tz_offset_minutes)
+            if offset_min < -720 or offset_min > 840:
+                offset_min = 480
+        except Exception:
+            offset_min = 480
+
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT COUNT(*) as count FROM user_activity_logs 
-            WHERE user_id = %s AND activity = 'SYMPTOM_CHECK' AND DATE(created_at) = CURRENT_DATE()
+            WHERE user_id = %s 
+              AND activity = 'SYMPTOM_CHECK' 
+              AND DATE(TIMESTAMPADD(MINUTE, {offset_min}, created_at)) = DATE(TIMESTAMPADD(MINUTE, {offset_min}, UTC_TIMESTAMP()))
         """, (user_id,))
         row = cursor.fetchone()
         if row:
@@ -2741,15 +2750,24 @@ async def get_user_daily_usage(user_id: int):
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # 0. Check Daily 15-Check Limit Per User
-    daily_limit = 15
+    # 0. Check Daily 20-Check Limit Per User
+    daily_limit = 20
     used_today = 0
     try:
+        try:
+            offset_min = int(request.tz_offset_minutes) if request.tz_offset_minutes is not None else 480
+            if offset_min < -720 or offset_min > 840:
+                offset_min = 480
+        except Exception:
+            offset_min = 480
+
         conn_limit = get_db_connection()
         cursor_limit = conn_limit.cursor(dictionary=True)
-        cursor_limit.execute("""
+        cursor_limit.execute(f"""
             SELECT COUNT(*) as count FROM user_activity_logs 
-            WHERE user_id = %s AND activity = 'SYMPTOM_CHECK' AND DATE(created_at) = CURRENT_DATE()
+            WHERE user_id = %s 
+              AND activity = 'SYMPTOM_CHECK' 
+              AND DATE(TIMESTAMPADD(MINUTE, {offset_min}, created_at)) = DATE(TIMESTAMPADD(MINUTE, {offset_min}, UTC_TIMESTAMP()))
         """, (request.user_id,))
         limit_row = cursor_limit.fetchone()
         if limit_row:
