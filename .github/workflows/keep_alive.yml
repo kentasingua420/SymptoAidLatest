@@ -1,0 +1,15 @@
+name: SymptoAid Keep Alive
+
+on:
+  schedule:
+    # Runs every 5 minutes 24/7
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping SymptoAid Backend
+        run: |
+          curl -s -m 15 "https://symptoaid.onrender.com/api/ping" || true
