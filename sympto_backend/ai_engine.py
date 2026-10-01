@@ -206,14 +206,883 @@ def detect_user_language(text: str) -> str:
 
     return "English"
 
+def check_social_greeting_or_gratitude(text: str, user_name: str = "") -> tuple[bool, str, str]:
+    """
+    Returns (is_social, category, response_text).
+    category is 'greeting', 'gratitude', or 'closure'.
+    """
+    if not text:
+        return False, "", ""
+    t = text.strip().lower()
+
+    # Symptom triggers in English, Tagalog, and Bisaya.
+    # If the user says "hello, my stomach hurts", it is NOT a pure greeting.
+    symptom_triggers = [
+        # English
+        "pain", "hurt", "hurts", "hurting", "sore", "ache", "aching", "fever", "feverish",
+        "cough", "coughing", "cold", "colds", "headache", "migraine", "dizzy", "dizziness",
+        "vertigo", "spinning", "vomit", "vomiting", "nausea", "nauseous", "stomach", "tummy",
+        "belly", "diarrhea", "throat", "phlegm", "mucus", "congestion", "sneezing", "chest",
+        "breath", "breathing", "rash", "itch", "itching", "swelling", "swollen", "fatigue",
+        "tired", "weakness", "chills", "cramp", "cramps", "burn", "burning", "bleed", "bleeding",
+        "infection", "allergy", "allergic", "sick", "ill", "sprain", "wound",
+        # Tagalog
+        "masakit", "sumasakit", "kumikirot", "kirot", "hapdi", "mahapdi", "lagnat", "nilalagnat",
+        "mainit", "ubo", "inuubo", "sipon", "sinisipon", "plema", "hilo", "nahihilo", "tiyan",
+        "sikmura", "sinisikmura", "kalamnan", "kasukasuan", "nagtatae", "tatae", "suka", "nagsusuka",
+        "naduduwal", "duwal", "lalamunan", "ngipin", "leeg", "likod", "ulo", "dibdib", "kati",
+        "nangangati", "pamamaga", "namamaga", "pantal", "singaw", "hingal", "hapo",
+        # Bisaya
+        "sakit", "labad", "hilanat", "hilantan", "giubo", "sip-on", "kalipong", "lipong",
+        "kasukaon", "kalibanga", "tiil", "liog", "bukobuko", "hawak", "panuhot", "hangak"
+    ]
+    for sym in symptom_triggers:
+        if re.search(r'\b' + re.escape(sym) + r'\b', t):
+            return False, "", ""
+
+    clean = re.sub(r'[^a-zA-Z\s]', '', t).strip()
+    words = clean.split()
+
+    # 1. Greetings
+    greetings = {
+        "hello", "hi", "hey", "kamusta", "kumusta", "musta", "magandang umaga",
+        "magandang araw", "magandang hapon", "magandang gabi", "good morning",
+        "good afternoon", "good evening", "good day", "greetings", "yo", "yow", "yoo", "yooo", "sup",
+        "wassup", "whats up", "what's up", "hello po", "hi po", "kamusta po", "kumusta po", "hello doc", "hi doc",
+        "how are you", "how are you doing", "hello assistant", "good day po", "hola"
+    }
+    if clean in greetings or t in greetings or (len(words) <= 3 and any(w in ["hello", "hi", "hey", "kamusta", "kumusta"] for w in words)):
+        name_str = f", {user_name}" if user_name and user_name.lower() not in ["unknown", "user"] else ""
+        reply = (
+            f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
+            "How are you feeling today? Please let me know any symptoms or health concerns you are experiencing."
+        )
+        return True, "greeting", reply
+
+    # 2. Gratitude
+    gratitude = {
+        "thank you", "thanks", "salamat", "salamat po", "thank you po", "thanks po",
+        "maraming salamat", "maraming salamat po", "daghang salamat", "thank you so much",
+        "thanks a lot", "ty", "salamat doc", "thank you doc"
+    }
+    if clean in gratitude or (len(words) <= 4 and any(w in ["thanks", "thank", "salamat"] for w in words)):
+        reply = (
+            "You're very welcome! Please take good care of yourself, get plenty of rest, "
+            "and stay well hydrated. If your symptoms change or worsen, feel free to reach out anytime or consult a doctor."
+        )
+        return True, "gratitude", reply
+
+    # 3. Closure
+    closure = {"bye", "goodbye", "paalam", "bye bye", "see you", "ingat", "take care"}
+    if clean in closure:
+        reply = (
+            "Take care and stay safe! If you need any more health guidance or symptom checks, "
+            "SymptoAid is always here for you."
+        )
+        return True, "closure", reply
+
+    return False, "", ""
+
+def _generate_default_intake_questions(symptoms_text: str, predicted_disease: str = "") -> list:
+    """Generates 2 to 3 clinically targeted intake questions tailored to the root causes of the specific symptom."""
+    t = (symptoms_text + " " + (predicted_disease or "")).lower()
+
+    is_digestive = bool(re.search(r'\b(vomit|vomiting|suka|nagsusuka|lbm|diarrhea|kalibanga|nagtatae|tatae|nausea|sikmura|sinisikmura|stomach|tiyan|acid|heartburn|bloated|food poison)\b', t))
+    is_foot_leg = bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|walk|walking|standing|lakad|sore foot)\b', t))
+    is_back_neck = bool(re.search(r'\b(back|likod|bukobuko|neck|leeg|liog|shoulder|balikat|sprain|muscle|kalamnan|stiff)\b', t))
+    is_headache = bool(re.search(r'\b(headache|migraine|ulo|labad|head pain|head hurts)\b', t))
+    is_fever = bool(re.search(r'\b(fever|lagnat|hilanat|hilantan|mainit|chills|giniginaw)\b', t))
+    is_cough = bool(re.search(r'\b(cough|ubo|inuubo|plema|phlegm|cold|colds|sipon)\b', t))
+    is_throat = bool(re.search(r'\b(throat|lalamunan|swallow|lunok|tonsil|tonsils|tonsillitis|namamaos|husky voice|sore throat)\b', t))
+    is_chest = bool(re.search(r'\b(chest|dibdib|heart|palpitation|palpitations|tightness|tibok|paninikip|shortness of breath|hingal)\b', t))
+    is_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|pangingilo|ngilo|gums|bagang|wisdom)\b', t))
+    is_eye = bool(re.search(r'\b(eye|eyes|mata|sore eyes|red eye|paningin|mutang|glare|nagluluha|blurry vision)\b', t))
+    is_ear = bool(re.search(r'\b(ear|ears|tainga|tenga|dalunggan|earache|tulak|swimmer|ear pain|pungot)\b', t))
+    is_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|mahapdi ang ihi|hapdi umihi|uti|pantog|balasbas)\b', t))
+    is_menstrual = bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t))
+    is_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b', t))
+    is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
+
+    # 1. Digestive / Vomit / LBM / Diarrhea
+    if is_digestive:
+        return [
+            {
+                "id": 1,
+                "question_text": "What food or drinks did you consume recently before this started?",
+                "type": "multiple_choice",
+                "options": ["Street food or outdoor dining", "Seafood, poultry, or dairy", "Leftover or unusual meal", "Home-cooked / standard meal"]
+            },
+            {
+                "id": 2,
+                "question_text": "Are you able to keep water or fluids down without vomiting?",
+                "type": "multiple_choice",
+                "options": ["Yes, able to drink water/liquids", "Hard to keep liquids down", "Feeling very weak or dehydrated"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your stomach cramping or discomfort from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 2. Foot / Leg / Knee / Ankle / Walking pain
+    elif is_foot_leg:
+        return [
+            {
+                "id": 1,
+                "question_text": "Do you walk, run, or stand for long hours every day?",
+                "type": "multiple_choice",
+                "options": ["Stand/walk a lot for work or school", "Did intense running or exercise", "Wore tight or unsupportive shoes", "Mostly sitting / sedentary"]
+            },
+            {
+                "id": 2,
+                "question_text": "Did you twist, bump, or injure your foot or ankle recently?",
+                "type": "multiple_choice",
+                "options": ["No injury, pain started on its own", "Twisted or sprained ankle/foot", "Direct hit or bumped into something"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your foot/leg pain when walking from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 3. Back / Neck / Shoulder / Muscle strain
+    elif is_back_neck:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did you lift heavy objects, sit for long hours, or sleep awkwardly?",
+                "type": "multiple_choice",
+                "options": ["Heavy lifting or physical labor", "Prolonged desk sitting / computer work", "Awkward sleeping posture / stiff neck", "No obvious physical strain"]
+            },
+            {
+                "id": 2,
+                "question_text": "Does the pain radiate down your legs/arms or cause numbness?",
+                "type": "multiple_choice",
+                "options": ["Localized to back/neck only", "Radiates down leg or buttocks", "With numbness or tingling sensation"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your back or muscle pain from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 4. Headache / Migraine
+    elif is_headache:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did you experience lack of sleep, high stress, or prolonged screen time?",
+                "type": "multiple_choice",
+                "options": ["Lack of sleep or fatigue", "Prolonged phone or monitor screen time", "Skipped meals or dehydration", "High stress or anxiety"]
+            },
+            {
+                "id": 2,
+                "question_text": "Where is the head pain located and does it throb?",
+                "type": "multiple_choice",
+                "options": ["One side of head (throbbing)", "Tight band across forehead/temples", "Behind the eyes or base of neck"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your headache pain from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 5. Fever / Chills
+    elif is_fever:
+        return [
+            {
+                "id": 1,
+                "question_text": "Have you been exposed to floodwaters or frequent mosquito bites recently?",
+                "type": "multiple_choice",
+                "options": ["Frequent mosquito exposure (Dengue risk)", "Waded in floodwaters (Leptospirosis risk)", "Contact with someone who has flu/cough", "None of these / mostly indoors"]
+            },
+            {
+                "id": 2,
+                "question_text": "How many days have you had this fever?",
+                "type": "multiple_choice",
+                "options": ["Just started today (< 24 hours)", "1 to 2 days", "3 or more days"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your fever intensity or body chills from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 6. Cough / Colds
+    elif is_cough:
+        return [
+            {
+                "id": 1,
+                "question_text": "Is your cough dry, or does it produce phlegm / mucus?",
+                "type": "multiple_choice",
+                "options": ["Dry cough (walang plema)", "Wet cough with clear/white phlegm", "Wet cough with thick yellow/green phlegm", "With fever or shortness of breath"]
+            },
+            {
+                "id": 2,
+                "question_text": "Have you been exposed to dust, smoke, sudden cold rain, or flu?",
+                "type": "multiple_choice",
+                "options": ["Cold rain or sudden weather change", "Dust, pollution, or cigarette smoke", "Contact with someone with flu/cough", "None of these"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate the cough severity or chest discomfort from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 7. Sore Throat / Tonsillitis / Difficulty Swallowing
+    elif is_throat:
+        return [
+            {
+                "id": 1,
+                "question_text": "Does it hurt when swallowing, and do you see white spots in your throat?",
+                "type": "multiple_choice",
+                "options": ["Painful when swallowing food/drinks", "Scratchy dry throat from colds/aircon", "Swollen tonsils with white spots", "Hoarse or lost voice"]
+            },
+            {
+                "id": 2,
+                "question_text": "Did this start after cold drinks, shouting, or being near someone sick?",
+                "type": "multiple_choice",
+                "options": ["Drank iced drinks or cold water", "Exposed to someone with flu/colds", "Started after shouting / vocal strain", "No obvious trigger"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your throat pain or difficulty swallowing from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 8. Chest Discomfort / Heart Palpitations
+    elif is_chest:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did the chest discomfort start during physical exertion, heavy meals, or at rest?",
+                "type": "multiple_choice",
+                "options": ["Started during physical activity/walking", "After a heavy, fatty, or spicy meal (Acid)", "At rest, with fast pounding heartbeat", "Triggered by stress, coffee, or panic"]
+            },
+            {
+                "id": 2,
+                "question_text": "Does the pain radiate to your left arm, jaw, neck, or back?",
+                "type": "multiple_choice",
+                "options": ["Radiates to arm, jaw, or back (Seek ER)", "Sharp pain when taking a deep breath", "Feels like burning/acid in center of chest", "No radiation, just muscle soreness"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your chest discomfort or pressure from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 9. Toothache / Dental / Swollen Gums
+    elif is_tooth:
+        return [
+            {
+                "id": 1,
+                "question_text": "What triggers your tooth pain, and do you have a visible cavity or hole?",
+                "type": "multiple_choice",
+                "options": ["Triggered by hot, cold, or sweet drinks", "Sharp throbbing when chewing/biting", "Visible dark cavity or broken tooth", "Wisdom tooth area swelling at the back"]
+            },
+            {
+                "id": 2,
+                "question_text": "Is there noticeable swelling on your gums, jaw, or cheek?",
+                "type": "multiple_choice",
+                "options": ["Yes, swollen or bleeding gums", "Swollen cheek or face (Urgent)", "No swelling, pain inside tooth only"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your toothache pain from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 10. Eye Pain / Redness / Irritation / Sore Eyes
+    elif is_eye:
+        return [
+            {
+                "id": 1,
+                "question_text": "Do you have crusty/sticky eye discharge, redness, or a gritty feeling?",
+                "type": "multiple_choice",
+                "options": ["Woke up with sticky/crusty eyelids", "Feels like sand or dirt in the eye", "Red, itchy, and watery (Allergy)", "Eye strain after hours of screen use"]
+            },
+            {
+                "id": 2,
+                "question_text": "Are you experiencing blurred vision, light sensitivity, or pain moving your eye?",
+                "type": "multiple_choice",
+                "options": ["Sensitive to light or blurry vision", "Pain when moving eyes", "Normal vision, just red/irritated"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your eye discomfort from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 11. Ear Pain / Earache / Discharge
+    elif is_ear:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did this start after swimming, cleaning with cotton buds, or a recent cold?",
+                "type": "multiple_choice",
+                "options": ["After swimming or water trapped in ear", "Poked with cotton buds / ear cleaner", "Following a recent cold or runny nose", "Felt sudden popping or ear pressure"]
+            },
+            {
+                "id": 2,
+                "question_text": "Do you have fluid draining from the ear, throbbing pain, or muffled hearing?",
+                "type": "multiple_choice",
+                "options": ["Fluid or pus draining from ear", "Muffled hearing / feeling blocked", "Sharp throbbing pain inside ear", "Itchy outer ear canal"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your ear pain from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 12. Urinary / Burning Urination / UTI
+    elif is_urinary:
+        return [
+            {
+                "id": 1,
+                "question_text": "Do you feel burning/pain when peeing, or an urge to pee frequently?",
+                "type": "multiple_choice",
+                "options": ["Sharp burning sensation when peeing", "Frequent urge with only little urine", "Cloudy or strong-smelling urine", "Urine looks pink or red (Blood in urine)"]
+            },
+            {
+                "id": 2,
+                "question_text": "Do you have lower stomach pressure, lower back pain, or fever?",
+                "type": "multiple_choice",
+                "options": ["Lower stomach / pelvic ache (puson)", "Lower back or flank pain with fever", "No other symptoms, just stinging urine"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate the burning or discomfort when urinating from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 13. Menstrual Cramps / Dysmenorrhea
+    elif is_menstrual:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did your period just start, or is it expected within the next few days?",
+                "type": "multiple_choice",
+                "options": ["Started today or yesterday (Heavy flow)", "Expected in 1-3 days (PMS cramps)", "Mid-cycle / unexpected spotting"]
+            },
+            {
+                "id": 2,
+                "question_text": "Are the cramps accompanied by lower back pain, nausea, or diarrhea?",
+                "type": "multiple_choice",
+                "options": ["Severe cramping radiating to lower back", "With nausea, vomiting, or loose stools", "Tender breasts and bloated abdomen", "Manageable mild lower belly cramps"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your menstrual cramps from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 14. Dizziness / Vertigo
+    elif is_dizzy:
+        return [
+            {
+                "id": 1,
+                "question_text": "Does the dizziness feel like the room is spinning or lightheadedness?",
+                "type": "multiple_choice",
+                "options": ["Room is spinning around you (vertigo)", "Feeling faint or lightheaded", "Dizzy only when standing up abruptly"]
+            },
+            {
+                "id": 2,
+                "question_text": "Are you also experiencing nausea, cold sweats, or dehydration?",
+                "type": "multiple_choice",
+                "options": ["Yes, with nausea or cold sweat", "Feeling dehydrated / lack of water", "No other symptoms, just unsteady"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate your dizziness severity from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 15. Rash / Skin Allergy / Itch
+    elif is_rash:
+        return [
+            {
+                "id": 1,
+                "question_text": "Did you recently eat seafood/nuts, touch new soaps, or get insect bites?",
+                "type": "multiple_choice",
+                "options": ["Ate seafood, eggs, or nuts", "Used new soap, perfume, or detergent", "Insect bite or outdoor plant exposure", "Started a new medication"]
+            },
+            {
+                "id": 2,
+                "question_text": "Is the rash spreading, or do you have any facial or lip swelling?",
+                "type": "multiple_choice",
+                "options": ["Mild localized itch or bumps", "Spreading across arms/legs/body", "With lip, eye, or throat swelling (Urgent)"]
+            },
+            {
+                "id": 3,
+                "question_text": "Rate the itching or burning sensation from 1 to 10",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 16. General fallback
+    return [
+        {
+            "id": 1,
+            "question_text": "How long have you been experiencing this discomfort?",
+            "type": "multiple_choice",
+            "options": ["Just started today", "1 to 2 days", "3 or more days"]
+        },
+        {
+            "id": 2,
+            "question_text": "Rate the severity or discomfort from 1 to 10",
+            "type": "slider",
+            "min": 1,
+            "max": 10
+        },
+        {
+            "id": 3,
+            "question_text": "Do you have any fever, chills, or difficulty breathing?",
+            "type": "yes_no"
+        }
+    ]
+
+def _sanitize_clarifying_questions(questions: list, symptoms_text: str = "", predicted_disease: str = "") -> list:
+    """Ensures clarifying questions match the exact Quick Reply schema required by Flutter."""
+    sanitized = []
+    for idx, q in enumerate(questions, start=1):
+        if not isinstance(q, dict):
+            continue
+
+        raw_id = q.get("id")
+        try:
+            q_id = int(raw_id) if raw_id is not None else idx
+        except (ValueError, TypeError):
+            q_id = idx
+
+        q_text = str(q.get("question_text") or q.get("question") or f"Question {idx}").strip()
+        if not q_text:
+            continue
+
+        q_type = str(q.get("type") or "multiple_choice").lower().strip()
+        if "slider" in q_type or "scale" in q_type:
+            q_type = "slider"
+        elif "yes" in q_type or "boolean" in q_type or "binary" in q_type:
+            q_type = "yes_no"
+        else:
+            q_type = "multiple_choice"
+
+        entry = {
+            "id": q_id,
+            "question_text": q_text,
+            "type": q_type,
+        }
+
+        if q_type == "slider":
+            entry["min"] = int(q.get("min", 1))
+            entry["max"] = int(q.get("max", 10))
+        elif q_type == "yes_no":
+            raw_opts = q.get("options")
+            if isinstance(raw_opts, list) and raw_opts:
+                entry["options"] = [str(o) for o in raw_opts]
+            else:
+                entry["options"] = ["Yes", "No"]
+        else:  # multiple_choice
+            raw_opts = q.get("options")
+            if isinstance(raw_opts, list) and len(raw_opts) >= 2:
+                entry["options"] = [str(o) for o in raw_opts]
+            else:
+                entry["options"] = ["Just started (< 1 day)", "1 to 2 days", "3 or more days"]
+
+        sanitized.append(entry)
+
+    if len(sanitized) < 2:
+        return _generate_default_intake_questions(symptoms_text, predicted_disease)
+
+    return sanitized[:3]
+
+def is_answering_clarifying_questions(
+    symptoms_text: str, 
+    chat_history: Optional[list] = None, 
+    is_explicit_turn_2: Optional[bool] = None,
+    skip_questions: Optional[bool] = False
+) -> bool:
+    """Detects whether the patient's message is answering clarifying questions (Turn 2)."""
+    # 0. If user specifically requested to skip questions, immediately treat as Turn 2 (Final advice)
+    if skip_questions:
+        return True
+
+    text = (symptoms_text or "").strip()
+    text_lower = text.lower()
+
+    # 1. Quick reply format check: contains "?:" or "? :" (the exact pattern produced by Quick Reply buttons in SymptoAid)
+    if "?:" in text or "? :" in text:
+        return True
+
+    # Check if there are multiple lines where lines resemble Q&A (e.g. "Question: Answer")
+    lines = [line.strip() for line in text.split('\n') if line.strip()]
+    colon_lines = [l for l in lines if ':' in l and len(l.split(':', 1)[1].strip()) > 0]
+    if len(colon_lines) >= 2:
+        return True
+
+    # Check if single line is "Question: Answer" format
+    if len(lines) == 1 and ':' in lines[0]:
+        parts = lines[0].split(':', 1)
+        if any(w in parts[0].lower() for w in ['how long', 'rate', 'pain', 'fever', 'experience', 'severity', 'did you', 'what did', 'food', 'walk', '?']):
+            return True
+
+    # 2. Check if message starts with an explicit symptom complaint -> Turn 1 (initial intake)
+    symptom_starter_prefixes = [
+        "i have", "i feel", "i am experiencing", "im feeling", "i am having",
+        "masakit", "sumasakit", "mayroon akong", "meron akong", "nakakaramdam",
+        "naninikip", "sinisikmura", "nahihilo", "hilo ako", "inuubo", "sinisipon",
+        "nilalagnat", "my head", "my throat", "my chest", "my stomach", "my tooth",
+        "my feet", "my foot", "my leg", "my ear", "my eye", "my back", "my neck"
+    ]
+    if any(text_lower.startswith(p) for p in symptom_starter_prefixes):
+        return False
+
+    # Check for direct symptom words (e.g. toothache, tooth hurts, toothurt, fever, headache, etc.)
+    new_symptom_keywords = [
+        "tooth", "teeth", "ngipin", "ngipon", "toothache", "headache", "migraine", "ulo",
+        "fever", "lagnat", "hilanat", "cough", "ubo", "colds", "sipon", "vomit", "suka",
+        "lbm", "diarrhea", "tatae", "stomach", "tiyan", "sikmura", "foot", "feet",
+        "paa", "leg", "binti", "back", "likod", "neck", "leeg", "throat", "lalamunan",
+        "chest", "dibdib", "ear", "tenga", "eye", "mata", "rash", "kati",
+        "dizzy", "hilo", "nausea", "hurt", "hurts", "pain", "swollen"
+    ]
+    if any(re.search(rf'\b{re.escape(kw)}\b', text_lower) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in text_lower:
+        return False
+
+    # 3. Explicit flag passed by Flutter client if known
+    if is_explicit_turn_2 is not None:
+        return bool(is_explicit_turn_2)
+
+    # 4. Survey / Questionnaire patterns (e.g. scale of 1 to 10, pain ratings, duration phrases)
+    survey_patterns = [
+        "scale of 1 to 10", "1 to 10", "pain scale", "/10",
+        "less than an hour", "more than 3 days", "3 or more days", "1-2 days", "1 to 2 days", "just started",
+        "started today", "since yesterday", "days ago", "hours ago"
+    ]
+    if any(p in text_lower for p in survey_patterns):
+        return True
+
+    # Short affirmative/negative answers when responding
+    short_answers = {"yes", "no", "oo", "hindi", "meron", "wala", "opo", "hindi po", "yes po", "no po"}
+    clean_text = re.sub(r'[^a-zA-Z\s]', '', text_lower).strip()
+    if clean_text in short_answers:
+        return True
+
+    return False
+
+def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_disease: str):
+    """Guarantees that recommendations object has otc_medications, foods_to_eat, foods_to_avoid, and lifestyle_changes populated."""
+    recs = data.setdefault("recommendations", {})
+    if not isinstance(recs, dict):
+        recs = {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
+        data["recommendations"] = recs
+
+    t = (symptoms_text + " " + (predicted_disease or "")).lower()
+    tier = str(data.get("triage_tier", "GREEN")).upper()
+
+    has_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|kalipong|lightheaded|nausea|unsteady)\b', t))
+    has_headache = bool(re.search(r'\b(headache|migraine|ulo|labad)\b', t)) or bool(re.search(r'\bhead\s+pain\b|\bhead\s+hurts\b', t))
+    has_fever = bool(re.search(r'\b(fever|chills|hilanat|lagnat|feverish)\b', t))
+    has_cough = bool(re.search(r'\b(cough|coughing|ubo|plema|phlegm)\b', t))
+    has_colds = bool(re.search(r'\b(cold|colds|runny|sipon|sneezing|congestion)\b', t))
+    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|diarrhea|kalibanga|tummy|bloated|vomit|suka)\b', t))
+    has_body_pain = bool(re.search(r'\b(foot|feet|paa|leg|binti|heel|ankle|knee|tuhod|back|likod|neck|leeg|shoulder|balikat|muscle|joint|sprain|kalamnan)\b', t))
+    has_throat = bool(re.search(r'\b(throat|lalamunan|tonsil|swallow|lunok|sore throat)\b', t))
+    has_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|toothache|gums|bagang)\b', t))
+    has_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|uti|hapdi umihi)\b', t))
+    has_menstrual = bool(re.search(r'\b(period|regla|mens|dysmenorrhea|cramp|cramps|puson)\b', t))
+    has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
+
+    if not recs.get("otc_medications"):
+        if "RED" in tier:
+            recs["otc_medications"] = [
+                "Prioritize immediate emergency hospital or clinic evaluation before taking unprescribed medication.",
+                "Paracetamol 500mg (Biogesic) may be considered for temporary pain/fever relief while seeking urgent care if safe for you."
+            ]
+        elif has_dizzy:
+            recs["otc_medications"] = [
+                "Meclizine HCl (Bonamine) 25mg for dizziness, vertigo, or motion discomfort (consult doctor if pregnant)",
+                "Oral Rehydration Salts (Hydrite) to quickly restore electrolytes if dizziness is dehydration-related"
+            ]
+        elif has_tooth:
+            recs["otc_medications"] = [
+                "Mefenamic Acid (Dolfenal) 500mg or Ibuprofen (Medicol Advance) 400mg taken after meals for acute dental pain",
+                "Warm saltwater mouth rinse (1/2 tsp salt in warm water) every 3-4 hours to soothe inflamed gums",
+                "Consult a licensed dentist promptly for dental evaluation and treatment"
+            ]
+        elif has_throat:
+            recs["otc_medications"] = [
+                "Dequalinium Chloride (Dequadin) or Strepsils lozenge dissolved slowly in mouth every 2-3 hours for throat relief",
+                "Hexetidine (Bactidol) oral antiseptic gargle for 30 seconds twice daily after meals"
+            ]
+        elif has_body_pain:
+            recs["otc_medications"] = [
+                "Ibuprofen + Paracetamol (Alaxan FR) 1 capsule every 6 hours after meals for muscular or joint pain",
+                "Paracetamol (Biogesic) 500mg every 4-6 hours if you have stomach sensitivity or gastric ulcers"
+            ]
+        elif has_headache:
+            recs["otc_medications"] = [
+                "Paracetamol (Biogesic / Tempra) 500mg every 4-6 hours as needed for headache (max 4,000mg/24 hours)",
+                "Ibuprofen (Medicol Advance) 200mg-400mg taken after meals if tension headache has muscle stiffness"
+            ]
+        elif has_fever:
+            recs["otc_medications"] = [
+                "Paracetamol (Biogesic / Tempra) 500mg every 4-6 hours as needed for fever (max 4,000mg/day)"
+            ]
+        elif has_cough:
+            recs["otc_medications"] = [
+                "Carbocisteine (Solmux) 500mg 3x daily for cough with thick phlegm",
+                "Dextromethorphan (Robitussin DM) for dry irritating cough"
+            ]
+        elif has_colds:
+            recs["otc_medications"] = [
+                "Phenylephrine + Chlorphenamine + Paracetamol (Neozep Forte / Bioflu) for colds and nasal congestion",
+                "Cetirizine (Alnix / Virlix) 10mg once daily for allergic rhinitis"
+            ]
+        elif has_stomach:
+            recs["otc_medications"] = [
+                "Aluminum Hydroxide + Magnesium Hydroxide + Simethicone (Kremil-S) chewed after meals for hyperacidity/gas",
+                "Oral Rehydration Salts (Hydrite) to replace lost fluids in diarrhea and vomiting"
+            ]
+        elif has_urinary:
+            recs["otc_medications"] = [
+                "Drink 2.5 to 3 liters of clean drinking water daily to help flush urinary tract bacteria",
+                "Urgent clinical urinalysis test recommended for tailored prescription antibiotic treatment"
+            ]
+        elif has_menstrual:
+            recs["otc_medications"] = [
+                "Mefenamic Acid (Dolfenal) 500mg taken with meals at the first onset of menstrual cramps",
+                "Ibuprofen (Medicol Advance) 200mg-400mg after meals to reduce uterine cramping"
+            ]
+        elif has_rash:
+            recs["otc_medications"] = [
+                "Cetirizine (Alnix / Virlix) 10mg once daily for allergic itch, bumps, and hives",
+                "Calamine lotion applied topically over clean skin to soothe localized itching"
+            ]
+        else:
+            recs["otc_medications"] = [
+                "Paracetamol (Biogesic) 500mg as needed for general discomfort or pain (max 4,000mg/day)",
+                "Consult a licensed physician or pharmacist for tailored medication guidance."
+            ]
+
+    if not recs.get("foods_to_eat"):
+        if has_tooth:
+            recs["foods_to_eat"] = [
+                "Soft, lukewarm foods that require minimal chewing (lugaw, mashed potatoes, warm clear soup)",
+                "Lukewarm water and non-acidic fruit smoothies"
+            ]
+        elif has_throat:
+            recs["foods_to_eat"] = [
+                "Warm soothing water with calamansi and a spoonful of honey",
+                "Warm chicken broth, lugaw, and soft steamed vegetables",
+                "Plenty of room-temperature clean drinking water"
+            ]
+        elif has_urinary:
+            recs["foods_to_eat"] = [
+                "Plenty of fresh clean drinking water (at least 8-10 glasses daily)",
+                "Fresh coconut water (buko juice) and unsweetened cranberry juice",
+                "Water-rich fruits like watermelon, cucumber, and melon"
+            ]
+        elif has_menstrual:
+            recs["foods_to_eat"] = [
+                "Warm herbal tea (ginger tea / chamomile) to soothe uterine spasms",
+                "Magnesium and iron-rich foods (spinach, bananas, dark chocolate)",
+                "Warm soup and plenty of hydration"
+            ]
+        elif has_dizzy or has_headache:
+            recs["foods_to_eat"] = [
+                "Plenty of clean drinking water and oral electrolyte fluids to prevent dehydration",
+                "Light, easy-to-digest meals (oatmeal, bananas, whole-grain crackers)",
+                "Warm soothing ginger tea (salabat) or clear broth"
+            ]
+        elif has_stomach:
+            recs["foods_to_eat"] = [
+                "BRAT diet: Bananas, Rice porridge (lugaw), Applesauce, Toast",
+                "Clear broth, warm water, and electrolyte replacement solutions",
+                "Plain crackers and boiled potatoes"
+            ]
+        else:
+            recs["foods_to_eat"] = [
+                "Warm chicken soup or clear broth (tinola / sinigang broth)",
+                "Fresh fruits rich in vitamin C (calamansi, oranges, papayas)",
+                "Plenty of clean drinking water (at least 8-10 glasses daily)"
+            ]
+
+    if not recs.get("foods_to_avoid"):
+        if has_tooth:
+            recs["foods_to_avoid"] = [
+                "Ice-cold drinks and extremely hot soups (temperature shock triggers)",
+                "Sugary candies, sweet sodas, and hard crunchy foods that stress teeth"
+            ]
+        elif has_throat:
+            recs["foods_to_avoid"] = [
+                "Ice-cold beverages and icy desserts",
+                "Spicy chili dishes, sour vinegars, and dry crunchy chips that scratch the throat"
+            ]
+        elif has_urinary:
+            recs["foods_to_avoid"] = [
+                "Coffee, commercial energy drinks, and highly caffeinated sodas",
+                "Alcohol, spicy foods, and artificial sweeteners which irritate the bladder"
+            ]
+        elif has_menstrual:
+            recs["foods_to_avoid"] = [
+                "Excessive caffeine and commercial energy drinks (can worsen uterine cramping)",
+                "High-sodium salty snacks which increase bloating and water retention"
+            ]
+        elif has_dizzy or has_headache:
+            recs["foods_to_avoid"] = [
+                "Excessive caffeine, coffee, and commercial energy drinks",
+                "Alcoholic beverages and fermented drinks",
+                "Salty, heavily processed foods and artificial sweeteners"
+            ]
+        elif has_stomach:
+            recs["foods_to_avoid"] = [
+                "Spicy, oily, or deep-fried foods",
+                "Carbonated sodas, citrus drinks, and sour vinegar dishes",
+                "Dairy products like whole milk, cheese, and heavy cream"
+            ]
+        else:
+            recs["foods_to_avoid"] = [
+                "Oily, greasy, and hard-to-digest street foods",
+                "Ice-cold drinks and high-sugar sodas",
+                "Alcohol and smoking"
+            ]
+
+    if not recs.get("lifestyle_changes"):
+        if has_tooth:
+            recs["lifestyle_changes"] = [
+                "Avoid chewing on the affected side of your mouth",
+                "Rinse gently with warm saltwater; avoid poking cavities with toothpicks or needles",
+                "Book an appointment with a licensed dentist for dental filling or evaluation"
+            ]
+        elif has_throat:
+            recs["lifestyle_changes"] = [
+                "Rest your vocal cords — avoid loud talking, shouting, or whispering",
+                "Gargle with warm salt water or antiseptic mouthwash twice daily",
+                "Avoid cigarette smoke, vaping, and dusty environments"
+            ]
+        elif has_body_pain:
+            recs["lifestyle_changes"] = [
+                "Apply cold pack for acute swelling within first 48 hours, or warm compress for chronic muscle stiffness",
+                "Rest the affected limb; elevate your foot or leg when resting to reduce swelling",
+                "Wear well-cushioned, supportive footwear and avoid prolonged continuous standing"
+            ]
+        elif has_urinary:
+            recs["lifestyle_changes"] = [
+                "Never hold your urine (ihi) — urinate promptly whenever you feel the urge",
+                "Wipe from front to back after using the restroom to prevent bacterial contamination",
+                "Get a routine urinalysis done at a local diagnostic clinic"
+            ]
+        elif has_menstrual:
+            recs["lifestyle_changes"] = [
+                "Place a warm compress or hot water bottle across your lower abdomen (puson)",
+                "Engage in gentle stretching or rest with legs elevated",
+                "Track your monthly cycle dates for patterns"
+            ]
+        elif has_headache:
+            recs["lifestyle_changes"] = [
+                "Rest in a quiet, dark, well-ventilated room with eyes closed",
+                "Apply a cold cloth or ice pack wrapped in a towel to forehead and temples",
+                "Take a break from computer monitors, smartphones, and harsh fluorescent lighting",
+                "Seek immediate emergency care if headache is sudden, explosive, or accompanied by confusion"
+            ]
+        elif has_dizzy:
+            recs["lifestyle_changes"] = [
+                "Sit or lie down flat immediately until the spinning or lightheadedness passes",
+                "Avoid sudden standing or abrupt head tilting movements",
+                "Ensure your environment has good airflow and avoid hot, stuffy places",
+                "Seek emergency medical evaluation if dizziness is accompanied by chest pain, limb numbness, or slurred speech"
+            ]
+        else:
+            recs["lifestyle_changes"] = [
+                "Get at least 7-8 hours of restful, uninterrupted sleep",
+                "Maintain proper hydration with at least 8 glasses of water daily",
+                "Monitor your temperature and symptoms; consult a doctor if symptoms persist past 48 hours"
+            ]
+
 async def call_gemini_analysis(
     symptoms_text: str, 
     profile: dict, 
     history_text: str, 
     language_preference: str,
     active_medication: Optional[str] = None,
-    ai_mode: str = "fast"
+    ai_mode: str = "fast",
+    chat_history: Optional[list] = None,
+    is_answering_questions: Optional[bool] = None,
+    skip_questions: Optional[bool] = False
 ) -> dict:
+    p = profile or {}
+    prof_name = p.get('full_name', '')
+
+    # 0. Instant Social Fast-Path: Greetings, Gratitude, Closures (Zero Latency, Zero Rogue Cards, Zero Quota Consumption)
+    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(symptoms_text, prof_name)
+    if is_social:
+        return {
+            "triage_tier": "GREEN",
+            "severity_score": 0,
+            "reply": social_reply,
+            "clarifying_questions": [],
+            "behavioral_insight": "Ready to assist.",
+            "recommendations": {
+                "otc_medications": [],
+                "foods_to_eat": [],
+                "foods_to_avoid": [],
+                "lifestyle_changes": []
+            },
+            "is_social": True,
+            "_usage": {
+                "key_index": 0,
+                "model_name": "local-social-fastpath",
+                "prompt_tokens": 10,
+                "candidates_tokens": max(1, len(social_reply) // 4),
+                "total_tokens": 10 + max(1, len(social_reply) // 4),
+                "response_ms": 1
+            }
+        }
+
     # ML Prediction
     features = extract_symptom_features(symptoms_text)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
@@ -232,8 +1101,6 @@ async def call_gemini_analysis(
     - If the user types purely in English, reply entirely in English.
         """
 
-    p = profile or {}
-    prof_name = p.get('full_name', 'Unknown')
     prof_gender = p.get('gender', 'Not specified')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
@@ -243,6 +1110,63 @@ async def call_gemini_analysis(
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
     active_tracker_text = active_medication if active_medication else "None currently running."
+
+    is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
+
+    # Format session chat history thread if present
+    chat_thread_context = ""
+    if chat_history:
+        formatted_history = "\n".join([f"- Prior user message: \"{h}\"" for h in chat_history if h and str(h).strip()])
+        if formatted_history:
+            chat_thread_context = f"""
+    CURRENT CHAT SESSION THREAD (Prior messages from user):
+    {formatted_history}
+    """
+
+    if is_turn_2:
+        conversational_diagnosis_rule = """
+    4. CONVERSATIONAL DIAGNOSIS RULE - FINAL ASSESSMENT & ACTION PHASE (STRICT ZERO MORE QUESTIONS):
+       - The user has ALREADY provided their follow-up details, answered clarifying questions, or opted for direct advice!
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking any further clarifying questions! The question phase is FINISHED.
+       - Do NOT ask another question. Do NOT ask for more details. Do NOT ask if they have taken medicine.
+       - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
+       - BREVITY: Keep "reply" concise (2 to 3 sentences maximum): state your primary clinical impression and reassuring direct instructions. Do NOT write long paragraphs or list medications in "reply" because medications and diet are displayed in the recommendation cards below.
+       - You MUST immediately deliver the complete, definitive medical recommendations:
+         a) Direct clinical impression/explanation and reassurance in "reply".
+         b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
+         c) In "recommendations", you MUST populate ALL fields with concrete, practical guidance:
+            * "otc_medications": List specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
+            * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
+            * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
+            * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
+        """
+    else:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - STEP 1 (INITIAL SYMPTOM INTAKE - CLINICALLY TARGETED QUESTIONS):
+       - The user has reported an initial symptom ("{symptoms_text}").
+       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have 2 to 3 quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
+       - You MUST ask EXACTLY 2 to 3 clarifying questions tailored specifically to the physiological trigger and root causes of whatever symptom they reported:
+         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask what food or drinks they consumed recently (e.g. street food, seafood, dairy, leftovers) and whether they can keep liquids down.
+         * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.
+         * Back / Neck / Shoulder: Ask about heavy lifting, prolonged desk sitting / computer work, poor posture, or awkward sleep.
+         * Headache / Migraine: Ask about lack of sleep, eye strain / screen time, dehydration, or skipped meals.
+         * Fever / Chills: Ask about mosquito bites, floodwater contact (Dengue / Leptospirosis), or duration.
+         * Cough / Colds: Ask whether it is dry vs phlegm (color) and exposure to dust, smoke, or rain.
+         * Sore Throat / Tonsillitis: Ask about pain swallowing, cold drinks, viral contact, or visible white tonsil spots.
+         * Chest Tightness / Palpitations: Ask about exertion vs rest, radiation to arm/jaw, shortness of breath, or coffee/panic.
+         * Toothache / Dental / Gums: Ask about hot/cold sensitivity, chewing pressure, cavity, or swollen gums.
+         * Eye Pain / Irritation / Sore Eyes: Ask about gritty feeling, crusty/sticky morning discharge, light sensitivity, or screen fatigue.
+         * Ear Pain / Earache: Ask about recent swimming (water trapped in ear), cotton bud cleaning, or preceding cold.
+         * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
+         * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
+         * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
+         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, recent activities, or dietary causes and ask about them directly.
+       - Always include 1 slider for severity / pain (1-10) and multiple-choice options with practical, selectable answers.
+       - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
+       - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
+         "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
+         Do NOT provide OTC medications, dietary advice, or lifestyle advice cards yet. The patient has not answered your clarifying questions!
+        """
 
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
@@ -255,18 +1179,19 @@ async def call_gemini_analysis(
 
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
-
+    {chat_thread_context}
     CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
     LOCAL ML PREDICTION: {predicted_disease}
 
     CRITICAL INSTRUCTIONS:
     1. ALWAYS read the PATIENT RECENT HISTORY LOGS and ACTIVE PILL TRACKER first before responding.
-    2. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
-    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs and their active pill tracker.
-    4. CONVERSATIONAL DIAGNOSIS RULE:
-       - If the user provides a VAGUE or INCOMPLETE symptom (e.g., "I have a fever", "My stomach hurts"), you MUST ask clarifying questions in your reply (e.g., duration, severity scale). In this case, DO NOT provide OTC medications, foods, or lifestyle changes yet (leave the arrays empty).
-       - CRITICAL FOR VAGUE SYMPTOMS: You MUST output your questions in the 'clarifying_questions' JSON array so the frontend can render buttons. Set 'type' to "slider" (for severity 1-10), "yes_no" (for boolean questions), or "multiple_choice" (include an "options" array).
-       - If the user provides SUFFICIENT DETAIL (e.g., "I have a bad fever for 3 days", "severe stomach pain"), THEN provide the full diagnosis, OTC medications, dietary advice, and lifestyle changes (and leave clarifying_questions empty).
+    2. BREVITY & CONCISENESS RULE (CRUCIAL):
+       - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
+       - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
+       - Focus strictly on the primary symptom, immediate reassurance, and clear next steps.
+    3. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
+    4. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs and their active pill tracker.
+    {conversational_diagnosis_rule}
     5. Always assign a triage tier based on the FULL picture (current message + history + active pills combined).
     6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
     7. ACTIVE PILL TRACKER & MULTI-PILL COMPATIBILITY / OVERDOSE GUARD (CRUCIAL PHILIPPINE DRUG SAFETY RULE):
@@ -307,19 +1232,12 @@ async def call_gemini_analysis(
     }}
     """
     
-    models_to_try = ["gemini-2.5-flash"]
-
-    # Configure thinking budget: Fast Mode (0 = instant response), Deep Mode (1024 = thorough clinical reasoning)
-    if ai_mode == "deep":
-        gen_config = types.GenerateContentConfig(
-            thinking_config=types.ThinkingConfig(thinking_budget=1024),
-            response_mime_type="application/json"
-        )
-    else:
-        gen_config = types.GenerateContentConfig(
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-            response_mime_type="application/json"
-        )
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-2.5-flash",
+    ]
 
     response = None
     last_error = None
@@ -335,31 +1253,43 @@ async def call_gemini_analysis(
     for offset in range(num_clients):
         client_index = (start_cursor + offset) % num_clients
         api_client = gemini_clients[client_index]
+        key_is_dead = False
         for model_name in models_to_try:
+            cfg_kwargs = {"response_mime_type": "application/json"}
+            if ai_mode == "deep" and any(v in model_name for v in ["3.8", "3.7", "3.6", "3.5", "2.5"]):
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
+            current_config = types.GenerateContentConfig(**cfg_kwargs)
+
             for attempt in range(2):
                 try:
                     response = await api_client.aio.models.generate_content(
                         model=model_name,
                         contents=prompt,
-                        config=gen_config
+                        config=current_config
                     )
                     break  
                 except Exception as e:
                     last_error = e
                     err_str = str(e)
                     if "503" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} overloaded (attempt {attempt + 1}/2), retrying...")
-                        await asyncio.sleep(2)
+                        print(f"[Key {client_index+1}] {model_name} overloaded, trying next model immediately...")
+                        break
                     elif "429" in err_str:
                         print(f"[Key {client_index+1}] {model_name} rate limited, trying next key/model...")
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(0.5)
                         break  
                     elif "404" in err_str:
                         print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
                         break  
+                    elif "403" in err_str or "PERMISSION_DENIED" in err_str:
+                        print(f"[Key {client_index+1}] Key permission denied/invalid. Skipping entire key...")
+                        key_is_dead = True
+                        break
                     else:
                         print(f"[Key {client_index+1}] {model_name} error: {e}, trying next model...")
                         break  
+            if key_is_dead:
+                break
             if response:
                 chosen_key_index = client_index
                 chosen_model_name = model_name
@@ -409,6 +1339,28 @@ async def call_gemini_analysis(
         data["recommendations"].setdefault("foods_to_avoid", [])
         data["recommendations"].setdefault("lifestyle_changes", [])
 
+    if is_turn_2:
+        # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
+        # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
+        data["clarifying_questions"] = []
+        # 2. Ensure all recommendation cards are fully populated
+        _ensure_clinical_recommendations(data, symptoms_text, predicted_disease)
+    else:
+        # STEP 1: INITIAL SYMPTOM INTAKE
+        # 1. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
+        data["recommendations"] = {
+            "otc_medications": [],
+            "foods_to_eat": [],
+            "foods_to_avoid": [],
+            "lifestyle_changes": []
+        }
+        # 2. Programmatic guarantee: ALWAYS provide valid clarifying questions for Quick Reply buttons
+        questions = data.get("clarifying_questions")
+        if not isinstance(questions, list) or len(questions) < 2:
+            data["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+        else:
+            data["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
+
     # Extract token usage metadata from Gemini response
     prompt_tokens = 0
     candidates_tokens = 0
@@ -436,11 +1388,52 @@ async def call_gemini_analysis(
     return data
 
 
-async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text: str, language_preference: str):
+async def stream_gemini_analysis(
+    symptoms_text: str, 
+    profile: dict, 
+    history_text: str, 
+    language_preference: str,
+    active_medication: Optional[str] = None,
+    ai_mode: str = "fast",
+    chat_history: Optional[list] = None,
+    is_answering_questions: Optional[bool] = None,
+    skip_questions: Optional[bool] = False
+):
     """
     Async generator that streams the AI reply token by token.
     Yields plain text chunks, then a final special JSON line with metadata.
     """
+    p = profile or {}
+    prof_name = p.get('full_name', '')
+
+    # 0. Instant Social Fast-Path: Greetings, Gratitude, Closures
+    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(symptoms_text, prof_name)
+    if is_social:
+        yield ("text", social_reply)
+        yield ("metadata", {
+            "triage_tier": "GREEN",
+            "severity_score": 0,
+            "reply": social_reply,
+            "clarifying_questions": [],
+            "behavioral_insight": "Ready to assist.",
+            "recommendations": {
+                "otc_medications": [],
+                "foods_to_eat": [],
+                "foods_to_avoid": [],
+                "lifestyle_changes": []
+            },
+            "is_social": True,
+            "_usage": {
+                "key_index": 0,
+                "model_name": "local-social-fastpath",
+                "prompt_tokens": 10,
+                "candidates_tokens": max(1, len(social_reply) // 4),
+                "total_tokens": 10 + max(1, len(social_reply) // 4),
+                "response_ms": 1
+            }
+        })
+        return
+
     # Run ML prediction synchronously (it's fast)
     features = extract_symptom_features(symptoms_text)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
@@ -459,8 +1452,6 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     - If the user types purely in English, reply entirely in English.
         """
 
-    p = profile or {}
-    prof_name = p.get('full_name', 'Unknown')
     prof_gender = p.get('gender', 'Not specified')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
@@ -470,6 +1461,62 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
 
+    is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
+
+    chat_thread_context = ""
+    if chat_history:
+        formatted_history = "\n".join([f"- Prior user message: \"{h}\"" for h in chat_history if h and str(h).strip()])
+        if formatted_history:
+            chat_thread_context = f"""
+    CURRENT CHAT SESSION THREAD (Prior messages from user):
+    {formatted_history}
+    """
+
+    if is_turn_2:
+        conversational_diagnosis_rule = """
+    4. CONVERSATIONAL DIAGNOSIS RULE - STEP 2 (FINAL ASSESSMENT & ACTION PHASE - ZERO FURTHER QUESTIONS):
+       - The user has ALREADY provided their follow-up details, answered clarifying questions, or opted for direct advice!
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking any further clarifying questions! The question phase is 100% FINISHED.
+       - Do NOT ask another question. Do NOT ask for more details. Do NOT ask if they have taken medicine.
+       - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
+       - BREVITY: Keep "reply" concise (2 to 3 sentences maximum): state your primary clinical impression and reassuring direct instructions. Do NOT write long paragraphs or list medications in "reply" because medications and diet are displayed in the recommendation cards below.
+       - You MUST immediately deliver the complete, definitive medical recommendations:
+         a) Direct clinical impression/explanation and reassurance in "reply".
+         b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
+         c) In "recommendations", you MUST populate ALL 4 fields with concrete, practical guidance:
+            * "otc_medications": List specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
+            * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
+            * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
+            * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
+        """
+    else:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - STEP 1 (INITIAL SYMPTOM INTAKE - CLINICALLY TARGETED QUESTIONS):
+       - The user has reported an initial symptom ("{symptoms_text}").
+       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have 2 to 3 quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
+       - You MUST ask EXACTLY 2 to 3 clarifying questions tailored specifically to the physiological trigger and root causes of whatever symptom they reported:
+         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask what food or drinks they consumed recently (e.g. street food, seafood, dairy, leftovers) and whether they can keep liquids down.
+         * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.
+         * Back / Neck / Shoulder: Ask about heavy lifting, prolonged desk sitting / computer work, poor posture, or awkward sleep.
+         * Headache / Migraine: Ask about lack of sleep, eye strain / screen time, dehydration, or skipped meals.
+         * Fever / Chills: Ask about mosquito bites, floodwater contact (Dengue / Leptospirosis), or duration.
+         * Cough / Colds: Ask whether it is dry vs phlegm (color) and exposure to dust, smoke, or rain.
+         * Sore Throat / Tonsillitis: Ask about pain swallowing, cold drinks, viral contact, or visible white tonsil spots.
+         * Chest Tightness / Palpitations: Ask about exertion vs rest, radiation to arm/jaw, shortness of breath, or coffee/panic.
+         * Toothache / Dental / Gums: Ask about hot/cold sensitivity, chewing pressure, cavity, or swollen gums.
+         * Eye Pain / Irritation / Sore Eyes: Ask about gritty feeling, crusty/sticky morning discharge, light sensitivity, or screen fatigue.
+         * Ear Pain / Earache: Ask about recent swimming (water trapped in ear), cotton bud cleaning, or preceding cold.
+         * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
+         * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
+         * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
+         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, recent activities, or dietary causes and ask about them directly.
+       - Always include 1 slider for severity / pain (1-10) and multiple-choice options with practical, selectable answers.
+       - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
+       - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
+         "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
+         Do NOT provide OTC medications, dietary advice, or lifestyle advice cards yet. The patient has not answered your clarifying questions!
+        """
+
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
@@ -478,18 +1525,19 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
 
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
-
+    {chat_thread_context}
     CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
     LOCAL ML PREDICTION: {predicted_disease}
 
     CRITICAL INSTRUCTIONS:
     1. ALWAYS read the PATIENT RECENT HISTORY LOGS first before responding.
-    2. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
-    3. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs.
-    4. CONVERSATIONAL DIAGNOSIS RULE:
-       - If the user provides a VAGUE or INCOMPLETE symptom (e.g., "I have a fever", "My stomach hurts"), you MUST ask clarifying questions in your reply (e.g., duration, severity scale). In this case, DO NOT provide OTC medications, foods, or lifestyle changes yet (leave the arrays empty).
-       - CRITICAL FOR VAGUE SYMPTOMS: You MUST output your questions in the 'clarifying_questions' JSON array so the frontend can render buttons. Set 'type' to "slider" (for severity 1-10), "yes_no" (for boolean questions), or "multiple_choice" (include an "options" array).
-       - If the user provides SUFFICIENT DETAIL (e.g., "I have a bad fever for 3 days", "severe stomach pain"), THEN provide the full diagnosis, OTC medications, dietary advice, and lifestyle changes (and leave clarifying_questions empty).
+    2. BREVITY & CONCISENESS RULE (CRUCIAL):
+       - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
+       - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
+       - Focus strictly on the primary symptom, immediate reassurance, and clear next steps.
+    3. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
+    4. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs.
+    {conversational_diagnosis_rule}
     5. Always assign a triage tier based on the FULL picture (current message + history combined).
     6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
 
@@ -508,7 +1556,12 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     }}
     """
 
-    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-2.5-flash",
+    ]
     full_text = ""
     last_error = None
     chosen_key_index = None
@@ -523,6 +1576,7 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
     for offset in range(num_clients):
         client_index = (start_cursor + offset) % num_clients
         api_client = gemini_clients[client_index]
+        key_is_dead = False
         for model_name in models_to_try:
             for attempt in range(2):
                 try:
@@ -549,6 +1603,22 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
                         except Exception:
                             parsed = {"reply": full_text.strip(), "triage_tier": "UNKNOWN", "severity_score": 0, "clarifying_questions": [], "recommendations": {}}
 
+                    if is_turn_2:
+                        parsed["clarifying_questions"] = []
+                        _ensure_clinical_recommendations(parsed, symptoms_text, predicted_disease)
+                    else:
+                        parsed["recommendations"] = {
+                            "otc_medications": [],
+                            "foods_to_eat": [],
+                            "foods_to_avoid": [],
+                            "lifestyle_changes": []
+                        }
+                        questions = parsed.get("clarifying_questions")
+                        if not isinstance(questions, list) or len(questions) < 2:
+                            parsed["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+                        else:
+                            parsed["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
+
                     elapsed_ms = int((time.time() - t0) * 1000)
                     prompt_tokens = max(1, len(prompt) // 4)
                     candidates_tokens = max(1, len(full_text) // 4)
@@ -569,18 +1639,24 @@ async def stream_gemini_analysis(symptoms_text: str, profile: dict, history_text
                     last_error = e
                     err_str = str(e)
                     if "503" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} overloaded (attempt {attempt+1}/2), retrying...")
-                        await asyncio.sleep(2)
+                        print(f"[Key {client_index+1}] {model_name} overloaded, trying next model immediately...")
+                        break
                     elif "429" in err_str:
                         print(f"[Key {client_index+1}] {model_name} rate limited, trying next model...")
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(0.5)
                         break
                     elif "404" in err_str:
                         print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
                         break
+                    elif "403" in err_str or "PERMISSION_DENIED" in err_str:
+                        print(f"[Key {client_index+1}] Key permission denied/invalid. Skipping entire key...")
+                        key_is_dead = True
+                        break
                     else:
                         print(f"[Key {client_index+1}] {model_name} stream error: {e}, trying next...")
                         break
+            if key_is_dead:
+                break
             if full_text:
                 break
         if full_text:
@@ -721,7 +1797,12 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     }}
     """
 
-    models_to_try = ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-2.5-flash",
+    ]
     response = None
     last_error = None
     chosen_key_index = None

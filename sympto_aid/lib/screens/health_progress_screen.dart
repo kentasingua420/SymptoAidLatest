@@ -61,8 +61,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   @override
   void initState() {
     super.initState();
-    _loadData();
-    _loadTrackerState();
+    _initScreenData();
+  }
+
+  Future<void> _initScreenData() async {
+    // 1. Await tracker state loading first so active medication timer is restored immediately
+    await _loadTrackerState();
+    // 2. Then load 7-day calendar and medical history without race conditions
+    if (mounted) {
+      await _loadData();
+    }
   }
 
   @override
@@ -130,7 +138,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           _countdownDisplay = '00:00:00';
           _countdownProgress = 1.0;
           _trackerStatus = (_trackerDoseNumber >= 4) ? 'ESCALATE' : 'CHECKIN_DUE';
-          _saveTrackerState();
+          await _saveTrackerState();
         } else {
           _trackerStatus = 'COUNTDOWN';
           _startCountdownTicker();
@@ -178,7 +186,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     }
   }
 
-  void _resetTracker({bool resolved = false}) {
+  Future<void> _resetTracker({bool resolved = false}) async {
     _countdownTicker?.cancel();
     NotificationService.cancelAllDoseReminders();
     _activeTrackerDrug = null;
@@ -186,7 +194,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _trackerDoseStartTime = null;
     _trackerNextDoseTime = null;
     _trackerStatus = resolved ? 'RESOLVED' : 'IDLE';
-    _saveTrackerState();
+    await _saveTrackerState();
     if (mounted) setState(() {});
   }
 
@@ -393,7 +401,12 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _countdownDisplay = '04:00:00';
     _countdownProgress = 0.0;
 
-    _saveTrackerState();
+    // Reset previous recovery verdict since a new active medication cycle is started
+    _recoveryVerdict = '';
+    _recoveryVerdictTime = null;
+    _recoveryDrug = '';
+
+    await _saveTrackerState();
     _startCountdownTicker();
 
     // Schedule native background notification with sound (5-minute warning + completion)
@@ -1544,34 +1557,19 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           ? latestEntry['severity_score'] 
           : (int.tryParse(latestEntry['severity_score']?.toString() ?? '0') ?? 0);
 
-      final rawOtcList = latestEntry['otc_medications'];
-      final bool hasOtcMeds = rawOtcList is List && rawOtcList.isNotEmpty;
-      final bool isResolvedRecovery = lastLogTier.contains('GREEN') && 
-          lastLogSeverity <= 1 && 
-          !hasOtcMeds;
-
-      if (isResolvedRecovery) {
-        // ── AI CONSULTATION CONFIRMED SYMPTOMS RESOLVED (Low severity <=1 and no OTC meds) ──
-        _recoveryVerdict = 'BETTER';
-        _recoveryVerdictTime = latestDate;
-        if (_activeTrackerDrug != null && _activeTrackerDrug!.isNotEmpty) {
-          _recoveryDrug = _activeTrackerDrug!;
+      // If a newer consultation occurred after an old recovery verdict was recorded,
+      // dismiss the stale recovery card as long as user is not actively counting down a pill.
+      if (_recoveryVerdict.isNotEmpty && _recoveryVerdictTime != null && latestDate.isAfter(_recoveryVerdictTime!)) {
+        if (_trackerStatus != 'COUNTDOWN' && _trackerStatus != 'CHECKIN_DUE') {
+          _recoveryVerdict = '';
+          _recoveryVerdictTime = null;
+          _recoveryDrug = '';
+          if (_trackerStatus == 'RESOLVED' || _trackerStatus == 'ESCALATE') {
+            _trackerStatus = 'IDLE';
+            _activeTrackerDrug = null;
+          }
+          _saveTrackerState();
         }
-        _trackerStatus = 'RESOLVED';
-        _activeTrackerDrug = null;
-        _saveTrackerState();
-        NotificationService.cancelAllDoseReminders();
-      } else {
-        // ── NEW ACTIVE SYMPTOM CHECK (e.g. cough, headache, fever) ──
-        // Clear previous recovery verdict & reset old tracker so it doesn't mask the new check
-        _recoveryVerdict = '';
-        _recoveryVerdictTime = null;
-        _recoveryDrug = '';
-        if (_trackerStatus == 'ESCALATE' || _trackerStatus == 'RESOLVED') {
-          _trackerStatus = 'IDLE';
-          _activeTrackerDrug = null;
-        }
-        _saveTrackerState();
       }
     }
 
@@ -2009,10 +2007,43 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     String? severityLabel; // optional override for severity badge text
 
     final bool isLatestGreen = _lastLogTier.contains('GREEN');
-    final bool hasActiveTracker = _trackerStatus != 'IDLE' && _activeTrackerDrug != null;
+    final bool hasActiveTracker = (_trackerStatus == 'COUNTDOWN' || _trackerStatus == 'CHECKIN_DUE' || _trackerStatus == 'ESCALATE') && _activeTrackerDrug != null;
     final bool hasVerdict = _recoveryVerdict.isNotEmpty;
 
-    if (hasVerdict && _recoveryVerdict == 'BETTER') {
+    if (hasActiveTracker && _trackerStatus == 'COUNTDOWN') {
+      // ── TRACKER ACTIVE: PILL TIMER RUNNING (TOP PRIORITY) ──
+      color = const Color(0xFF0284C7);
+      bgColor = const Color(0xFFE0F2FE);
+      statusIcon = Icons.medication_rounded;
+      statusTitle = 'Under Active Treatment 💊';
+      final drug = _activeTrackerDrug ?? 'medication';
+      statusSubtitle = 'Currently monitoring $drug (Dose $_trackerDoseNumber of $_trackerMaxDoses). Anti-overdose safety interval in progress.';
+      displaySeverity = _lastLogSeverity;
+      severityLabel = null;
+      dateLabel = _lastLogDate != 'No recent checks'
+          ? 'Symptom check on $_lastLogDate${_lastLogTime.isNotEmpty ? " at $_lastLogTime" : ""}'
+          : 'Treatment started';
+    } else if (hasActiveTracker && _trackerStatus == 'CHECKIN_DUE') {
+      // ── TRACKER ACTIVE: CHECK-IN DUE ──
+      color = const Color(0xFFD97706);
+      bgColor = const Color(0xFFFEF3C7);
+      statusIcon = Icons.notifications_active_rounded;
+      statusTitle = 'Check-In Due ⏰';
+      statusSubtitle = 'The safe interval has completed. Please do a recovery check-in below to update your health status.';
+      displaySeverity = _lastLogSeverity;
+      severityLabel = null;
+      dateLabel = 'Waiting for recovery check-in';
+    } else if (hasActiveTracker && _trackerStatus == 'ESCALATE' && !isLatestGreen) {
+      // ── TRACKER: ESCALATION ──
+      color = const Color(0xFFDC2626);
+      bgColor = const Color(0xFFFEE2E2);
+      statusIcon = Icons.local_hospital_rounded;
+      statusTitle = 'Clinic Consultation Advised 🏥';
+      statusSubtitle = 'Multiple doses taken without improvement. Professional medical evaluation is recommended.';
+      displaySeverity = _lastLogSeverity > 0 ? _lastLogSeverity : 7;
+      severityLabel = null;
+      dateLabel = 'Professional help recommended';
+    } else if (hasVerdict && _recoveryVerdict == 'BETTER') {
       // ── USER REPORTED OR AI CONFIRMED: GETTING BETTER / RECOVERED ──
       color = const Color(0xFF16A34A);
       bgColor = const Color(0xFFDCFCE7);
@@ -2051,39 +2082,6 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       dateLabel = _recoveryVerdictTime != null
           ? 'Updated on ${_formatReadableDate(_recoveryVerdictTime!)} at ${_formatTimeOnly(_recoveryVerdictTime!)}'
           : 'Updated recently';
-    } else if (hasActiveTracker && _trackerStatus == 'COUNTDOWN') {
-      // ── TRACKER ACTIVE: PILL TIMER RUNNING ──
-      color = const Color(0xFF0284C7);
-      bgColor = const Color(0xFFE0F2FE);
-      statusIcon = Icons.medication_rounded;
-      statusTitle = 'Under Active Treatment 💊';
-      final drug = _activeTrackerDrug ?? 'medication';
-      statusSubtitle = 'Currently monitoring $drug (Dose $_trackerDoseNumber of $_trackerMaxDoses). Anti-overdose safety interval in progress.';
-      displaySeverity = _lastLogSeverity;
-      severityLabel = null;
-      dateLabel = _lastLogDate != 'No recent checks'
-          ? 'Symptom check on $_lastLogDate${_lastLogTime.isNotEmpty ? " at $_lastLogTime" : ""}'
-          : 'Treatment started';
-    } else if (hasActiveTracker && _trackerStatus == 'CHECKIN_DUE') {
-      // ── TRACKER ACTIVE: CHECK-IN DUE ──
-      color = const Color(0xFFD97706);
-      bgColor = const Color(0xFFFEF3C7);
-      statusIcon = Icons.notifications_active_rounded;
-      statusTitle = 'Check-In Due ⏰';
-      statusSubtitle = 'The safe interval has completed. Please do a recovery check-in below to update your health status.';
-      displaySeverity = _lastLogSeverity;
-      severityLabel = null;
-      dateLabel = 'Waiting for recovery check-in';
-    } else if (hasActiveTracker && _trackerStatus == 'ESCALATE' && !isLatestGreen) {
-      // ── TRACKER: ESCALATION ──
-      color = const Color(0xFFDC2626);
-      bgColor = const Color(0xFFFEE2E2);
-      statusIcon = Icons.local_hospital_rounded;
-      statusTitle = 'Clinic Consultation Advised 🏥';
-      statusSubtitle = 'Multiple doses taken without improvement. Professional medical evaluation is recommended.';
-      displaySeverity = _lastLogSeverity > 0 ? _lastLogSeverity : 7;
-      severityLabel = null;
-      dateLabel = 'Professional help recommended';
     } else {
       // ── FALLBACK: ORIGINAL AI TRIAGE TIER ──
       color = _getTierColor(_lastLogTier);

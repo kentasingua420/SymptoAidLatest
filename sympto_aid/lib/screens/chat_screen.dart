@@ -34,7 +34,38 @@ class _ChatScreenState extends State<ChatScreen> {
   ChatMessage? _activeAiMessage;
   int _activeRequestId = 0;
   final Map<int, dynamic> _quickReplyAnswers = {};
+  final Map<int, TextEditingController> _otherControllers = {};
+  final Set<int> _otherSelectedQuestions = {};
   bool _quickReplyDismissed = false;
+  bool _skipToAdviceChecked = false;
+
+  TextEditingController _getOtherController(int qId) {
+    return _otherControllers.putIfAbsent(qId, () => TextEditingController());
+  }
+
+  void _selectStandardOption(int qId, String opt) {
+    setState(() {
+      _otherSelectedQuestions.remove(qId);
+      if (_quickReplyAnswers[qId] == opt) {
+        _quickReplyAnswers[qId] = null;
+      } else {
+        _quickReplyAnswers[qId] = opt;
+      }
+    });
+  }
+
+  void _toggleOther(int qId) {
+    setState(() {
+      if (_otherSelectedQuestions.contains(qId)) {
+        _otherSelectedQuestions.remove(qId);
+        _quickReplyAnswers[qId] = null;
+      } else {
+        _otherSelectedQuestions.add(qId);
+        final text = _getOtherController(qId).text.trim();
+        _quickReplyAnswers[qId] = text.isNotEmpty ? "Other: $text" : "Other";
+      }
+    });
+  }
 
   String _selectedLanguage = 'Auto Detect';
   final List<String> _languages = ['Auto Detect', 'English', 'Tagalog', 'Bisaya', 'Taglish (Tagalog & English)', 'EngBis (English & Bisaya)'];
@@ -86,6 +117,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _textController.removeListener(_onTextChanged);
     _textController.dispose();
     _focusNode.dispose();
+    for (final c in _otherControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -595,7 +629,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _handleSubmitted(text);
   }
 
-  Future<void> _handleSubmitted(String text) async {
+  Future<void> _handleSubmitted(String text, {bool isAnswering = false, bool skipQuestions = false}) async {
     if (text.trim().isEmpty || _isLoading) return;
 
     if (!_isOffline && _remainingToday <= 0) {
@@ -608,8 +642,15 @@ class _ChatScreenState extends State<ChatScreen> {
     _textController.clear();
     setState(() {
       _quickReplyAnswers.clear();
+      _otherSelectedQuestions.clear();
+      for (final c in _otherControllers.values) {
+        c.clear();
+      }
       _quickReplyDismissed = false;
+      _skipToAdviceChecked = false;
     });
+
+    final bool isAnsweringQuestions = !skipQuestions && (isAnswering || text.contains('?:') || text.contains('? :'));
 
     List<String> pastSymptoms = _messages.where((m) => m.isUser).take(3).map((m) => m.text).toList().reversed.toList();
 
@@ -721,6 +762,8 @@ class _ChatScreenState extends State<ChatScreen> {
           'active_medication': activeMedicationContext,
           'ai_mode': _aiMode,
           'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+          'is_answering_questions': isAnsweringQuestions,
+          'skip_questions': skipQuestions,
         }),
       ).timeout(const Duration(seconds: 60));
 
@@ -790,42 +833,56 @@ class _ChatScreenState extends State<ChatScreen> {
             aiMessage.lifestyleChanges = lifestyle;
             aiMessage.clarifyingQuestions = questions;
             aiMessage.logId = logId;
+            if (questions.isNotEmpty) {
+              _quickReplyDismissed = false;
+              _skipToAdviceChecked = false;
+              _otherSelectedQuestions.clear();
+              for (final c in _otherControllers.values) {
+                c.clear();
+              }
+            }
           });
 
-          // ── AUTO-RESOLVE MED TRACKER ONLY ON TRUE SYMPTOM RESOLUTION ──
-          if (triage.toUpperCase().contains('GREEN') && severity <= 1 && otc.isEmpty) {
+          final bool isSocial = data['is_social'] == true;
+
+          // ── AUTO-RESOLVE MED TRACKER ONLY ON TRUE SYMPTOM RESOLUTION (NEVER WIPE ACTIVE COUNTDOWN) ──
+          if (!isSocial) {
             try {
               final prefs = await SharedPreferences.getInstance();
               final prefix = 'med_tracker_${userId}_';
-              final activeDrug = prefs.getString('${prefix}drug');
               final currentStatus = prefs.getString('${prefix}status') ?? 'IDLE';
-              if (activeDrug != null || currentStatus != 'IDLE') {
-                final drugName = activeDrug ?? (prefs.getString('${prefix}recovery_drug') ?? 'medication');
-                await prefs.setString('${prefix}recovery_verdict', 'BETTER');
-                await prefs.setString('${prefix}recovery_drug', drugName);
-                await prefs.setString('${prefix}recovery_verdict_time', DateTime.now().toIso8601String());
-                await prefs.remove('${prefix}drug');
-                await prefs.remove('${prefix}dose');
-                await prefs.remove('${prefix}interval');
-                await prefs.remove('${prefix}start_time');
-                await prefs.setString('${prefix}status', 'RESOLVED');
-                await NotificationService.cancelAllDoseReminders();
+              final bool hasActivePillCountdown = currentStatus == 'COUNTDOWN' || currentStatus == 'CHECKIN_DUE';
+
+              // If user is actively taking medication with a running timer, NEVER erase their pill or cancel reminders!
+              if (!hasActivePillCountdown) {
+                if (triage.toUpperCase().contains('GREEN') && severity <= 1 && otc.isEmpty) {
+                  final activeDrug = prefs.getString('${prefix}drug');
+                  if (activeDrug != null || currentStatus != 'IDLE') {
+                    final drugName = activeDrug ?? (prefs.getString('${prefix}recovery_drug') ?? 'medication');
+                    await prefs.setString('${prefix}recovery_verdict', 'BETTER');
+                    await prefs.setString('${prefix}recovery_drug', drugName);
+                    await prefs.setString('${prefix}recovery_verdict_time', DateTime.now().toIso8601String());
+                    await prefs.remove('${prefix}drug');
+                    await prefs.remove('${prefix}dose');
+                    await prefs.remove('${prefix}interval');
+                    await prefs.remove('${prefix}start_time');
+                    await prefs.setString('${prefix}status', 'RESOLVED');
+                    await NotificationService.cancelAllDoseReminders();
+                  }
+                } else if (severity > 1 || otc.isNotEmpty) {
+                  // New active symptom check (e.g. cough, fever)! Clear old recovery verdict
+                  await prefs.remove('${prefix}recovery_verdict');
+                  await prefs.remove('${prefix}recovery_drug');
+                  await prefs.remove('${prefix}recovery_verdict_time');
+                  if (currentStatus == 'RESOLVED' || currentStatus == 'ESCALATE') {
+                    await prefs.remove('${prefix}drug');
+                    await prefs.remove('${prefix}dose');
+                    await prefs.remove('${prefix}interval');
+                    await prefs.remove('${prefix}start_time');
+                    await prefs.setString('${prefix}status', 'IDLE');
+                  }
+                }
               }
-            } catch (_) {}
-          } else if (severity > 1 || otc.isNotEmpty) {
-            // New active symptom check (e.g. cough, fever)! Clear old recovery verdict & reset tracker
-            try {
-              final prefs = await SharedPreferences.getInstance();
-              final prefix = 'med_tracker_${userId}_';
-              await prefs.remove('${prefix}recovery_verdict');
-              await prefs.remove('${prefix}recovery_drug');
-              await prefs.remove('${prefix}recovery_verdict_time');
-              await prefs.remove('${prefix}drug');
-              await prefs.remove('${prefix}dose');
-              await prefs.remove('${prefix}interval');
-              await prefs.remove('${prefix}start_time');
-              await prefs.setString('${prefix}status', 'IDLE');
-              await NotificationService.cancelAllDoseReminders();
             } catch (_) {}
           }
         }
@@ -1460,12 +1517,15 @@ class _ChatScreenState extends State<ChatScreen> {
                     color: Colors.white,
                     border: Border(top: BorderSide(color: Colors.grey.shade200)),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.quiz_outlined, size: 14, color: Color(0xFF0052CC)),
-                      SizedBox(width: 6),
-                      Text("Tap to show Quick Reply", style: TextStyle(fontSize: 12, color: Color(0xFF0052CC), fontWeight: FontWeight.w500)),
+                      const Icon(Icons.quiz_outlined, size: 14, color: Color(0xFF0052CC)),
+                      const SizedBox(width: 6),
+                      Text(
+                        "Tap to show Questions (${_messages.first.clarifyingQuestions.length})",
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF0052CC), fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -1727,22 +1787,6 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
             ),
           ),
-          const Spacer(),
-          Tooltip(
-            message: isFast
-                ? 'Fast Mode: Instant replies for common symptoms and quick health questions.'
-                : 'Deep Clinical: Thorough medical reasoning, history checks, and drug safety analysis.',
-            triggerMode: TooltipTriggerMode.tap,
-            preferBelow: false,
-            child: Text(
-              isFast ? '⚡ Fast Reply' : '🧠 Deep Thinking',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: isFast ? const Color(0xFF1D4ED8) : const Color(0xFF7C3AED),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -1871,6 +1915,63 @@ class _ChatScreenState extends State<ChatScreen> {
                 const Icon(Icons.quiz_outlined, size: 15, color: Color(0xFF0052CC)),
                 const SizedBox(width: 6),
                 const Expanded(child: Text("Quick Reply", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 12))),
+                Tooltip(
+                  message: 'Skip to Advice: Skip clarifying questions and receive immediate home care, OTC guidance, and dietary advice.',
+                  triggerMode: TooltipTriggerMode.longPress,
+                  preferBelow: false,
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _skipToAdviceChecked = !_skipToAdviceChecked;
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: _skipToAdviceChecked ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _skipToAdviceChecked ? const Color(0xFF2563EB) : const Color(0xFFCBD5E1),
+                          width: 1.1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 13,
+                            height: 13,
+                            decoration: BoxDecoration(
+                              color: _skipToAdviceChecked ? const Color(0xFF2563EB) : Colors.white,
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(
+                                color: _skipToAdviceChecked ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: _skipToAdviceChecked
+                                ? const Center(
+                                    child: Icon(Icons.check, size: 9.5, color: Colors.white),
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            "Skip to Advice",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: _skipToAdviceChecked ? FontWeight.w700 : FontWeight.w600,
+                              color: _skipToAdviceChecked ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 GestureDetector(
                   onTap: () => setState(() => _quickReplyDismissed = true),
                   child: const Padding(
@@ -1895,7 +1996,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     final String type = q['type'] as String? ?? 'multiple_choice';
                     final String text = q['question_text'] as String? ?? q['question'] as String? ?? '';
                     final currentAnswer = _quickReplyAnswers[qId];
-                    final bool isOther = type == 'yes_no' && currentAnswer is String && currentAnswer != "Yes" && currentAnswer != "No";
+                    final bool isOtherSelected = _otherSelectedQuestions.contains(qId);
 
                     Widget inputWidget = const SizedBox.shrink();
                     
@@ -1933,23 +2034,30 @@ class _ChatScreenState extends State<ChatScreen> {
                             spacing: 6,
                             runSpacing: 4,
                             children: [
-                              _quickChip("Yes", currentAnswer == "Yes", () => setState(() => _quickReplyAnswers[qId] = currentAnswer == "Yes" ? null : "Yes")),
-                              _quickChip("No", currentAnswer == "No", () => setState(() => _quickReplyAnswers[qId] = currentAnswer == "No" ? null : "No")),
-                              _quickChip("Other", isOther, () => setState(() => _quickReplyAnswers[qId] = isOther ? null : "")),
+                              _quickChip("Yes", !isOtherSelected && currentAnswer == "Yes", () => _selectStandardOption(qId, "Yes")),
+                              _quickChip("No", !isOtherSelected && currentAnswer == "No", () => _selectStandardOption(qId, "No")),
+                              _quickChip("Other", isOtherSelected, () => _toggleOther(qId)),
                             ],
                           ),
-                          if (isOther) ...[
+                          if (isOtherSelected) ...[
                             const SizedBox(height: 6),
                             SizedBox(
                               height: 36,
                               child: TextField(
-                                onChanged: (val) => _quickReplyAnswers[qId] = val,
+                                controller: _getOtherController(qId),
+                                onChanged: (val) {
+                                  _quickReplyAnswers[qId] = val.trim().isNotEmpty ? "Other: $val" : "Other";
+                                },
                                 decoration: InputDecoration(
-                                  hintText: "e.g. only vomiting",
+                                  hintText: "e.g. only vomiting, occasional, etc.",
                                   hintStyle: TextStyle(fontSize: 11, color: Colors.grey.shade400),
                                   isDense: true,
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                  focusedBorder: const OutlineInputBorder(
+                                    borderRadius: BorderRadius.all(Radius.circular(8)),
+                                    borderSide: BorderSide(color: Color(0xFF0052CC), width: 1.2),
+                                  ),
                                 ),
                                 style: const TextStyle(fontSize: 12),
                               ),
@@ -1958,11 +2066,57 @@ class _ChatScreenState extends State<ChatScreen> {
                         ],
                       );
                     } else if (type == 'multiple_choice') {
-                      List<String> options = List<String>.from(q['options'] ?? []);
-                      inputWidget = Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: options.map((opt) => _quickChip(opt, currentAnswer == opt, () => setState(() => _quickReplyAnswers[qId] = currentAnswer == opt ? null : opt))).toList(),
+                      List<String> rawOptions = List<String>.from(q['options'] ?? []);
+                      List<String> options = rawOptions.where((o) => !o.toLowerCase().startsWith('other')).toList();
+
+                      inputWidget = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              ...options.map((opt) => _quickChip(
+                                opt,
+                                !isOtherSelected && currentAnswer == opt,
+                                () => _selectStandardOption(qId, opt),
+                              )),
+                              _quickChip(
+                                "Other",
+                                isOtherSelected,
+                                () => _toggleOther(qId),
+                              ),
+                            ],
+                          ),
+                          if (isOtherSelected) ...[
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              height: 36,
+                              child: TextField(
+                                controller: _getOtherController(qId),
+                                onChanged: (val) {
+                                  _quickReplyAnswers[qId] = val.trim().isNotEmpty ? "Other: $val" : "Other";
+                                },
+                                decoration: InputDecoration(
+                                  hintText: "Please specify (type here...)",
+                                  hintStyle: TextStyle(fontSize: 11, color: Colors.grey.shade400),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: BorderSide(color: Colors.grey.shade300),
+                                  ),
+                                  focusedBorder: const OutlineInputBorder(
+                                    borderRadius: BorderRadius.all(Radius.circular(8)),
+                                    borderSide: BorderSide(color: Color(0xFF0052CC), width: 1.2),
+                                  ),
+                                ),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ],
                       );
                     }
 
@@ -1981,26 +2135,71 @@ class _ChatScreenState extends State<ChatScreen> {
                   }),
                   const SizedBox(height: 4),
                   SizedBox(
-                    width: double.infinity, height: 38,
+                    width: double.infinity,
+                    height: 38,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0052CC), foregroundColor: Colors.white,
+                        backgroundColor: const Color(0xFF0052CC),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       onPressed: () {
+                        if (_skipToAdviceChecked) {
+                          setState(() {
+                            _quickReplyDismissed = true;
+                            _skipToAdviceChecked = false;
+                          });
+                          _handleSubmitted("⚡ Direct Assessment Requested (Skip clarifying questions).", skipQuestions: true);
+                          return;
+                        }
+
                         List<String> answers = [];
                         for (int i = 0; i < questions.length; i++) {
                           final q = questions[i];
                           final qId = (q['id'] as num?)?.toInt() ?? i;
                           final qText = q['question_text'] as String? ?? q['question'] as String? ?? 'Q${i + 1}';
-                          final ans = _quickReplyAnswers[qId];
-                          if (ans != null && ans.toString().isNotEmpty) {
-                            answers.add("$qText: $ans");
+                          String? finalAns;
+                          if (_otherSelectedQuestions.contains(qId)) {
+                            final typed = _getOtherController(qId).text.trim();
+                            finalAns = typed.isNotEmpty ? "Other: $typed" : (_quickReplyAnswers[qId]?.toString() ?? "Other");
+                          } else {
+                            final ans = _quickReplyAnswers[qId];
+                            if (ans != null && ans.toString().isNotEmpty) {
+                              finalAns = ans.toString();
+                            }
+                          }
+                          if (finalAns != null && finalAns.isNotEmpty) {
+                            answers.add("$qText: $finalAns");
                           }
                         }
-                        if (answers.isNotEmpty) _handleSubmitted(answers.join("\n"));
+                        if (answers.isNotEmpty) {
+                          _handleSubmitted(answers.join("\n"), isAnswering: true);
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text("Please answer the questions or check 'Skip to Advice' above."),
+                              duration: Duration(seconds: 2),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
                       },
-                      child: const Text("Submit Answers", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _skipToAdviceChecked ? Icons.bolt_rounded : Icons.check_circle_outline_rounded,
+                            size: 15,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _skipToAdviceChecked ? "Get Advice Now (Skip Questions)" : "Submit Answers",
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -2236,13 +2435,16 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
 
               // Recommendation Sub-cards
-              if (!message.isUser && message.otcMeds.isNotEmpty) ...[
+              if (!message.isUser && (message.otcMeds.isNotEmpty || message.foodsToEat.isNotEmpty || message.foodsToAvoid.isNotEmpty || message.lifestyleChanges.isNotEmpty)) ...[
                 const SizedBox(height: 16),
                 const Divider(height: 1, color: Color(0xFFF5F8FC)),
                 const SizedBox(height: 12),
-                _buildRecommendationCard(title: "OTC Medications", icon: Icons.medication_outlined, items: message.otcMeds, color: Colors.blue.shade700),
-                _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
-                _buildRecommendationCard(title: "Lifestyle Advice", icon: Icons.self_improvement, items: message.lifestyleChanges, color: Colors.amber.shade700),
+                if (message.otcMeds.isNotEmpty)
+                  _buildRecommendationCard(title: "OTC Medications", icon: Icons.medication_outlined, items: message.otcMeds, color: Colors.blue.shade700),
+                if (message.foodsToEat.isNotEmpty || message.foodsToAvoid.isNotEmpty)
+                  _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
+                if (message.lifestyleChanges.isNotEmpty)
+                  _buildRecommendationCard(title: "Lifestyle Advice", icon: Icons.self_improvement, items: message.lifestyleChanges, color: Colors.amber.shade700),
               ],
             ],
           ),

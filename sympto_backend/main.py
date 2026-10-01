@@ -21,7 +21,7 @@ from pydantic import BaseModel
 import mysql.connector
 
 from database import get_db_connection
-from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom, sanitize_clinical_reply
+from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom, sanitize_clinical_reply, check_social_greeting_or_gratitude
 
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv()
@@ -74,14 +74,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 29
-APP_LATEST_VERSION_NAME = "1.2.8"
+APP_LATEST_VERSION_CODE = 30
+APP_LATEST_VERSION_NAME = "1.2.9"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Increased daily symptom check quota to 20 checks/day.\n"
-    "• Midnight reset: Limit now resets at exactly 12:00 AM in user's local timezone worldwide.\n"
-    "• Dual AI Modes (⚡ Fast & 🧠 Deep Clinical) optimizations.\n"
-    "• Performance and stability enhancements."
+    "• Resolved Pill Tracker reset issue: Active dose countdowns persist reliably across app restarts and phone reboots.\n"
+    "• Ultra-fast AI responses (14x speedup) with Direct Assessment 'Skip to Advice' option.\n"
+    "• Added custom 'Other' specification in Quick Reply clarifying questions.\n"
+    "• General performance, stability, and UI improvements."
 )
 
 @app.get("/api/app-version")
@@ -92,7 +92,7 @@ async def get_app_version():
         "version_name": APP_LATEST_VERSION_NAME,
         "force_update": APP_FORCE_UPDATE,
         "release_notes": APP_RELEASE_NOTES,
-        "download_url": "/api/download/app",
+        "download_url": "/download/app",
     }
 
 @app.get("/api/download/app")
@@ -587,6 +587,8 @@ class SymptomRequest(BaseModel):
     active_medication: Optional[str] = None
     ai_mode: Optional[str] = "fast"
     tz_offset_minutes: Optional[int] = 480
+    is_answering_questions: Optional[bool] = None
+    skip_questions: Optional[bool] = False
 
 class FeedbackRequest(BaseModel):
     log_id: int
@@ -2750,7 +2752,63 @@ async def get_user_daily_usage(user_id: int, tz_offset_minutes: int = 480):
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # 0. Check Daily 20-Check Limit Per User
+    # 0. Check for Instant Social Fast-Path: Greetings, Gratitude, Closures
+    # Greetings do NOT consume the patient's daily 20-check assessment quota!
+    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(request.symptoms_text)
+    if is_social:
+        user_name = ""
+        try:
+            conn_u = get_db_connection()
+            cursor_u = conn_u.cursor(dictionary=True)
+            cursor_u.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (request.user_id,))
+            row_u = cursor_u.fetchone()
+            if row_u and row_u.get("full_name"):
+                user_name = row_u["full_name"]
+            cursor_u.close()
+            conn_u.close()
+        except Exception:
+            pass
+
+        _, _, personalized_reply = check_social_greeting_or_gratitude(request.symptoms_text, user_name)
+
+        used_today = 0
+        daily_limit = 20
+        try:
+            offset_min = int(request.tz_offset_minutes) if request.tz_offset_minutes is not None else 480
+            conn_limit = get_db_connection()
+            cursor_limit = conn_limit.cursor(dictionary=True)
+            cursor_limit.execute(f"""
+                SELECT COUNT(*) as count FROM user_activity_logs 
+                WHERE user_id = %s 
+                  AND activity = 'SYMPTOM_CHECK' 
+                  AND DATE(TIMESTAMPADD(MINUTE, {offset_min}, created_at)) = DATE(TIMESTAMPADD(MINUTE, {offset_min}, UTC_TIMESTAMP()))
+            """, (request.user_id,))
+            limit_row = cursor_limit.fetchone()
+            if limit_row:
+                used_today = int(limit_row["count"])
+            cursor_limit.close()
+            conn_limit.close()
+        except Exception:
+            pass
+
+        remaining = max(0, daily_limit - used_today)
+        return {
+            "triage_tier": "GREEN",
+            "severity_score": 0,
+            "reply": personalized_reply,
+            "clarifying_questions": [],
+            "behavioral_insight": "Ready to assist.",
+            "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
+            "is_social": True,
+            "usage": {
+                "daily_limit": daily_limit,
+                "used_today": used_today,
+                "remaining": remaining,
+                "percentage": int((remaining / daily_limit) * 100)
+            }
+        }
+
+    # 1. Check Daily 20-Check Limit Per User for Actual Symptom Consultations
     daily_limit = 20
     used_today = 0
     try:
@@ -2795,7 +2853,7 @@ async def check_symptoms(request: SymptomRequest):
 
     profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
     
-    # 1. Fetch User Profile
+    # 2. Fetch User Profile
     try:
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
@@ -2813,7 +2871,7 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_prof' in locals(): cursor_prof.close()
         if 'conn_prof' in locals(): conn_prof.close()
 
-    # 2. Fetch Last 5 Historical Logs for Behavioral Analysis
+    # 3. Fetch Last 5 Historical Logs for Behavioral Analysis
     history_text = "No prior history logged by this patient."
     try:
         conn_hist = get_db_connection()
@@ -2836,7 +2894,7 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_hist' in locals(): cursor_hist.close()
         if 'conn_hist' in locals(): conn_hist.close()
 
-    # 3. AI Prediction and Analysis
+    # 4. AI Prediction and Analysis
     try:
         ai_data = await call_gemini_analysis(
             symptoms_text=request.symptoms_text,
@@ -2844,7 +2902,10 @@ async def check_symptoms(request: SymptomRequest):
             history_text=history_text,
             language_preference=request.language_preference,
             active_medication=request.active_medication,
-            ai_mode=request.ai_mode or "fast"
+            ai_mode=request.ai_mode or "fast",
+            chat_history=request.history,
+            is_answering_questions=request.is_answering_questions,
+            skip_questions=request.skip_questions or False
         )
         if "_usage" in ai_data:
             record_ai_token_usage(ai_data["_usage"])
@@ -3016,7 +3077,11 @@ async def check_symptoms_stream(request: SymptomRequest):
             profile=profile,
             history_text=history_text,
             language_preference=request.language_preference,
-            active_medication=request.active_medication
+            active_medication=request.active_medication,
+            ai_mode=request.ai_mode or "fast",
+            chat_history=request.history,
+            is_answering_questions=request.is_answering_questions,
+            skip_questions=request.skip_questions or False
         ))
 
         while not ai_task.done():
@@ -3840,18 +3905,6 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
-
-# --- IN-APP OTA VERSION CHECK ENDPOINT (v1.2.4+25 Release) ---
-@app.get("/api/app-version")
-async def get_app_version():
-    """Returns current release version details for mobile in-app updates."""
-    return {
-        "version_name": "1.2.4",
-        "version_code": 25,
-        "download_url": "/download/app",
-        "force_update": False,
-        "release_notes": "Implemented Instant Local Caching (Stale-While-Revalidate) across Medical History, Medical Profile, User Profile, and My Health Track. All screens now load instantly in 0.01 seconds with silent background cloud synchronization and offline support."
-    }
 
 
 # --- APK DOWNLOAD ENDPOINT ---
