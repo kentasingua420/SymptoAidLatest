@@ -14,6 +14,7 @@ import 'medical_profile_screen.dart';
 import 'health_progress_screen.dart';
 import '../services/app_update_service.dart';
 import '../services/session_service.dart';
+import '../services/saved_profiles_service.dart';
 import '../utils/responsive.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -84,6 +85,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _userName = prefs.getString('user_name') ?? "Patient";
         _userEmail = prefs.getString('user_email') ?? "";
       });
+      if (_userEmail.isNotEmpty && _userName.isNotEmpty && _userName != "Patient") {
+        SavedProfilesService.updateProfileName(_userEmail, _userName);
+      }
     }
 
     if (userId == null) return;
@@ -436,9 +440,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     await SessionService.notifyManualLogout(_userId);
     final prefs = await SharedPreferences.getInstance();
+
+    final email = prefs.getString('user_email') ?? _userEmail;
+    final name = prefs.getString('user_name') ?? _userName;
+    if (email.isNotEmpty) {
+      await SavedProfilesService.saveProfile(email: email, name: name);
+    }
+
     await prefs.remove('user_id');
     await prefs.remove('user_name');
     await prefs.remove('session_token');
+    await prefs.remove('pin_verified_session');
     if (!mounted) return;
     Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginScreen()));
   }

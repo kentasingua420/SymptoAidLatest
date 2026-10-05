@@ -492,10 +492,10 @@
 
             <form id="passwordLoginForm">
                 <div class="input-group">
-                    <label for="identifier">Username or Admin Email</label>
+                    <label for="identifier">Admin Email</label>
                     <div class="input-wrapper">
-                        <i class="fa-regular fa-user prefix-icon"></i>
-                        <input type="text" id="identifier" required placeholder="e.g. kenta" autocomplete="username">
+                        <i class="fa-regular fa-envelope prefix-icon"></i>
+                        <input type="email" id="identifier" required placeholder="admin@gmail.com" autocomplete="email">
                     </div>
                 </div>
 
@@ -1213,7 +1213,7 @@
                     Swal.fire({
                         icon: 'warning',
                         title: 'Invalid Credentials',
-                        text: data.detail || 'Invalid username or password.',
+                        text: data.detail || 'Invalid email or password.',
                         confirmButtonColor: '#0052CC'
                     });
                 }

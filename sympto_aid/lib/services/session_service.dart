@@ -7,6 +7,7 @@ import '../constants.dart';
 import '../screens/login_screen.dart';
 import 'device_service.dart';
 import 'notification_service.dart';
+import 'saved_profiles_service.dart';
 
 class SessionService {
   static Timer? _sessionTimer;
@@ -116,10 +117,17 @@ class SessionService {
     stopMonitoring();
 
     final prefs = await SharedPreferences.getInstance();
+    final email = prefs.getString('user_email');
+    final name = prefs.getString('user_name');
+    if (email != null && email.isNotEmpty) {
+      await SavedProfilesService.saveProfile(email: email, name: name ?? '');
+    }
+
     await prefs.remove('user_id');
     await prefs.remove('user_name');
     await prefs.remove('user_email');
     await prefs.remove('session_token');
+    await prefs.remove('pin_verified_session');
 
     final navState = NotificationService.navigatorKey.currentState;
     if (navState != null) {

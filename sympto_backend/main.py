@@ -74,14 +74,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 30
-APP_LATEST_VERSION_NAME = "1.2.9"
+APP_LATEST_VERSION_CODE = 31
+APP_LATEST_VERSION_NAME = "1.3.0"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Resolved Pill Tracker reset issue: Active dose countdowns persist reliably across app restarts and phone reboots.\n"
-    "• Ultra-fast AI responses (14x speedup) with Direct Assessment 'Skip to Advice' option.\n"
-    "• Added custom 'Other' specification in Quick Reply clarifying questions.\n"
-    "• General performance, stability, and UI improvements."
+    "• Multi-Account Switcher: Fast login supporting up to 5 saved profiles with secure PIN or password.\n"
+    "• Medical Profile Updates: Strict 1-100 age validation and 2-option Male/Female sex selection.\n"
+    "• Admin Portal: Streamlined Admin Email login interface.\n"
+    "• Performance, security, and UI improvements."
 )
 
 @app.get("/api/app-version")
@@ -1264,26 +1264,38 @@ async def login(request: LoginRequest):
                                     last_seen = CURRENT_TIMESTAMP
                             """, (user["id"], request.device_id, request.device_name or "Mobile Device", session_token))
                             conn.commit()
+                            cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
+                            p_row = cursor.fetchone()
+                            user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
+
                             return {
                                 "status": "success",
                                 "user_id": user["id"],
                                 "session_token": session_token,
                                 "message": "Login successful",
                                 "has_pin": has_pin,
-                                "requires_2fa": False
+                                "requires_2fa": False,
+                                "full_name": user_full_name
                             }
                         else:
                             # New / Different device: trigger 6-digit email OTP (bypass existing email check)
                             await send_verification_code(EmailRequest(email=email), check_existing=False)
+                            cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
+                            p_row = cursor.fetchone()
+                            user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
                             return {
                                 "status": "requires_2fa",
                                 "user_id": user["id"],
                                 "email": email,
                                 "has_pin": has_pin,
-                                "message": "New device detected. A verification code has been sent to your email."
+                                "message": "New device detected. A verification code has been sent to your email.",
+                                "full_name": user_full_name
                             }
 
-                    return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "requires_2fa": False}
+                    cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
+                    p_row = cursor.fetchone()
+                    user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
+                    return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "requires_2fa": False, "full_name": user_full_name}
             except ValueError:
                 pass 
             
@@ -1370,12 +1382,17 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
             del otp_store[email]
 
         has_pin = user["pin_hash"] is not None and user["pin_hash"] != ""
+        cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
+        p_row = cursor.fetchone()
+        user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
+
         return {
             "status": "success",
             "user_id": user["id"],
             "session_token": session_token,
             "message": "Device verified and trusted successfully.",
-            "has_pin": has_pin
+            "has_pin": has_pin,
+            "full_name": user_full_name
         }
     except HTTPException:
         raise
@@ -2508,12 +2525,30 @@ async def update_user_profile(request: UserProfileUpdateRequest):
 
 @app.post("/api/update-medical-profile")
 async def update_medical_profile(request: MedicalProfileUpdateRequest):
+    gender = request.gender.strip()
+    if gender and gender.lower() not in ["male", "female", "not specified"]:
+        raise HTTPException(status_code=400, detail="Gender must be either 'Male' or 'Female'.")
+    if gender.lower() in ["male", "female"]:
+        gender = gender.capitalize()
+
+    age = request.age.strip()
+    if age and age != "Not specified":
+        try:
+            age_int = int(age)
+            if age_int < 1 or age_int > 100:
+                raise HTTPException(status_code=400, detail="Age must be between 1 and 100.")
+            age = str(age_int)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Age must be an integer between 1 and 100.")
+
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s WHERE user_id=%s", (request.gender, request.age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, request.user_id))
+        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s WHERE user_id=%s", (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, request.user_id))
         conn.commit()
         return {"status": "success"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:

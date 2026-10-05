@@ -9,6 +9,7 @@ import '../utils/responsive.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 import 'onboarding_screen.dart';
+import '../services/saved_profiles_service.dart';
 
 class PinScreen extends StatefulWidget {
   final String mode; // 'setup' or 'verify'
@@ -162,11 +163,22 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('user_id', widget.userId);
     await prefs.setBool('pin_verified_session', true);
+    final userEmail = prefs.getString('user_email') ?? '';
     final pendingName = prefs.getString('pending_user_name');
+    final finalName = (pendingName != null && pendingName.isNotEmpty)
+        ? pendingName
+        : (prefs.getString('user_name') ?? '');
     if (pendingName != null && pendingName.isNotEmpty) {
       await prefs.setString('user_name', pendingName);
     }
     await prefs.remove('pending_user_name');
+
+    if (userEmail.isNotEmpty) {
+      await SavedProfilesService.saveProfile(
+        email: userEmail,
+        name: finalName.isNotEmpty ? finalName : userEmail.split('@')[0],
+      );
+    }
   }
 
   Future<void> _proceedAfterAuth() async {

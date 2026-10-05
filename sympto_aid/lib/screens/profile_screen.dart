@@ -6,6 +6,7 @@ import '../constants.dart';
 import '../widgets/user_avatar.dart';
 import 'settings_screen.dart';
 import 'dashboard_screen.dart';
+import '../services/saved_profiles_service.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
 import 'medical_profile_screen.dart';
@@ -105,6 +106,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           await prefs.setString('cached_user_profile_$userId', jsonEncode(profile));
           if (profile['full_name'] != null && profile['full_name'] != "Unknown Patient") {
             await prefs.setString('user_name', profile['full_name']);
+            final userEmail = prefs.getString('user_email') ?? (profile['email'] ?? '');
+            if (userEmail.isNotEmpty) {
+              await SavedProfilesService.updateProfileName(userEmail, profile['full_name']);
+            }
           }
           if (!_isUserEditing && mounted) {
             setState(() {
@@ -150,6 +155,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
         await prefs.setString('cached_user_profile_$userId', jsonEncode(updatedMap));
         if (_fullNameController.text.isNotEmpty) {
           await prefs.setString('user_name', _fullNameController.text);
+          final emailToUpdate = _emailController.text.isNotEmpty 
+              ? _emailController.text 
+              : (prefs.getString('user_email') ?? '');
+          if (emailToUpdate.isNotEmpty) {
+            await SavedProfilesService.updateProfileName(emailToUpdate, _fullNameController.text);
+          }
         }
         if (_emailController.text.isNotEmpty) {
           await prefs.setString('user_email', _emailController.text);

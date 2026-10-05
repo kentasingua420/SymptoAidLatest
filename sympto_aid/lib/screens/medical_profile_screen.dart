@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
@@ -35,10 +36,42 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
   String _userEmail = "";
   
   String _unitSystem = 'metric';
+  String? _selectedGender; // 'Male' or 'Female'
+  String? _ageErrorText;
 
   void _onUserTyped() {
     if (!_isUserEditing) {
       _isUserEditing = true;
+    }
+  }
+
+  void _onAgeChanged(String value) {
+    _onUserTyped();
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _ageErrorText = null);
+      return;
+    }
+    final parsed = int.tryParse(trimmed);
+    if (parsed == null) {
+      setState(() => _ageErrorText = 'Please enter a valid age');
+      return;
+    }
+    if (parsed > 100) {
+      _ageController.text = '100';
+      _ageController.selection = TextSelection.fromPosition(
+        const TextPosition(offset: 3),
+      );
+      setState(() => _ageErrorText = 'Age limit is 100 years');
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted && _ageErrorText == 'Age limit is 100 years') {
+          setState(() => _ageErrorText = null);
+        }
+      });
+    } else if (parsed < 1) {
+      setState(() => _ageErrorText = 'Age must be at least 1 year');
+    } else {
+      setState(() => _ageErrorText = null);
     }
   }
 
@@ -129,8 +162,31 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
   bool _isUserEditing = false;
 
   void _populateFromProfileMap(Map<String, dynamic> profile) {
-    _genderController.text = profile['gender'] == "Not specified" ? "" : (profile['gender'] ?? "");
-    _ageController.text = profile['age'] == "Not specified" ? "" : (profile['age'] ?? "");
+    final rawGender = (profile['gender'] ?? '').toString().trim();
+    if (rawGender.toLowerCase() == 'male') {
+      _selectedGender = 'Male';
+      _genderController.text = 'Male';
+    } else if (rawGender.toLowerCase() == 'female') {
+      _selectedGender = 'Female';
+      _genderController.text = 'Female';
+    } else {
+      _selectedGender = null;
+      _genderController.text = '';
+    }
+
+    final rawAge = (profile['age'] ?? '').toString().trim();
+    if (rawAge != "Not specified" && rawAge.isNotEmpty) {
+      final parsedAge = int.tryParse(rawAge);
+      if (parsedAge != null && parsedAge >= 1 && parsedAge <= 100) {
+        _ageController.text = parsedAge.toString();
+      } else if (parsedAge != null && parsedAge > 100) {
+        _ageController.text = '100';
+      } else {
+        _ageController.text = '';
+      }
+    } else {
+      _ageController.text = '';
+    }
     
     String hText = profile['height'] ?? "Not specified";
     if (hText != "Not specified" && hText.isNotEmpty) {
@@ -214,11 +270,29 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
   }
 
   Future<void> _saveProfile() async {
+    final ageText = _ageController.text.trim();
+    if (ageText.isNotEmpty) {
+      final parsedAge = int.tryParse(ageText);
+      if (parsedAge == null || parsedAge < 1 || parsedAge > 100) {
+        setState(() => _ageErrorText = 'Please enter an age between 1 and 100');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enter a valid age between 1 and 100 years.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+    }
+
     setState(() => _isSaving = true);
     final prefs = await SharedPreferences.getInstance();
     final int? userId = prefs.getInt('user_id');
 
     if (userId == null) return;
+
+    final finalGender = _selectedGender ?? (_genderController.text.isNotEmpty ? _genderController.text : "Not specified");
+    final finalAge = _ageController.text.trim().isEmpty ? "Not specified" : _ageController.text.trim();
 
     try {
       final response = await http.post(
@@ -226,8 +300,8 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'user_id': userId,
-          'gender': _genderController.text.isEmpty ? "Not specified" : _genderController.text,
-          'age': _ageController.text.isEmpty ? "Not specified" : _ageController.text,
+          'gender': finalGender,
+          'age': finalAge,
           'height': _unitSystem == 'metric' 
               ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
               : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not specified" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
@@ -242,8 +316,8 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       if (response.statusCode == 200) {
         _isUserEditing = false;
         final savedMap = {
-          'gender': _genderController.text.isEmpty ? "Not specified" : _genderController.text,
-          'age': _ageController.text.isEmpty ? "Not specified" : _ageController.text,
+          'gender': finalGender,
+          'age': finalAge,
           'height': _unitSystem == 'metric' 
               ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
               : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not specified" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
@@ -261,6 +335,14 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
           backgroundColor: Color(0xFF00875A), 
         ));
         Navigator.pop(context); 
+      } else {
+        final err = jsonDecode(response.body);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(err['detail'] ?? 'Failed to save profile.'),
+            backgroundColor: Colors.red,
+          ));
+        }
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to save profile.'), backgroundColor: Colors.red));
@@ -389,14 +471,14 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                           end: Alignment.centerRight,
                         ),
                         borderRadius: BorderRadius.circular(12),
-                        boxShadow: [BoxShadow(color: Colors.teal.withOpacity(0.25), blurRadius: 8, offset: const Offset(0, 4))],
+                        boxShadow: [BoxShadow(color: Colors.teal.withValues(alpha: 0.25), blurRadius: 8, offset: const Offset(0, 4))],
                       ),
                       child: Row(
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.25),
+                              color: Colors.white.withValues(alpha: 0.25),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Text('Rx', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.5)),
@@ -418,20 +500,52 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                   ),
 
                   _buildInputLabel('Biological Sex / Gender'),
-                  _buildTextField(
-                    controller: _genderController,
-                    hintText: 'e.g. Male, Female',
-                    icon: Icons.wc_outlined,
-                    iconColor: Colors.purple.shade600,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 20.0),
+                    child: Row(
+                      children: [
+                        _buildGenderOption(
+                          label: 'Male',
+                          icon: Icons.male_rounded,
+                          isSelected: _selectedGender == 'Male',
+                          activeColor: const Color(0xFF0052CC),
+                          onTap: () {
+                            setState(() {
+                              _selectedGender = 'Male';
+                              _genderController.text = 'Male';
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 12),
+                        _buildGenderOption(
+                          label: 'Female',
+                          icon: Icons.female_rounded,
+                          isSelected: _selectedGender == 'Female',
+                          activeColor: const Color(0xFFE91E63),
+                          onTap: () {
+                            setState(() {
+                              _selectedGender = 'Female';
+                              _genderController.text = 'Female';
+                            });
+                          },
+                        ),
+                      ],
+                    ),
                   ),
 
-                  _buildInputLabel('Age'),
+                  _buildInputLabel('Age (1 – 100)'),
                   _buildTextField(
                     controller: _ageController,
-                    hintText: 'e.g. 25',
-                    icon: Icons.person_outline,
-                    iconColor: Colors.grey.shade600,
+                    hintText: 'Enter age between 1 and 100',
+                    icon: Icons.cake_outlined,
+                    iconColor: Colors.blue.shade600,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(3),
+                    ],
+                    errorText: _ageErrorText,
+                    onChanged: _onAgeChanged,
                   ),
 
                   Wrap(
@@ -583,15 +697,15 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                     height: 56,
                     child: ElevatedButton(
                       onPressed: _isSaving ? null : _saveProfile,
-                      child: _isSaving
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text('Save Medical Data', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF00875A), 
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         elevation: 1,
                       ),
+                      child: _isSaving
+                          ? const CircularProgressIndicator(color: Colors.white)
+                          : const Text('Save Medical Data', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -612,6 +726,72 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     );
   }
 
+  Widget _buildGenderOption({
+    required String label,
+    required IconData icon,
+    required bool isSelected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            decoration: BoxDecoration(
+              color: isSelected ? activeColor.withValues(alpha: 0.08) : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected ? activeColor : Colors.grey.shade300,
+                width: isSelected ? 2.0 : 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: isSelected
+                      ? activeColor.withValues(alpha: 0.12)
+                      : Colors.black.withValues(alpha: 0.02),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: isSelected ? activeColor : Colors.grey.shade600,
+                  size: 24,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                    color: isSelected ? activeColor : Colors.grey.shade800,
+                  ),
+                ),
+                if (isSelected) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.check_circle,
+                    size: 16,
+                    color: activeColor,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildTextField({
     required TextEditingController controller,
     required String hintText,
@@ -620,6 +800,9 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     TextInputType keyboardType = TextInputType.text,
     bool readOnly = false,
     Widget? suffixIcon,
+    List<TextInputFormatter>? inputFormatters,
+    String? errorText,
+    ValueChanged<String>? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 20.0),
@@ -628,15 +811,22 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
           color: readOnly ? Colors.grey.shade50 : Colors.white,
           borderRadius: BorderRadius.circular(12),
           boxShadow: [
-            BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 8, offset: const Offset(0, 2))
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.02),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
           ],
         ),
         child: TextField(
           controller: controller,
           keyboardType: keyboardType,
           readOnly: readOnly,
+          inputFormatters: inputFormatters,
+          onChanged: onChanged,
           decoration: InputDecoration(
             hintText: hintText,
+            errorText: errorText,
             hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
             prefixIcon: Icon(icon, color: iconColor, size: 22),
             suffixIcon: suffixIcon,
@@ -651,6 +841,14 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
               borderSide: const BorderSide(color: Color(0xFF0052CC), width: 1.5), 
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Colors.red, width: 1.2),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Colors.red, width: 1.5),
             ),
             contentPadding: const EdgeInsets.symmetric(vertical: 16),
           ),
