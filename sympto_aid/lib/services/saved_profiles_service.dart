@@ -93,9 +93,13 @@ class SavedProfilesService {
       final existingIndex =
           profiles.indexWhere((p) => p.email == normalizedEmail);
 
-      final displayName = name.trim().isNotEmpty
-          ? name.trim()
-          : (normalizedEmail.split('@')[0]);
+      String displayName = name.trim();
+      if (displayName.isEmpty || displayName.contains('@')) {
+        final part = normalizedEmail.split('@')[0];
+        displayName = part.isNotEmpty
+            ? part[0].toUpperCase() + part.substring(1).toLowerCase()
+            : 'User';
+      }
 
       if (existingIndex != -1) {
         // Update existing profile and bring to front

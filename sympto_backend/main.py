@@ -74,13 +74,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 31
-APP_LATEST_VERSION_NAME = "1.3.0"
+APP_LATEST_VERSION_CODE = 32
+APP_LATEST_VERSION_NAME = "1.3.1"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Multi-Account Switcher: Fast login supporting up to 5 saved profiles with secure PIN or password.\n"
-    "• Medical Profile Updates: Strict 1-100 age validation and 2-option Male/Female sex selection.\n"
-    "• Admin Portal: Streamlined Admin Email login interface.\n"
+    "• Saved Profiles UI: Safe bottom padding ensuring buttons are completely visible above system navigation.\n"
+    "• Account Badging: Updated account indicators to 'Recent' for the most recently used account.\n"
+    "• Clean Display: Formatted profile usernames and email subheaders for saved profiles.\n"
     "• Performance, security, and UI improvements."
 )
 

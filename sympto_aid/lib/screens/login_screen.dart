@@ -1014,247 +1014,270 @@ class _LoginScreenState extends State<LoginScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (bctx) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final isMax = _savedProfiles.length >= SavedProfilesService.maxProfiles;
-          return Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 44,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(10),
+          final bottomInset = MediaQuery.of(bctx).viewInsets.bottom;
+          final bottomPadding = MediaQuery.of(bctx).viewPadding.bottom;
+
+          return SafeArea(
+            top: false,
+            bottom: true,
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(bctx).size.height * 0.85,
+              ),
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottomInset + (bottomPadding > 0 ? 8 : 16)),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      const Icon(Icons.manage_accounts_outlined, color: Color(0xFF0052CC), size: 24),
-                      const SizedBox(width: 10),
-                      const Text(
-                        'Saved Profiles',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0A2540),
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isMax ? const Color(0xFFFEE2E2) : const Color(0xFFE8F0FE),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${_savedProfiles.length} / ${SavedProfilesService.maxProfiles}',
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        const Icon(Icons.manage_accounts_outlined, color: Color(0xFF0052CC), size: 24),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'Saved Profiles',
                           style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: isMax ? const Color(0xFFDC2626) : const Color(0xFF1967D2),
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0A2540),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: Colors.grey),
-                        onPressed: () => Navigator.pop(bctx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (isMax)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.info_outline, color: Color(0xFFD97706), size: 18),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Profile limit reached (5/5). To add another profile, please delete one below.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF92400E),
-                              ),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: isMax ? const Color(0xFFFEE2E2) : const Color(0xFFE8F0FE),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${_savedProfiles.length} / ${SavedProfilesService.maxProfiles}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: isMax ? const Color(0xFFDC2626) : const Color(0xFF1967D2),
                             ),
                           ),
-                        ],
-                      ),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        '${SavedProfilesService.maxProfiles - _savedProfiles.length} slot(s) remaining for quick login.',
-                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                      ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.grey),
+                          onPressed: () => Navigator.pop(bctx),
+                        ),
+                      ],
                     ),
-                  if (_savedProfiles.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Center(
-                        child: Text(
-                          'No saved profiles yet.',
-                          style: TextStyle(color: Colors.grey.shade500),
-                        ),
-                      ),
-                    )
-                  else
-                    ..._savedProfiles.map((p) {
-                      final isCurrentSelected = p.email == _selectedProfile?.email;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
+                    const SizedBox(height: 10),
+                    if (isMax)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
-                          color: isCurrentSelected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isCurrentSelected ? const Color(0xFFBBD5FF) : Colors.grey.shade200,
-                          ),
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
                         ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                          leading: UserAvatar(
-                            email: p.email,
-                            name: p.name,
-                            radius: 20,
-                            fontSize: 14,
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  p.name,
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                                  overflow: TextOverflow.ellipsis,
+                        child: const Row(
+                          children: [
+                            Icon(Icons.info_outline, color: Color(0xFFD97706), size: 18),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Profile limit reached (5/5). To add another profile, please delete one below.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF92400E),
                                 ),
                               ),
-                              if (isCurrentSelected) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0066FF),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Text(
-                                    'Active',
-                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Text(
-                            p.email,
-                            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
-                            tooltip: 'Remove account',
-                            onPressed: () async {
-                              final confirm = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  backgroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                  title: const Text(
-                                    'Remove Saved Account?',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-                                  ),
-                                  content: Text(
-                                    'Are you sure you want to remove "${p.name}" (${p.email}) from quick login on this device? You can log in again anytime.',
-                                    style: const TextStyle(fontSize: 13.5),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(ctx, false),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    ElevatedButton(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFFDC2626),
-                                        foregroundColor: Colors.white,
-                                      ),
-                                      onPressed: () => Navigator.pop(ctx, true),
-                                      child: const Text('Remove'),
-                                    ),
-                                  ],
-                                ),
-                              );
-
-                              if (confirm == true) {
-                                await SavedProfilesService.removeProfile(p.email);
-                                final updated = await SavedProfilesService.getProfiles();
-                                if (mounted) {
-                                  setState(() {
-                                    _savedProfiles = updated;
-                                    if (_selectedProfile?.email == p.email) {
-                                      _selectedProfile = updated.isNotEmpty ? updated.first : null;
-                                      if (updated.isEmpty) {
-                                        _showStandardLoginForm = true;
-                                      }
-                                    }
-                                  });
-                                }
-                                setSheetState(() {});
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('Removed ${p.name} from saved accounts.'),
-                                      duration: const Duration(seconds: 2),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          '${SavedProfilesService.maxProfiles - _savedProfiles.length} slot(s) remaining for quick login.',
+                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                        ),
+                      ),
+                    if (_savedProfiles.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: Text(
+                            'No saved profiles yet.',
+                            style: TextStyle(color: Colors.grey.shade500),
                           ),
                         ),
-                      );
-                    }),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 48,
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.add_rounded, size: 20),
-                      label: const Text('Use another account'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0066FF),
-                        side: const BorderSide(color: Color(0xFF0066FF)),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                      )
+                    else
+                      ..._savedProfiles.map((p) {
+                        final isCurrentSelected = p.email == _selectedProfile?.email;
+                        final isRecent = _savedProfiles.isNotEmpty && p.email == _savedProfiles.first.email;
+                        final displayName = p.name.contains('@') ? p.name.split('@')[0] : p.name;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: isCurrentSelected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isCurrentSelected ? const Color(0xFFBBD5FF) : Colors.grey.shade200,
+                              width: isCurrentSelected ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            onTap: () {
+                              Navigator.pop(bctx);
+                              setState(() {
+                                _selectedProfile = p;
+                                _showStandardLoginForm = false;
+                              });
+                            },
+                            leading: UserAvatar(
+                              email: p.email,
+                              name: displayName,
+                              radius: 20,
+                              fontSize: 14,
+                            ),
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    displayName,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (isRecent) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF0066FF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'Recent',
+                                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            subtitle: Text(
+                              p.email,
+                              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+                              tooltip: 'Remove account',
+                              onPressed: () async {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                    title: const Text(
+                                      'Remove Saved Account?',
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                                    ),
+                                    content: Text(
+                                      'Are you sure you want to remove "$displayName" (${p.email}) from quick login on this device? You can log in again anytime.',
+                                      style: const TextStyle(fontSize: 13.5),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFFDC2626),
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed: () => Navigator.pop(ctx, true),
+                                        child: const Text('Remove'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+
+                                if (confirm == true) {
+                                  await SavedProfilesService.removeProfile(p.email);
+                                  final updated = await SavedProfilesService.getProfiles();
+                                  if (mounted) {
+                                    setState(() {
+                                      _savedProfiles = updated;
+                                      if (_selectedProfile?.email == p.email) {
+                                        _selectedProfile = updated.isNotEmpty ? updated.first : null;
+                                        if (updated.isEmpty) {
+                                          _showStandardLoginForm = true;
+                                        }
+                                      }
+                                    });
+                                  }
+                                  setSheetState(() {});
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Removed $displayName from saved accounts.'),
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      }),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        label: const Text('Use another account'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0066FF),
+                          side: const BorderSide(color: Color(0xFF0066FF)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(bctx);
+                          setState(() {
+                            _showStandardLoginForm = true;
+                            _emailController.clear();
+                            _passwordController.clear();
+                          });
+                        },
                       ),
-                      onPressed: () {
-                        Navigator.pop(bctx);
-                        setState(() {
-                          _showStandardLoginForm = true;
-                          _emailController.clear();
-                          _passwordController.clear();
-                        });
-                      },
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 16),
+                  ],
+                ),
               ),
             ),
           );
@@ -1322,12 +1345,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         // User Full Name
                         Text(
-                          profile.name,
+                          profile.name.contains('@') ? profile.name.split('@')[0] : profile.name,
                           style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w700,
                             color: Colors.black87,
                             letterSpacing: -0.2,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          profile.email,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey.shade600,
+                            fontWeight: FontWeight.w500,
                           ),
                           textAlign: TextAlign.center,
                         ),
