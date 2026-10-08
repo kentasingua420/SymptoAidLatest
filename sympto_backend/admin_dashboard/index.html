@@ -308,6 +308,77 @@
                     </div>
                 </div>
 
+                <!-- Live AI Errors & Model Diagnostics -->
+                <div class="users-card" style="padding: 24px; margin-bottom: 24px; border-left: 4px solid #ef4444;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 16px; flex-wrap:wrap; gap:12px;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <h3 style="font-size: 16px; font-weight: 700; color: #0f172a; margin:0;">
+                                    <i class="fa-solid fa-triangle-exclamation" style="color:#ef4444; margin-right:8px;"></i>Live AI Errors &amp; Model Diagnostics
+                                </h3>
+                                <span id="aiErrorHealthBadge" style="padding:3px 10px; border-radius:12px; font-weight:700; font-size:11px; background:#dcfce7; color:#16a34a;">
+                                    🟢 All Models Operational
+                                </span>
+                            </div>
+                            <p style="font-size: 12px; color: #64748b; margin-top: 4px; margin-bottom:0;">
+                                Live capture of user chat prompts, model overload (503), deprecated models (404), and rate limits (429). Instant diagnosis without checking Render logs.
+                            </p>
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                            <button class="btn-secondary" onclick="simulateTestAiError()" style="padding:6px 12px; font-size:12px; display:inline-flex; align-items:center; gap:5px;" title="Test how overloads, rate limits, and model errors look">
+                                <i class="fa-solid fa-flask" style="color:#0284c7;"></i> Simulate Error
+                            </button>
+                            <button class="btn-secondary" onclick="fetchAiErrors()" style="padding:6px 12px; font-size:12px; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="fa-solid fa-rotate-right"></i> Refresh
+                            </button>
+                            <button class="btn-secondary" onclick="clearAiErrorLogs()" style="padding:6px 12px; font-size:12px; color:#ef4444; display:inline-flex; align-items:center; gap:5px;" title="Wipe error logs">
+                                <i class="fa-solid fa-trash-can"></i> Clear
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Mini Diagnostic Summary Strip -->
+                    <div style="display:flex; gap:16px; align-items:center; background:#f8fafc; padding:10px 16px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:16px; flex-wrap:wrap; font-size:12px;">
+                        <div>Total Incidents: <strong id="statAiErrorTotal" style="color:#0f172a;">0</strong></div>
+                        <div style="border-left:1px solid #cbd5e1; height:16px;"></div>
+                        <div>🔴 Unrecovered Outages: <strong id="statAiErrorFailed" style="color:#ef4444;">0</strong></div>
+                        <div style="border-left:1px solid #cbd5e1; height:16px;"></div>
+                        <div>🟡 Fallback Recoveries: <strong id="statAiErrorRecovered" style="color:#d97706;">0</strong></div>
+                        <div style="border-left:1px solid #cbd5e1; height:16px;"></div>
+                        <div style="color:#64748b;">Active Routing: <strong id="statAiActiveModels" style="color:#0284c7; font-family:monospace;">gemini-2.5-flash → gemini-2.0-flash → gemini-1.5-flash</strong></div>
+                    </div>
+
+                    <!-- Filters -->
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <div style="display:flex; gap:6px;">
+                            <button class="ai-error-filter-btn" data-filter="ALL" onclick="filterAiErrors('ALL')" style="padding:4px 12px; border-radius:6px; font-size:12px; font-weight:600; border:none; cursor:pointer; background:#0284c7; color:#fff;">All Events</button>
+                            <button class="ai-error-filter-btn" data-filter="FAILED" onclick="filterAiErrors('FAILED')" style="padding:4px 12px; border-radius:6px; font-size:12px; font-weight:600; border:none; cursor:pointer; background:#f1f5f9; color:#475569;">🔴 Outages Only</button>
+                            <button class="ai-error-filter-btn" data-filter="RECOVERED" onclick="filterAiErrors('RECOVERED')" style="padding:4px 12px; border-radius:6px; font-size:12px; font-weight:600; border:none; cursor:pointer; background:#f1f5f9; color:#475569;">🟡 Fallback Recovered</button>
+                        </div>
+                        <span style="font-size:11px; color:#94a3b8;">Showing recent 100 diagnostic events</span>
+                    </div>
+
+                    <!-- Table -->
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                            <thead>
+                                <tr style="border-bottom: 2px solid #e2e8f0;">
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">DATE / TIME</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">USER CHAT / SYMPTOM</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">MODEL / KEY</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">ERROR TYPE</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">OUTCOME</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px;">DIAGNOSTIC &amp; ACTION</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 12px; text-align:center;">ACTION</th>
+                                </tr>
+                            </thead>
+                            <tbody id="aiErrorsBody">
+                                <tr><td colspan="7" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Checking live AI errors...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <!-- Clinical Feedback Table -->
                 <div class="users-card" style="padding: 24px;">
                     <div style="margin-bottom: 16px;">

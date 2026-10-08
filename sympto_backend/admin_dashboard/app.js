@@ -682,10 +682,371 @@ async function fetchAiQuota() {
 }
 
 // =============================================
+// LIVE AI ERROR & MODEL DIAGNOSTICS
+// =============================================
+let currentAiErrorLogs = [];
+let aiErrorFilter = 'ALL';
+
+function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function fetchAiErrors() {
+    const tbody = document.getElementById('aiErrorsBody');
+    if (!tbody) return;
+
+    try {
+        const res = await fetch('/api/admin/ai-errors', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status !== 'success') return;
+
+        currentAiErrorLogs = data.logs || [];
+
+        // Update stats
+        const m = data.metrics || {};
+        const totalEl = document.getElementById('statAiErrorTotal');
+        if (totalEl) totalEl.innerText = m.total_errors ?? currentAiErrorLogs.length;
+
+        const failedEl = document.getElementById('statAiErrorFailed');
+        if (failedEl) failedEl.innerText = m.failed_outages ?? 0;
+
+        const recoveredEl = document.getElementById('statAiErrorRecovered');
+        if (recoveredEl) recoveredEl.innerText = m.recovered_by_fallback ?? 0;
+
+        const modelsEl = document.getElementById('statAiActiveModels');
+        if (modelsEl && data.active_models) {
+            modelsEl.innerText = data.active_models.join(' → ');
+        }
+
+        const healthBadge = document.getElementById('aiErrorHealthBadge');
+        if (healthBadge) {
+            if (m.health === 'CRITICAL' || m.failed_outages > 0) {
+                healthBadge.innerHTML = '🔴 Outage Logged';
+                healthBadge.style.background = '#fee2e2';
+                healthBadge.style.color = '#dc2626';
+            } else if (m.health === 'CAUTION' || m.recovered_by_fallback > 0) {
+                healthBadge.innerHTML = '🟡 Failover Active (Zero Downtime)';
+                healthBadge.style.background = '#fef3c7';
+                healthBadge.style.color = '#d97706';
+            } else {
+                healthBadge.innerHTML = '🟢 All Models Operational';
+                healthBadge.style.background = '#dcfce7';
+                healthBadge.style.color = '#16a34a';
+            }
+        }
+
+        renderAiErrorsTable();
+    } catch (e) {
+        console.error("fetchAiErrors error:", e);
+    }
+}
+
+function filterAiErrors(filterType) {
+    aiErrorFilter = filterType;
+    document.querySelectorAll('.ai-error-filter-btn').forEach(b => {
+        if (b.dataset.filter === filterType) {
+            b.style.background = '#0284c7';
+            b.style.color = '#fff';
+        } else {
+            b.style.background = '#f1f5f9';
+            b.style.color = '#475569';
+        }
+    });
+    renderAiErrorsTable();
+}
+
+function renderAiErrorsTable() {
+    const tbody = document.getElementById('aiErrorsBody');
+    if (!tbody) return;
+
+    let filtered = currentAiErrorLogs;
+    if (aiErrorFilter === 'FAILED') {
+        filtered = currentAiErrorLogs.filter(x => x.status === 'FAILED');
+    } else if (aiErrorFilter === 'RECOVERED') {
+        filtered = currentAiErrorLogs.filter(x => x.status === 'RECOVERED_BY_FALLBACK');
+    }
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" style="padding: 32px 16px; text-align: center; color: #64748b;">
+                    <i class="fa-solid fa-circle-check" style="color: #10b981; font-size: 28px; margin-bottom: 8px; display: block;"></i>
+                    <strong style="color: #0f172a; font-size: 14px;">No AI model errors recorded!</strong><br>
+                    <span style="font-size: 12px;">Gemini models and 5-account rotation pool are processing requests normally.</span>
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    tbody.innerHTML = filtered.map((item, idx) => {
+        // Status Badge
+        let statusBadge = '';
+        if (item.status === 'RECOVERED_BY_FALLBACK') {
+            statusBadge = `
+                <span style="background:#fef3c7; color:#b45309; padding:4px 10px; border-radius:12px; font-weight:700; font-size:11px; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">
+                    <i class="fa-solid fa-arrows-rotate"></i> Fallback Recovered
+                </span>
+                ${item.recovered_by ? `<div style="font-size:10px; color:#64748b; margin-top:3px;">via ${escapeHtml(item.recovered_by)}</div>` : ''}
+            `;
+        } else {
+            statusBadge = `
+                <span style="background:#fee2e2; color:#dc2626; padding:4px 10px; border-radius:12px; font-weight:700; font-size:11px; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">
+                    <i class="fa-solid fa-circle-xmark"></i> Request Failed
+                </span>
+            `;
+        }
+
+        // Error Type Badge
+        let errBadgeColor = '#ef4444';
+        let errBadgeBg = '#fee2e2';
+        let errCode = item.error_code || '500';
+        if (errCode === '503') { errBadgeColor = '#d97706'; errBadgeBg = '#fef3c7'; }
+        else if (errCode === '429') { errBadgeColor = '#b45309'; errBadgeBg = '#fef3c7'; }
+        else if (errCode === '404') { errBadgeColor = '#dc2626'; errBadgeBg = '#fee2e2'; }
+        else if (errCode === '403') { errBadgeColor = '#991b1b'; errBadgeBg = '#fee2e2'; }
+
+        const errBadge = `
+            <span style="background:${errBadgeBg}; color:${errBadgeColor}; padding:3px 8px; border-radius:6px; font-weight:800; font-size:11px; font-family:monospace;">
+                ${errCode} ${escapeHtml(item.error_title || item.error_type || 'Error')}
+            </span>
+        `;
+
+        // User Chat Prompt Snippet
+        const fullPrompt = item.symptoms || item.user_prompt || '—';
+        const promptSnippet = fullPrompt.length > 55 ? fullPrompt.substring(0, 52) + '...' : fullPrompt;
+
+        // Model Badge
+        const modelBadge = `
+            <span style="background:#f1f5f9; color:#0f172a; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px; font-family:monospace; border:1px solid #e2e8f0;">
+                ${escapeHtml(item.model_name || 'gemini')}
+            </span>
+        `;
+
+        // Diagnostic summary snippet
+        const summaryText = item.error_summary || item.suggestion || '—';
+        const summarySnippet = summaryText.length > 60 ? summaryText.substring(0, 57) + '...' : summaryText;
+
+        return `
+            <tr style="border-bottom: 1px solid #f1f5f9;">
+                <td style="padding: 12px; font-size: 12px; color: #64748b; white-space:nowrap;">
+                    ${item.created_at || 'Just now'}
+                </td>
+                <td style="padding: 12px; font-size: 13px; max-width: 220px;">
+                    <div style="font-weight:600; color:#0f172a; cursor:pointer;" onclick="viewAiErrorDetail(${idx})" title="Click to view full chat">
+                        "${escapeHtml(promptSnippet)}"
+                    </div>
+                    <div style="font-size:11px; color:#94a3b8; margin-top:2px;">
+                        <i class="fa-regular fa-user"></i> ${escapeHtml(item.user_email || 'Mobile User')}
+                    </div>
+                </td>
+                <td style="padding: 12px; white-space:nowrap;">
+                    ${modelBadge}
+                    <div style="font-size:10px; color:#64748b; margin-top:3px;">Account #${(item.key_index ?? 0) + 1}</div>
+                </td>
+                <td style="padding: 12px;">${errBadge}</td>
+                <td style="padding: 12px;">${statusBadge}</td>
+                <td style="padding: 12px; font-size: 12px; color:#475569; max-width: 200px;">
+                    <div>${escapeHtml(summarySnippet)}</div>
+                </td>
+                <td style="padding: 12px; text-align:center; white-space:nowrap;">
+                    <button class="btn-secondary" onclick="viewAiErrorDetail(${idx})" style="padding:5px 10px; font-size:12px; border-radius:8px;">
+                        <i class="fa-solid fa-magnifying-glass"></i> View Details
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function viewAiErrorDetail(idx) {
+    const item = currentAiErrorLogs[idx];
+    if (!item) return;
+
+    const isRecovered = item.status === 'RECOVERED_BY_FALLBACK';
+    const statusHtml = isRecovered
+        ? `<span style="background:#fef3c7; color:#b45309; padding:4px 10px; border-radius:12px; font-weight:700; font-size:12px;"><i class="fa-solid fa-arrows-rotate"></i> Recovered via ${escapeHtml(item.recovered_by || 'Fallback Model')} (Zero User Impact)</span>`
+        : `<span style="background:#fee2e2; color:#dc2626; padding:4px 10px; border-radius:12px; font-weight:700; font-size:12px;"><i class="fa-solid fa-circle-xmark"></i> Request Failed (All Models Exhausted)</span>`;
+
+    Swal.fire({
+        title: `<strong>${escapeHtml(item.error_title || 'AI Model Error Diagnostic')}</strong>`,
+        width: '680px',
+        html: `
+            <div style="text-align:left; font-size:13px; line-height:1.5;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+                    <div>${statusHtml}</div>
+                    <div style="font-size:11px; color:#64748b;">${escapeHtml(item.created_at || '')}</div>
+                </div>
+
+                <div style="margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+                    <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; margin-bottom:4px;">
+                        <i class="fa-solid fa-comment-dots" style="color:#0284c7;"></i> Actual User Chat / Symptom Input
+                    </div>
+                    <div style="font-size:14px; font-weight:600; color:#0f172a; white-space:pre-wrap; word-break:break-word;">
+                        ${escapeHtml(item.symptoms || item.user_prompt || 'No prompt recorded')}
+                    </div>
+                    <div style="font-size:11px; color:#64748b; margin-top:6px;">
+                        User: <strong>${escapeHtml(item.user_email || 'Anonymous')}</strong>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:14px;">
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px;">
+                        <div style="font-size:10px; font-weight:700; color:#64748b;">MODEL ATTEMPTED</div>
+                        <div style="font-size:13px; font-weight:700; color:#0f172a; font-family:monospace; margin-top:2px;">
+                            ${escapeHtml(item.model_name || 'unknown')}
+                        </div>
+                    </div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px;">
+                        <div style="font-size:10px; font-weight:700; color:#64748b;">GOOGLE ACCOUNT KEY</div>
+                        <div style="font-size:13px; font-weight:700; color:#0f172a; margin-top:2px;">
+                            Account #${(item.key_index ?? 0) + 1}
+                        </div>
+                    </div>
+                </div>
+
+                <div style="margin-bottom:14px; background:#eff6ff; border-left:4px solid #0284c7; padding:12px; border-radius:4px;">
+                    <div style="font-size:11px; font-weight:800; color:#0369a1; text-transform:uppercase; margin-bottom:4px;">
+                        <i class="fa-solid fa-lightbulb"></i> Diagnostic Explanation & Actionable Fix
+                    </div>
+                    <div style="color:#1e293b; font-size:13px; font-weight:600; margin-bottom:4px;">
+                        ${escapeHtml(item.error_summary || 'Error occurred during generation')}
+                    </div>
+                    <div style="color:#475569; font-size:12px;">
+                        ${escapeHtml(item.suggestion || 'Review model configurations in ai_engine.py.')}
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <span style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">
+                            <i class="fa-solid fa-terminal"></i> Raw Gemini API Traceback (No Render logs needed)
+                        </span>
+                        <button type="button" id="copyRawErrBtn" style="background:none; border:none; color:#0284c7; font-size:11px; font-weight:600; cursor:pointer;">
+                            <i class="fa-regular fa-copy"></i> Copy Traceback
+                        </button>
+                    </div>
+                    <pre id="rawErrorPre" style="background:#0f172a; color:#f87171; padding:12px; border-radius:8px; font-size:11px; max-height:160px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; font-family:monospace; margin:0;">${escapeHtml(item.raw_error || 'No raw traceback available')}</pre>
+                </div>
+            </div>
+        `,
+        didOpen: () => {
+            const btn = document.getElementById('copyRawErrBtn');
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    const text = document.getElementById('rawErrorPre')?.innerText || '';
+                    navigator.clipboard.writeText(text);
+                    btn.innerHTML = '<i class="fa-solid fa-check"></i> Copied!';
+                    setTimeout(() => { btn.innerHTML = '<i class="fa-regular fa-copy"></i> Copy Traceback'; }, 2000);
+                });
+            }
+        },
+        confirmButtonText: 'Close',
+        confirmButtonColor: '#0284c7'
+    });
+}
+
+async function simulateTestAiError() {
+    const { value: formValues } = await Swal.fire({
+        title: 'Simulate AI Model Error',
+        html: `
+            <div style="text-align:left; font-size:13px;">
+                <p style="color:#64748b; margin-bottom:12px;">Simulate an AI error to verify how model overloads (503), deprecated models (404), and rate limits (429) appear in this dashboard without waiting for a real Google outage.</p>
+                <div style="margin-bottom:12px;">
+                    <label style="font-weight:600; display:block; margin-bottom:4px;">Error Scenario:</label>
+                    <select id="simErrorType" class="swal2-input" style="width:100%; margin:0; padding:8px; height:auto; font-size:13px;">
+                        <option value="503">503 - Model Overloaded (Auto Fallback)</option>
+                        <option value="404">404 - Model Not Found / Retired (gemini-3.5-flash)</option>
+                        <option value="429">429 - Rate Limit Exceeded (15 RPM)</option>
+                        <option value="403">403 - Permission Denied / Invalid API Key</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-weight:600; display:block; margin-bottom:4px;">Sample User Symptom Chat:</label>
+                    <input id="simPrompt" class="swal2-input" style="width:100%; margin:0; padding:8px; height:auto; font-size:13px;" value="I have been vomiting and had high fever for 2 days. What should I take?">
+                </div>
+            </div>
+        `,
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: 'Trigger Simulation',
+        confirmButtonColor: '#0284c7',
+        preConfirm: () => {
+            return {
+                error_type: document.getElementById('simErrorType').value,
+                symptoms: document.getElementById('simPrompt').value
+            };
+        }
+    });
+
+    if (!formValues) return;
+
+    try {
+        const res = await fetch('/api/admin/ai-errors/test', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${getToken()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(formValues)
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            await fetchAiErrors();
+            Swal.fire({
+                icon: 'success',
+                title: 'Simulation Created!',
+                text: 'The test AI error event has been recorded and is now visible in the table.',
+                timer: 1800,
+                showConfirmButton: false
+            });
+        }
+    } catch (e) {
+        Swal.fire('Error', 'Failed to simulate error: ' + e, 'error');
+    }
+}
+
+async function clearAiErrorLogs() {
+    const confirm = await Swal.fire({
+        title: 'Clear AI Error Logs?',
+        text: 'This will remove all error history from the database and memory.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#ef4444',
+        confirmButtonText: 'Yes, Clear All'
+    });
+    if (!confirm.isConfirmed) return;
+
+    try {
+        const res = await fetch('/api/admin/ai-errors', {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            await fetchAiErrors();
+            Swal.fire('Cleared!', 'AI error logs have been wiped.', 'success');
+        }
+    } catch (e) {
+        Swal.fire('Error', 'Failed to clear error logs: ' + e, 'error');
+    }
+}
+
+// =============================================
 // AI MONITORING
 // =============================================
 async function fetchAiMonitoring() {
     fetchAiQuota();
+    fetchAiErrors();
     const tbody = document.getElementById('aiMonitoringBody');
     tbody.innerHTML = `<tr><td colspan="7" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading data...</td></tr>`;
 

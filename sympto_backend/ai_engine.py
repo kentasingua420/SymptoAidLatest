@@ -4,6 +4,9 @@ import re
 import time
 import asyncio
 import threading
+import uuid
+from collections import deque
+from datetime import datetime
 from typing import Optional
 from dotenv import load_dotenv
 from google import genai
@@ -31,6 +34,126 @@ gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
 print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation.")
 
 _current_key_cursor = 0
+
+# Active, stable Google Gemini flash models (ordered by clinical reasoning capability)
+ACTIVE_MODELS_LIST = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+]
+
+# --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
+_recent_ai_errors = deque(maxlen=100)
+_ai_error_listeners = []
+
+def classify_gemini_error(e: Exception, model_name: str, key_index: int) -> dict:
+    """Classifies an AI error into a clean, human-readable diagnostic category with actionable advice."""
+    err_str = str(e)
+    if "503" in err_str or "overloaded" in err_str.lower() or "service unavailable" in err_str.lower():
+        return {
+            "error_code": "503",
+            "error_type": "MODEL_OVERLOADED",
+            "severity": "WARNING",
+            "title": "Model Overloaded (503)",
+            "summary": f"Google's servers for '{model_name}' are currently experiencing high traffic / overload.",
+            "suggestion": f"The model '{model_name}' was busy. Automatic failover routed to a fallback model. If this persists, Google is experiencing elevated latency."
+        }
+    elif "429" in err_str or "quota" in err_str.lower() or "rate limit" in err_str.lower() or "resource_exhausted" in err_str.lower():
+        return {
+            "error_code": "429",
+            "error_type": "RATE_LIMIT_EXCEEDED",
+            "severity": "WARNING",
+            "title": "Rate Limit / Quota Exceeded (429)",
+            "summary": f"Account #{key_index + 1} reached the 15 RPM or daily quota for '{model_name}'.",
+            "suggestion": f"Rotated automatically to next Google Account key. Ensure all 5 keys are configured in Render environment variables for 7,500 requests/day."
+        }
+    elif "404" in err_str or "not found" in err_str.lower():
+        return {
+            "error_code": "404",
+            "error_type": "MODEL_DEPRECATED_OR_NOT_FOUND",
+            "severity": "ERROR",
+            "title": "Model Not Found / Retired (404)",
+            "summary": f"Model '{model_name}' is not found or has been retired/deprecated by Google API.",
+            "suggestion": f"The model '{model_name}' is no longer available. Please update models_to_try in ai_engine.py to active models (e.g. gemini-2.5-flash, gemini-2.0-flash)."
+        }
+    elif "403" in err_str or "permission" in err_str.lower() or "PERMISSION_DENIED" in err_str or "api_key_invalid" in err_str.lower():
+        return {
+            "error_code": "403",
+            "error_type": "PERMISSION_DENIED",
+            "severity": "ERROR",
+            "title": "Key Permission Denied (403)",
+            "summary": f"Google Account Key #{key_index + 1} is unauthorized, invalid, or expired.",
+            "suggestion": f"Check GEMINI_API_KEY_{key_index + 1} in your environment variables. Ensure Generative Language API is enabled in Google Cloud / AI Studio."
+        }
+    else:
+        clean_err = err_str.replace('\n', ' ').strip()
+        if len(clean_err) > 180:
+            clean_err = clean_err[:177] + "..."
+        return {
+            "error_code": "500",
+            "error_type": "API_EXCEPTION",
+            "severity": "ERROR",
+            "title": "API Request Error",
+            "summary": f"Error calling '{model_name}': {clean_err}",
+            "suggestion": "Inspect the raw error traceback in View Details for connection, parameter, or formatting issues."
+        }
+
+def register_ai_error_listener(callback):
+    """Registers an external listener (e.g. from main.py) to receive diagnostic events for database persistence."""
+    if callback not in _ai_error_listeners:
+        _ai_error_listeners.append(callback)
+
+def record_ai_diagnostic_event(event: dict):
+    """Appends diagnostic event to thread-safe ring buffer and notifies registered listeners."""
+    if not event:
+        return
+    _recent_ai_errors.appendleft(event)
+    for listener in _ai_error_listeners:
+        try:
+            listener(event)
+        except Exception as ex:
+            print(f"[AI Diagnostics Listener Error] {ex}")
+
+def get_recent_ai_diagnostics(limit: int = 50) -> list:
+    """Returns the most recent in-memory diagnostic events."""
+    return list(_recent_ai_errors)[:limit]
+
+def clear_recent_ai_diagnostics():
+    """Clears in-memory diagnostic events."""
+    _recent_ai_errors.clear()
+
+def simulate_ai_diagnostic_error(
+    error_type: str = "503",
+    model_name: str = "gemini-3.5-flash",
+    symptoms_text: str = "Sample: Patient reporting recurring migraine, fever, and nausea since yesterday."
+) -> dict:
+    """Generates a realistic simulated diagnostic event for testing admin error observability."""
+    if error_type == "404":
+        sim_exc = Exception(f"404: models/{model_name} is not found for API version v1beta. Please update to a newer model.")
+    elif error_type == "429":
+        sim_exc = Exception(f"429: Resource exhausted. Quota exceeded for quota metric 'GenerateContentRequestsPerMinute' and limit '15' for model '{model_name}'")
+    elif error_type == "403":
+        sim_exc = Exception("403: The caller does not have permission / API_KEY_INVALID")
+    else:
+        sim_exc = Exception(f"503: The model {model_name} is currently overloaded. Please try again later.")
+
+    diag = classify_gemini_error(sim_exc, model_name, 0)
+    event = {
+        "id": str(uuid.uuid4())[:8],
+        "user_prompt": symptoms_text,
+        "user_email": "admin-simulation@symptoaid.local",
+        "model_name": model_name,
+        "key_index": 0,
+        "raw_error": str(sim_exc),
+        "status": "RECOVERED_BY_FALLBACK" if error_type == "503" else "FAILED",
+        "recovered_by": "Account #1 (gemini-2.5-flash)" if error_type == "503" else None,
+        "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+        **diag
+    }
+    record_ai_diagnostic_event(event)
+    return event
+
+
 
 def get_gemini_keys_metadata() -> list:
     """Returns safe metadata about configured Gemini API keys (index, masked key, active status)."""
@@ -1232,23 +1355,23 @@ async def call_gemini_analysis(
     }}
     """
     
-    models_to_try = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.6-flash",
-        "gemini-2.5-flash",
-    ]
+    models_to_try = list(ACTIVE_MODELS_LIST)
 
     response = None
     last_error = None
     chosen_key_index = None
     chosen_model_name = None
+    attempted_diagnostic_errors = []
 
     global _current_key_cursor
     num_clients = len(gemini_clients)
     start_cursor = _current_key_cursor
     _current_key_cursor = (_current_key_cursor + 1) % num_clients
     t0 = time.time()
+
+    user_identifier = "Mobile Patient"
+    if isinstance(profile, dict):
+        user_identifier = profile.get("email") or profile.get("full_name") or "Mobile Patient"
 
     for offset in range(num_clients):
         client_index = (start_cursor + offset) % num_clients
@@ -1270,19 +1393,34 @@ async def call_gemini_analysis(
                     break  
                 except Exception as e:
                     last_error = e
+                    diag = classify_gemini_error(e, model_name, client_index)
+                    err_event = {
+                        "id": str(uuid.uuid4())[:8],
+                        "user_prompt": symptoms_text,
+                        "user_email": user_identifier,
+                        "model_name": model_name,
+                        "key_index": client_index,
+                        "raw_error": str(e),
+                        "status": "FAILED",
+                        "recovered_by": None,
+                        "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+                        **diag
+                    }
+                    attempted_diagnostic_errors.append(err_event)
+
                     err_str = str(e)
                     if "503" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} overloaded, trying next model immediately...")
+                        print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next model immediately...")
                         break
                     elif "429" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} rate limited, trying next key/model...")
+                        print(f"[Key {client_index+1}] {model_name} rate limited (429), trying next key/model...")
                         await asyncio.sleep(0.5)
                         break  
                     elif "404" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
+                        print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
                         break  
                     elif "403" in err_str or "PERMISSION_DENIED" in err_str:
-                        print(f"[Key {client_index+1}] Key permission denied/invalid. Skipping entire key...")
+                        print(f"[Key {client_index+1}] Key permission denied/invalid (403). Skipping entire key...")
                         key_is_dead = True
                         break
                     else:
@@ -1297,6 +1435,16 @@ async def call_gemini_analysis(
         if response:
             print(f"[OK] Responded using Key {client_index+1}, Model: {chosen_model_name}")
             break
+
+    # Record and finalize all diagnostic events
+    if response:
+        for ev in attempted_diagnostic_errors:
+            ev["status"] = "RECOVERED_BY_FALLBACK"
+            ev["recovered_by"] = f"Account #{chosen_key_index+1} ({chosen_model_name})"
+            record_ai_diagnostic_event(ev)
+    else:
+        for ev in attempted_diagnostic_errors:
+            record_ai_diagnostic_event(ev)
 
     elapsed_ms = int((time.time() - t0) * 1000)
 
@@ -1556,22 +1704,22 @@ async def stream_gemini_analysis(
     }}
     """
 
-    models_to_try = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.6-flash",
-        "gemini-2.5-flash",
-    ]
+    models_to_try = list(ACTIVE_MODELS_LIST)
     full_text = ""
     last_error = None
     chosen_key_index = None
     chosen_model_name = None
+    attempted_diagnostic_errors = []
 
     global _current_key_cursor
     num_clients = len(gemini_clients)
     start_cursor = _current_key_cursor
     _current_key_cursor = (_current_key_cursor + 1) % num_clients
     t0 = time.time()
+
+    user_identifier = "Mobile Patient"
+    if isinstance(p, dict):
+        user_identifier = p.get("email") or p.get("full_name") or "Mobile Patient"
 
     for offset in range(num_clients):
         client_index = (start_cursor + offset) % num_clients
@@ -1633,23 +1781,44 @@ async def stream_gemini_analysis(
                         "response_ms": int(elapsed_ms)
                     }
 
+                    # Record recovered diagnostic errors
+                    for ev in attempted_diagnostic_errors:
+                        ev["status"] = "RECOVERED_BY_FALLBACK"
+                        ev["recovered_by"] = f"Account #{chosen_key_index + 1} ({chosen_model_name})"
+                        record_ai_diagnostic_event(ev)
+
                     yield ("metadata", parsed)
                     return
                 except Exception as e:
                     last_error = e
+                    diag = classify_gemini_error(e, model_name, client_index)
+                    err_event = {
+                        "id": str(uuid.uuid4())[:8],
+                        "user_prompt": symptoms_text,
+                        "user_email": user_identifier,
+                        "model_name": model_name,
+                        "key_index": client_index,
+                        "raw_error": str(e),
+                        "status": "FAILED",
+                        "recovered_by": None,
+                        "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+                        **diag
+                    }
+                    attempted_diagnostic_errors.append(err_event)
+
                     err_str = str(e)
                     if "503" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} overloaded, trying next model immediately...")
+                        print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next model immediately...")
                         break
                     elif "429" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} rate limited, trying next model...")
+                        print(f"[Key {client_index+1}] {model_name} rate limited (429), trying next model...")
                         await asyncio.sleep(0.5)
                         break
                     elif "404" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} not found, trying next model...")
+                        print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
                         break
                     elif "403" in err_str or "PERMISSION_DENIED" in err_str:
-                        print(f"[Key {client_index+1}] Key permission denied/invalid. Skipping entire key...")
+                        print(f"[Key {client_index+1}] Key permission denied/invalid (403). Skipping entire key...")
                         key_is_dead = True
                         break
                     else:
@@ -1661,6 +1830,10 @@ async def stream_gemini_analysis(
                 break
         if full_text:
             break
+
+    # Record failed diagnostic errors if stream failed
+    for ev in attempted_diagnostic_errors:
+        record_ai_diagnostic_event(ev)
 
     if not full_text:
         raise last_error
@@ -1797,12 +1970,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     }}
     """
 
-    models_to_try = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.6-flash",
-        "gemini-2.5-flash",
-    ]
+    models_to_try = list(ACTIVE_MODELS_LIST)
     response = None
     last_error = None
     chosen_key_index = None

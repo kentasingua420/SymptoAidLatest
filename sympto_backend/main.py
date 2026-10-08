@@ -21,7 +21,12 @@ from pydantic import BaseModel
 import mysql.connector
 
 from database import get_db_connection
-from ai_engine import call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata, draft_offline_symptom, sanitize_clinical_reply, check_social_greeting_or_gratitude
+from ai_engine import (
+    call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata,
+    draft_offline_symptom, sanitize_clinical_reply, check_social_greeting_or_gratitude,
+    get_recent_ai_diagnostics, clear_recent_ai_diagnostics, register_ai_error_listener,
+    simulate_ai_diagnostic_error, ACTIVE_MODELS_LIST
+)
 
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv()
@@ -265,6 +270,77 @@ def ensure_ai_token_usage_table():
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
+
+def ensure_ai_error_logs_table():
+    """Create the ai_error_logs table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ai_error_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_email VARCHAR(255) DEFAULT 'Anonymous',
+                symptoms TEXT,
+                model_name VARCHAR(100) NOT NULL,
+                key_index INT NOT NULL DEFAULT 0,
+                error_code VARCHAR(50) DEFAULT 'UNKNOWN',
+                error_type VARCHAR(100) NOT NULL DEFAULT 'API_ERROR',
+                error_title VARCHAR(255) DEFAULT '',
+                error_summary TEXT,
+                suggestion TEXT,
+                raw_error TEXT,
+                status VARCHAR(50) DEFAULT 'FAILED',
+                recovered_by VARCHAR(100) DEFAULT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ai_error_created (created_at),
+                INDEX idx_ai_error_model (model_name),
+                INDEX idx_ai_error_code (error_code),
+                INDEX idx_ai_error_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"AI error logs table setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def _save_ai_diagnostic_event_to_db(event: dict):
+    """Persists an AI diagnostic error or recovery event into MySQL."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO ai_error_logs 
+            (user_email, symptoms, model_name, key_index, error_code, error_type, error_title, error_summary, suggestion, raw_error, status, recovered_by, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        """, (
+            str(event.get("user_email") or "Anonymous")[:255],
+            str(event.get("user_prompt") or "")[:2000],
+            str(event.get("model_name") or "unknown")[:100],
+            int(event.get("key_index", 0)),
+            str(event.get("error_code") or "UNKNOWN")[:50],
+            str(event.get("error_type") or "API_ERROR")[:100],
+            str(event.get("title") or "")[:255],
+            str(event.get("summary") or "")[:1000],
+            str(event.get("suggestion") or "")[:1000],
+            str(event.get("raw_error") or "")[:4000],
+            str(event.get("status") or "FAILED")[:50],
+            event.get("recovered_by")
+        ))
+        conn.commit()
+    except Exception as ex:
+        print(f"Failed to persist AI diagnostic error to DB: {ex}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+# Register the DB persister with ai_engine
+register_ai_error_listener(_save_ai_diagnostic_event_to_db)
 
 def record_ai_token_usage(usage_dict: dict, status: str = "SUCCESS"):
     """Persists token usage and response latency from Gemini generation calls."""
@@ -514,6 +590,7 @@ async def _run_startup_checks():
         await asyncio.to_thread(ensure_user_active_sessions_table)
         await asyncio.to_thread(ensure_admin_table)
         await asyncio.to_thread(ensure_ai_token_usage_table)
+        await asyncio.to_thread(ensure_ai_error_logs_table)
         await asyncio.to_thread(ensure_offline_symptoms_table)
         print("[DB] Background schema verifications completed successfully.")
     except Exception as e:
@@ -2894,8 +2971,9 @@ async def check_symptoms(request: SymptomRequest):
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
             FROM user_profiles u
+            JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id
             WHERE u.user_id = %s
         """, (request.user_id,))
@@ -3071,8 +3149,9 @@ async def check_symptoms_stream(request: SymptomRequest):
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
             FROM user_profiles u
+            JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id
             WHERE u.user_id = %s
         """, (request.user_id,))
@@ -3567,6 +3646,90 @@ async def save_admin_comment(request: AdminCommentRequest, authorization: str = 
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
+
+# --- LIVE AI ERROR DIAGNOSTICS & MODEL MONITORING ---
+class SimulateAiErrorRequest(BaseModel):
+    error_type: Optional[str] = "503"
+    model_name: Optional[str] = "gemini-3.5-flash"
+    symptoms: Optional[str] = "Sample: Patient reporting recurring migraine, fever, and nausea since yesterday."
+
+@app.get("/api/admin/ai-errors")
+async def get_ai_diagnostic_errors(authorization: str = Header(None)):
+    """Returns persistent and in-memory AI model error and failover diagnostics for admin monitoring."""
+    verify_admin_token(authorization)
+    
+    conn = None
+    cursor = None
+    db_logs = []
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, user_email, symptoms, model_name, key_index, error_code, error_type,
+                   error_title, error_summary, suggestion, raw_error, status, recovered_by, created_at
+            FROM ai_error_logs
+            ORDER BY created_at DESC
+            LIMIT 100
+        """)
+        db_logs = cursor.fetchall() or []
+        for r in db_logs:
+            if r.get("created_at"):
+                r["created_at"] = r["created_at"].strftime("%Y-%m-%d %I:%M:%S %p")
+    except Exception as ex:
+        print(f"Error querying ai_error_logs: {ex}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+    # Blend with in-memory diagnostics if DB is empty
+    mem_logs = get_recent_ai_diagnostics()
+    final_logs = db_logs if db_logs else mem_logs
+
+    total_count = len(final_logs)
+    failed_count = sum(1 for x in final_logs if x.get("status") == "FAILED")
+    recovered_count = sum(1 for x in final_logs if x.get("status") == "RECOVERED_BY_FALLBACK")
+
+    return {
+        "status": "success",
+        "active_models": ACTIVE_MODELS_LIST,
+        "metrics": {
+            "total_errors": total_count,
+            "failed_outages": failed_count,
+            "recovered_by_fallback": recovered_count,
+            "health": "CRITICAL" if failed_count > 0 else ("CAUTION" if recovered_count > 0 else "OPTIMAL")
+        },
+        "logs": final_logs
+    }
+
+@app.post("/api/admin/ai-errors/test")
+async def test_simulate_ai_error(request: SimulateAiErrorRequest, authorization: str = Header(None)):
+    """Allows admin to simulate an AI model error (503, 404, 429) to test dashboard observability."""
+    verify_admin_token(authorization)
+    event = simulate_ai_diagnostic_error(
+        error_type=request.error_type or "503",
+        model_name=request.model_name or "gemini-3.5-flash",
+        symptoms_text=request.symptoms or "Sample: Patient reporting recurring migraine, fever, and nausea since yesterday."
+    )
+    return {"status": "success", "event": event}
+
+@app.delete("/api/admin/ai-errors")
+async def clear_ai_diagnostic_errors(authorization: str = Header(None)):
+    """Clears AI error logs from both MySQL and in-memory buffer."""
+    verify_admin_token(authorization)
+    clear_recent_ai_diagnostics()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("TRUNCATE TABLE ai_error_logs")
+        conn.commit()
+    except Exception as ex:
+        print(f"Error truncating ai_error_logs: {ex}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+    return {"status": "success", "message": "AI diagnostic error logs cleared successfully."}
 
 # --- OFFLINE KNOWLEDGE BASE ENDPOINTS ---
 

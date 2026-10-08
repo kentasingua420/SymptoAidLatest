@@ -176,3 +176,26 @@ CREATE TABLE user_active_sessions (
     last_seen DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- TABLE: ai_error_logs (Live AI Model Errors, Rate Limits & Diagnostic Log)
+CREATE TABLE ai_error_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_email VARCHAR(255) DEFAULT 'Anonymous',
+    symptoms TEXT,
+    model_name VARCHAR(100) NOT NULL,
+    key_index INT NOT NULL DEFAULT 0,
+    error_code VARCHAR(50) DEFAULT 'UNKNOWN',
+    error_type VARCHAR(100) NOT NULL DEFAULT 'API_ERROR',
+    error_title VARCHAR(255) DEFAULT '',
+    error_summary TEXT,
+    suggestion TEXT,
+    raw_error TEXT,
+    status VARCHAR(50) DEFAULT 'FAILED',
+    recovered_by VARCHAR(100) DEFAULT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ai_error_created (created_at),
+    INDEX idx_ai_error_model (model_name),
+    INDEX idx_ai_error_code (error_code),
+    INDEX idx_ai_error_status (status)
+);
+
