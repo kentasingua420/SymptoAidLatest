@@ -127,6 +127,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _confirmAndSaveProfile() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.person_outline_rounded, color: Color(0xFF0052CC), size: 24),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Update Profile?',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540)),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Are you sure you want to update your profile? Your updated profile details will be saved securely.',
+          style: TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00875A),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Yes, Update', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      _saveProfile();
+    }
+  }
+
   Future<void> _saveProfile() async {
     setState(() => _isSaving = true);
     final prefs = await SharedPreferences.getInstance();
@@ -366,16 +412,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     width: double.infinity,
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _isSaving ? null : _saveProfile,
-                      child: _isSaving
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text('Save', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      onPressed: _isSaving ? null : _confirmAndSaveProfile,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF00875A), 
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         elevation: 1,
                       ),
+                      child: _isSaving
+                          ? const CircularProgressIndicator(color: Colors.white)
+                          : const Text('Save', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   const SizedBox(height: 20),

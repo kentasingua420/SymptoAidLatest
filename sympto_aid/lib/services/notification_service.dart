@@ -211,8 +211,12 @@ class NotificationService {
     required String drugName,
     required int doseNumber,
     required DateTime scheduledTime,
+    int? intervalMinutes,
   }) async {
     final now = DateTime.now();
+    final intervalStr = intervalMinutes != null && intervalMinutes > 0
+        ? (intervalMinutes >= 60 ? '${intervalMinutes ~/ 60}-hour' : '$intervalMinutes-minute')
+        : 'safety';
 
     // 1. 5-Minute Warning (ID 8887)
     final fiveMinBefore = scheduledTime.subtract(const Duration(minutes: 5));
@@ -220,7 +224,7 @@ class NotificationService {
       await _scheduleSingle(
         id: 8887,
         title: '⏰ 5 Minutes Left — $drugName',
-        body: 'Almost done! 5 minutes remaining on your 4-hour recovery interval. Prepare for your Dose #$doseNumber check-in.',
+        body: 'Almost done! 5 minutes remaining on your $intervalStr recovery interval. Prepare for your Dose #$doseNumber check-in.',
         targetTime: fiveMinBefore,
       );
     }
@@ -230,7 +234,7 @@ class NotificationService {
       await _scheduleSingle(
         id: 8888,
         title: '🔔 Time for Dose #$doseNumber Check-In!',
-        body: 'Safe 4-hour interval for $drugName has finished. Tap to log your recovery check-in.',
+        body: 'Safe $intervalStr interval for $drugName has finished. Tap to log your recovery check-in.',
         targetTime: scheduledTime,
       );
     }

@@ -74,14 +74,15 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 32
-APP_LATEST_VERSION_NAME = "1.3.1"
+APP_LATEST_VERSION_CODE = 33
+APP_LATEST_VERSION_NAME = "1.3.2"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Saved Profiles UI: Safe bottom padding ensuring buttons are completely visible above system navigation.\n"
-    "• Account Badging: Updated account indicators to 'Recent' for the most recently used account.\n"
-    "• Clean Display: Formatted profile usernames and email subheaders for saved profiles.\n"
-    "• Performance, security, and UI improvements."
+    "• Smart OTC Categorization: Accurate remedy classification recognizing throat lozenges, saline washes, and soothing liquids as safe complementary relief.\n"
+    "• Intelligent Overdose Warnings: Overdose alerts reserved strictly for genuine overlapping active ingredients (e.g. Paracetamol + Paracetamol, NSAID + NSAID).\n"
+    "• Dynamic Medication Intervals: Customized dosing intervals (24h once-daily, 12h twice-daily, 8h, 6h, 4h) with matching notification alarms.\n"
+    "• Profile Confirmation Dialogs: Added safety confirmation prompts before updating personal and medical profile details.\n"
+    "• Streamlined Questions UI: Cleaned quick reply panel for clarifying symptom assessments."
 )
 
 @app.get("/api/app-version")

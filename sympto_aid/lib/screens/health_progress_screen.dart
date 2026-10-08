@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../constants.dart';
 import '../models/chat_message.dart';
 import '../services/notification_service.dart';
+import '../services/medication_safety_service.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
 import '../widgets/skeleton_loader.dart';
@@ -45,7 +46,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   Timer? _countdownTicker;
   String? _activeTrackerDrug;
   int _trackerDoseNumber = 0;
-  final int _trackerMaxDoses = 4;
+  int _trackerMaxDoses = 4;
   int _trackerIntervalMinutes = 240; // 4 hours safe interval
   DateTime? _trackerDoseStartTime;
   DateTime? _trackerNextDoseTime;
@@ -95,6 +96,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final drug = prefs.getString('${prefix}drug');
       final dose = prefs.getInt('${prefix}dose') ?? 0;
       final interval = prefs.getInt('${prefix}interval') ?? 240;
+      final maxDoses = prefs.getInt('${prefix}max_doses');
       final startTimeStr = prefs.getString('${prefix}start_time');
       final status = prefs.getString('${prefix}status') ?? 'IDLE';
 
@@ -120,6 +122,11 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       _activeTrackerDrug = drug;
       _trackerDoseNumber = dose;
       _trackerIntervalMinutes = interval;
+      if (maxDoses != null) {
+        _trackerMaxDoses = maxDoses;
+      } else {
+        _trackerMaxDoses = MedicationSafetyService.getMedicationInfo(drug).maxDoses;
+      }
 
       if (startTimeStr != null) {
         _trackerDoseStartTime = DateTime.tryParse(startTimeStr);
@@ -137,7 +144,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         if (now.isAfter(_trackerNextDoseTime!)) {
           _countdownDisplay = '00:00:00';
           _countdownProgress = 1.0;
-          _trackerStatus = (_trackerDoseNumber >= 4) ? 'ESCALATE' : 'CHECKIN_DUE';
+          _trackerStatus = (_trackerDoseNumber >= _trackerMaxDoses) ? 'ESCALATE' : 'CHECKIN_DUE';
           await _saveTrackerState();
         } else {
           _trackerStatus = 'COUNTDOWN';
@@ -163,12 +170,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         await prefs.remove('${prefix}drug');
         await prefs.remove('${prefix}dose');
         await prefs.remove('${prefix}interval');
+        await prefs.remove('${prefix}max_doses');
         await prefs.remove('${prefix}start_time');
         await prefs.setString('${prefix}status', 'IDLE');
       } else {
         await prefs.setString('${prefix}drug', _activeTrackerDrug!);
         await prefs.setInt('${prefix}dose', _trackerDoseNumber);
         await prefs.setInt('${prefix}interval', _trackerIntervalMinutes);
+        await prefs.setInt('${prefix}max_doses', _trackerMaxDoses);
         if (_trackerDoseStartTime != null) {
           await prefs.setString('${prefix}start_time', _trackerDoseStartTime!.toIso8601String());
         }
@@ -213,7 +222,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         _countdownTicker?.cancel();
         _countdownDisplay = '00:00:00';
         _countdownProgress = 1.0;
-        if (_trackerDoseNumber >= 4) {
+        if (_trackerDoseNumber >= _trackerMaxDoses) {
           _trackerStatus = 'ESCALATE';
         } else {
           _trackerStatus = 'CHECKIN_DUE';
@@ -382,11 +391,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     }
     // Clean trailing punctuation
     cleaned = cleaned.replaceAll(RegExp(r'[,.;\-]+$'), '').trim();
-    return cleaned.isNotEmpty ? cleaned : raw.trim();
+    return MedicationSafetyService.extractCleanName(raw);
   }
 
-  void _logDoseTaken(String drugName) async {
+  void _logDoseTaken(String drugName, {String? instructions}) async {
     final cleanName = _cleanDrugName(drugName);
+    final medInfo = MedicationSafetyService.getMedicationInfo(drugName, fullInstructions: instructions);
+
     if (_activeTrackerDrug != cleanName || _trackerStatus == 'IDLE' || _trackerStatus == 'RESOLVED') {
       _activeTrackerDrug = cleanName;
       _trackerDoseNumber = 1;
@@ -394,11 +405,15 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       _trackerDoseNumber += 1;
     }
 
-    _trackerIntervalMinutes = 240; // 4 hours
+    _trackerIntervalMinutes = medInfo.intervalMinutes;
+    _trackerMaxDoses = medInfo.maxDoses;
     _trackerDoseStartTime = DateTime.now();
     _trackerNextDoseTime = _trackerDoseStartTime!.add(Duration(minutes: _trackerIntervalMinutes));
     _trackerStatus = 'COUNTDOWN';
-    _countdownDisplay = '04:00:00';
+
+    final initHours = _trackerIntervalMinutes ~/ 60;
+    final initMins = _trackerIntervalMinutes % 60;
+    _countdownDisplay = '${initHours.toString().padLeft(2, '0')}:${initMins.toString().padLeft(2, '0')}:00';
     _countdownProgress = 0.0;
 
     // Reset previous recovery verdict since a new active medication cycle is started
@@ -415,6 +430,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       drugName: _activeTrackerDrug!,
       doseNumber: _trackerDoseNumber,
       scheduledTime: _trackerNextDoseTime!,
+      intervalMinutes: _trackerIntervalMinutes,
     );
 
     if (!mounted) return;
@@ -477,9 +493,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                             color: const Color(0xFF22C55E).withValues(alpha: 0.25),
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: const Text(
-                            '4h Timer',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF86EFAC)),
+                          child: Text(
+                            initHours > 0 ? '${initHours}h Timer' : '${initMins}m Timer',
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF86EFAC)),
                           ),
                         ),
                       ],
@@ -505,37 +521,100 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     );
   }
 
-  void _confirmSwitchTracker(String newDrug) {
+  void _confirmSwitchTracker(String newDrug, {String? instructions}) {
+    final interaction = MedicationSafetyService.checkInteraction(
+      activeDrug: _activeTrackerDrug ?? '',
+      candidateDrug: newDrug,
+    );
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Switch Active Tracker?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540))),
+        title: Row(
+          children: [
+            Icon(
+              interaction.isDangerousOverdose
+                  ? Icons.warning_rounded
+                  : (interaction.type == RemedyInteractionType.safeComplementary
+                      ? Icons.verified_user_rounded
+                      : Icons.swap_horiz_rounded),
+              color: interaction.isDangerousOverdose
+                  ? const Color(0xFFDC2626)
+                  : (interaction.type == RemedyInteractionType.safeComplementary
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF0052CC)),
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                interaction.isDangerousOverdose
+                    ? 'Overdose Risk Alert'
+                    : (interaction.type == RemedyInteractionType.safeComplementary
+                        ? 'Safe Soothing Remedy'
+                        : 'Switch Active Tracker?'),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFF0A2540)),
+              ),
+            ),
+          ],
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'A dose tracker is currently running for "$_activeTrackerDrug". Do you want to stop it and start Dose #1 for "$newDrug"?',
-              style: const TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.4),
+              style: const TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.4),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(11),
               decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
+                color: interaction.isDangerousOverdose
+                    ? const Color(0xFFFEF2F2)
+                    : (interaction.type == RemedyInteractionType.safeComplementary
+                        ? const Color(0xFFF0FDF4)
+                        : const Color(0xFFFFFBEB)),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFCA5A5)),
+                border: Border.all(
+                  color: interaction.isDangerousOverdose
+                      ? const Color(0xFFFCA5A5)
+                      : (interaction.type == RemedyInteractionType.safeComplementary
+                          ? const Color(0xFFBBF7D0)
+                          : const Color(0xFFFDE68A)),
+                ),
               ),
-              child: const Row(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 18),
-                  SizedBox(width: 8),
+                  Icon(
+                    interaction.isDangerousOverdose
+                        ? Icons.warning_amber_rounded
+                        : (interaction.type == RemedyInteractionType.safeComplementary
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.info_outline_rounded),
+                    color: interaction.isDangerousOverdose
+                        ? const Color(0xFFDC2626)
+                        : (interaction.type == RemedyInteractionType.safeComplementary
+                            ? const Color(0xFF16A34A)
+                            : const Color(0xFFD97706)),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Safety Warning: Do NOT ingest both medications simultaneously. If you have already taken your previous pill, wait until the safe 4-6 hour interval has elapsed to prevent an accidental overdose.',
-                      style: TextStyle(fontSize: 11.5, color: Color(0xFF991B1B), height: 1.35, fontWeight: FontWeight.w500),
+                      interaction.message,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: interaction.isDangerousOverdose
+                            ? const Color(0xFF991B1B)
+                            : (interaction.type == RemedyInteractionType.safeComplementary
+                                ? const Color(0xFF166534)
+                                : const Color(0xFF92400E)),
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -548,17 +627,31 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
           ),
+          if (interaction.type == RemedyInteractionType.safeComplementary)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Safe relief noted. Your $_activeTrackerDrug timer remains active!'),
+                    backgroundColor: const Color(0xFF16A34A),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+              child: const Text('Keep Active Timer', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold)),
+            ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
-              _logDoseTaken(newDrug);
+              _logDoseTaken(newDrug, instructions: instructions);
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0A2540),
+              backgroundColor: interaction.isDangerousOverdose ? const Color(0xFFDC2626) : const Color(0xFF0A2540),
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            child: const Text('Switch'),
+            child: Text(interaction.isDangerousOverdose ? 'I Understand, Switch' : 'Switch Tracker'),
           ),
         ],
       ),
@@ -665,9 +758,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(
-              'It has been 4 hours since Dose #$_trackerDoseNumber of ${_activeTrackerDrug ?? 'your medication'}. How are you feeling now?',
-              style: const TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.45),
+            Builder(
+              builder: (context) {
+                final intervalStr = _trackerIntervalMinutes >= 60
+                    ? '${_trackerIntervalMinutes ~/ 60} hour${_trackerIntervalMinutes ~/ 60 > 1 ? 's' : ''}'
+                    : '$_trackerIntervalMinutes minutes';
+                return Text(
+                  'It has been $intervalStr since Dose #$_trackerDoseNumber of ${_activeTrackerDrug ?? 'your medication'}. How are you feeling now?',
+                  style: const TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.45),
+                );
+              },
             ),
             const SizedBox(height: 20),
 
@@ -853,7 +953,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     _recoveryVerdictTime = DateTime.now();
     _recoveryDrug = _activeTrackerDrug ?? 'medication';
     _saveTrackerState();
-    if (_trackerDoseNumber >= 3) {
+    if (_trackerDoseNumber >= _trackerMaxDoses) {
       _trackerStatus = 'ESCALATE';
       _saveTrackerState();
       setState(() {});
@@ -861,6 +961,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     } else {
       final nextDose = _trackerDoseNumber + 1;
       final drug = _activeTrackerDrug ?? 'medication';
+      final intervalStr = _trackerIntervalMinutes >= 60
+          ? '${_trackerIntervalMinutes ~/ 60}-hour'
+          : '$_trackerIntervalMinutes-minute';
 
       showDialog(
         context: context,
@@ -885,7 +988,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
               ),
               const SizedBox(height: 10),
               Text(
-                'Since the 4-hour safety interval has passed, you may safely take Dose #$nextDose of $drug now.',
+                'Since the $intervalStr safety interval has passed, you may safely take Dose #$nextDose of $drug now.',
                 style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -1208,15 +1311,15 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: const Color(0xFFFDE68A)),
                     ),
-                    child: const Row(
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.shield_rounded, size: 16, color: Color(0xFFD97706)),
-                        SizedBox(width: 8),
+                        const Icon(Icons.shield_rounded, size: 16, color: Color(0xFFD97706)),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Anti-Overdose Safety Lock active. Next dose is locked until the safe 4-hour window completes. Do NOT take other pills or remedies at the same time to avoid an accidental overdose.',
-                            style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), height: 1.35, fontWeight: FontWeight.w500),
+                            'Anti-Overdose Safety Lock active. Next dose is locked until the safe ${_trackerIntervalMinutes >= 60 ? '${_trackerIntervalMinutes ~/ 60}-hour' : '$_trackerIntervalMinutes-minute'} window completes. Do NOT take conflicting pills at the same time.',
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF92400E), height: 1.35, fontWeight: FontWeight.w500),
                           ),
                         ),
                       ],
@@ -1231,13 +1334,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                         child: const Icon(Icons.check_circle_outline_rounded, color: Color(0xFFD97706), size: 22),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('4-Hour Safe Interval Completed', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                            SizedBox(height: 2),
-                            Text('Please complete a quick check-in before taking any further dose.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                            Text(
+                              '${_trackerIntervalMinutes >= 60 ? '${_trackerIntervalMinutes ~/ 60}-Hour' : '$_trackerIntervalMinutes-Minute'} Safe Interval Completed',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540)),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text('Please complete a quick check-in before taking any further dose.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                           ],
                         ),
                       ),
@@ -1683,10 +1789,77 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       }
     }
 
+    final medInfo = MedicationSafetyService.getMedicationInfo(
+      drugName,
+      fullInstructions: drugInstructions,
+    );
+
     final bool isThisDrugActive = _activeTrackerDrug != null &&
         (_activeTrackerDrug!.toLowerCase() == drugName.toLowerCase() ||
             drugName.toLowerCase().contains(_activeTrackerDrug!.toLowerCase()) ||
             _activeTrackerDrug!.toLowerCase().contains(drugName.toLowerCase()));
+
+    final bool hasActiveTracker = _trackerStatus != 'IDLE' &&
+        _trackerStatus != 'RESOLVED' &&
+        _activeTrackerDrug != null &&
+        _activeTrackerDrug!.isNotEmpty;
+
+    final InteractionCheckResult? interaction = (hasActiveTracker && !isThisDrugActive)
+        ? MedicationSafetyService.checkInteraction(
+            activeDrug: _activeTrackerDrug!,
+            candidateDrug: drugName,
+          )
+        : null;
+
+    IconData formatIcon;
+    Color formatIconColor;
+    Color formatBgColor;
+    String formatBadge;
+
+    if (isThisDrugActive) {
+      formatIcon = Icons.medication_rounded;
+      formatIconColor = const Color(0xFF0284C7);
+      formatBgColor = const Color(0xFFE0F2FE);
+      formatBadge = 'Active';
+    } else if (medInfo.isSoothingComplementary) {
+      switch (medInfo.format) {
+        case RemedyFormat.lozenge:
+          formatIcon = Icons.bubble_chart_rounded;
+          formatBadge = 'Throat Lozenge';
+          break;
+        case RemedyFormat.sprayOrGargle:
+          formatIcon = Icons.air_rounded;
+          formatBadge = 'Nasal / Oral Wash';
+          break;
+        case RemedyFormat.topicalRub:
+          formatIcon = Icons.spa_rounded;
+          formatBadge = 'Topical Balm / Rub';
+          break;
+        case RemedyFormat.hydrationSalt:
+          formatIcon = Icons.local_drink_rounded;
+          formatBadge = 'Hydration / ORS';
+          break;
+        case RemedyFormat.naturalRemedy:
+          formatIcon = Icons.eco_rounded;
+          formatBadge = 'Home Remedy';
+          break;
+        default:
+          formatIcon = Icons.healing_rounded;
+          formatBadge = 'Soothing Relief';
+      }
+      formatIconColor = const Color(0xFF16A34A);
+      formatBgColor = const Color(0xFFDCFCE7);
+    } else if (medInfo.format == RemedyFormat.soothingLiquid) {
+      formatIcon = Icons.liquor_rounded;
+      formatIconColor = const Color(0xFF0D9488);
+      formatBgColor = const Color(0xFFCCFBF1);
+      formatBadge = 'Liquid Suspension';
+    } else {
+      formatIcon = Icons.medication_rounded;
+      formatIconColor = const Color(0xFF0052CC);
+      formatBgColor = const Color(0xFFEFF6FF);
+      formatBadge = 'Oral Medication';
+    }
 
     return Container(
       width: double.infinity,
@@ -1717,13 +1890,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 margin: const EdgeInsets.only(top: 2),
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: isThisDrugActive ? const Color(0xFFE0F2FE) : const Color(0xFFDCFCE7),
+                  color: formatBgColor,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(
-                  Icons.medication_rounded,
+                  formatIcon,
                   size: 18,
-                  color: isThisDrugActive ? const Color(0xFF0284C7) : const Color(0xFF16A34A),
+                  color: formatIconColor,
                 ),
               ),
               const SizedBox(width: 12),
@@ -1731,13 +1904,34 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      drugName,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0A2540),
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            drugName,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0A2540),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: formatBgColor,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            formatBadge,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w600,
+                              color: formatIconColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (drugInstructions.isNotEmpty) ...[
                       const SizedBox(height: 4),
@@ -1758,24 +1952,65 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           if (!isCompact) ...[
             const SizedBox(height: 10),
             const Divider(height: 1, color: Color(0xFFF1F5F9)),
-            if (_trackerStatus != 'IDLE' && _trackerStatus != 'RESOLVED' && _activeTrackerDrug != null && !isThisDrugActive) ...[
+            if (interaction != null) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFFBEB),
+                  color: interaction.isDangerousOverdose
+                      ? const Color(0xFFFEF2F2)
+                      : (interaction.type == RemedyInteractionType.safeComplementary
+                          ? const Color(0xFFF0FDF4)
+                          : (interaction.type == RemedyInteractionType.alternativeOption
+                              ? const Color(0xFFFFFBEB)
+                              : const Color(0xFFF0F9FF))),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
+                  border: Border.all(
+                    color: interaction.isDangerousOverdose
+                        ? const Color(0xFFFCA5A5)
+                        : (interaction.type == RemedyInteractionType.safeComplementary
+                            ? const Color(0xFFBBF7D0)
+                            : (interaction.type == RemedyInteractionType.alternativeOption
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFFBAE6FD))),
+                  ),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFD97706)),
+                    Icon(
+                      interaction.isDangerousOverdose
+                          ? Icons.warning_amber_rounded
+                          : (interaction.type == RemedyInteractionType.safeComplementary
+                              ? Icons.check_circle_outline_rounded
+                              : (interaction.type == RemedyInteractionType.alternativeOption
+                                  ? Icons.swap_calls_rounded
+                                  : Icons.info_outline_rounded)),
+                      size: 15,
+                      color: interaction.isDangerousOverdose
+                          ? const Color(0xFFDC2626)
+                          : (interaction.type == RemedyInteractionType.safeComplementary
+                              ? const Color(0xFF16A34A)
+                              : (interaction.type == RemedyInteractionType.alternativeOption
+                                  ? const Color(0xFFD97706)
+                                  : const Color(0xFF0284C7))),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Do NOT take this together with active $_activeTrackerDrug. Combining multiple remedies can cause an accidental overdose.',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF92400E), fontWeight: FontWeight.w600, height: 1.3),
+                        interaction.message,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: interaction.isDangerousOverdose
+                              ? const Color(0xFF991B1B)
+                              : (interaction.type == RemedyInteractionType.safeComplementary
+                                  ? const Color(0xFF166534)
+                                  : (interaction.type == RemedyInteractionType.alternativeOption
+                                      ? const Color(0xFF92400E)
+                                      : const Color(0xFF0369A1))),
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
                       ),
                     ),
                   ],
@@ -1832,20 +2067,25 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                     ElevatedButton.icon(
                       onPressed: () {
                         if (_activeTrackerDrug != null && _trackerStatus != 'IDLE' && !isThisDrugActive) {
-                          _confirmSwitchTracker(drugName);
+                          _confirmSwitchTracker(drugName, instructions: drugInstructions);
                         } else {
-                          _logDoseTaken(drugName);
+                          _logDoseTaken(drugName, instructions: drugInstructions);
                         }
                       },
-                      icon: const Icon(Icons.alarm_add_rounded, size: 14),
+                      icon: Icon(
+                        medInfo.isSoothingComplementary ? Icons.spa_rounded : Icons.alarm_add_rounded,
+                        size: 14,
+                      ),
                       label: Text(
                         _trackerStatus == 'IDLE' || _activeTrackerDrug == null
-                            ? 'Start Dose #1 Timer'
-                            : 'Switch to this Med',
+                            ? (medInfo.isSoothingComplementary ? 'Use Soothing Remedy' : 'Start Dose #1 Timer')
+                            : (medInfo.isSoothingComplementary ? 'Use Soothing Remedy' : 'Switch to this Med'),
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                       ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0A2540),
+                        backgroundColor: medInfo.isSoothingComplementary
+                            ? const Color(0xFF059669)
+                            : const Color(0xFF0A2540),
                         foregroundColor: Colors.white,
                         elevation: 0,
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1854,9 +2094,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                     ),
-                  const Text(
-                    'Safe 4h interval',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
+                  Text(
+                    medInfo.intervalLabel,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -2393,59 +2633,127 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 ),
                 const SizedBox(height: 10),
                 if (_trackerStatus != 'IDLE' && _trackerStatus != 'RESOLVED' && _activeTrackerDrug != null && _activeTrackerDrug!.isNotEmpty) ...[
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF2F2),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(6),
+                  Builder(
+                    builder: (context) {
+                      final dangerousList = <String>[];
+                      for (final m in _otcMeds) {
+                        final check = MedicationSafetyService.checkInteraction(
+                          activeDrug: _activeTrackerDrug!,
+                          candidateDrug: m,
+                        );
+                        if (check.isDangerousOverdose) {
+                          dangerousList.add(MedicationSafetyService.extractCleanName(m));
+                        }
+                      }
+
+                      if (dangerousList.isNotEmpty) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(8),
+                            color: const Color(0xFFFEF2F2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
                           ),
-                          child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Multi-Pill Overdose Warning',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF991B1B),
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEE2E2),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
+                                child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
                               ),
-                              const SizedBox(height: 4),
-                              RichText(
-                                text: TextSpan(
-                                  style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D), height: 1.35),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const TextSpan(text: 'You currently have an active dose of '),
-                                    TextSpan(
-                                      text: '$_activeTrackerDrug',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
+                                    const Text(
+                                      'Multi-Pill Overdose Warning',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF991B1B),
+                                      ),
                                     ),
-                                    const TextSpan(
-                                      text: ' in progress. Do NOT take multiple pills or remedies at the same time. Many common cold, cough, and fever medicines (like Biogesic, Neozep, and Bioflu) share overlapping active ingredients like Paracetamol. Combining them can cause an accidental overdose.',
+                                    const SizedBox(height: 4),
+                                    RichText(
+                                      text: TextSpan(
+                                        style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D), height: 1.35),
+                                        children: [
+                                          const TextSpan(text: 'You currently have an active dose of '),
+                                          TextSpan(
+                                            text: '$_activeTrackerDrug',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
+                                          ),
+                                          const TextSpan(
+                                            text: ' in progress. Do NOT take with other remedies containing overlapping ingredients (like ',
+                                          ),
+                                          TextSpan(
+                                            text: dangerousList.toSet().join(', '),
+                                            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
+                                          ),
+                                          const TextSpan(
+                                            text: ') to avoid an accidental overdose.',
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
                             ],
                           ),
+                        );
+                      }
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDF4),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFBBF7D0), width: 1.2),
                         ),
-                      ],
-                    ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.check_circle_outline_rounded, color: Color(0xFF16A34A), size: 20),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Active Tracker: $_activeTrackerDrug',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF166534),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  const Text(
+                                    'Gentle soothing remedies (lozenges, saline sprays, fluids) can be safely taken alongside your medicine. For alternative pills, choose one or wait for your active window to finish.',
+                                    style: TextStyle(fontSize: 11.5, color: Color(0xFF15803D), height: 1.35),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ],
                 if (_otcMeds.isNotEmpty) ...[

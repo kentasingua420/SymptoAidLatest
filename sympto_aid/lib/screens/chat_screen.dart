@@ -37,7 +37,6 @@ class _ChatScreenState extends State<ChatScreen> {
   final Map<int, TextEditingController> _otherControllers = {};
   final Set<int> _otherSelectedQuestions = {};
   bool _quickReplyDismissed = false;
-  bool _skipToAdviceChecked = false;
 
   TextEditingController _getOtherController(int qId) {
     return _otherControllers.putIfAbsent(qId, () => TextEditingController());
@@ -647,7 +646,6 @@ class _ChatScreenState extends State<ChatScreen> {
         c.clear();
       }
       _quickReplyDismissed = false;
-      _skipToAdviceChecked = false;
     });
 
     final bool isAnsweringQuestions = !skipQuestions && (isAnswering || text.contains('?:') || text.contains('? :'));
@@ -698,7 +696,9 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           }
         }
-        activeMedicationContext = 'Currently taking "$drug" (Dose #$dose taken $elapsedStr). Tracker status: $status (4-hour safe interval active).';
+        final intervalMins = prefs.getInt('${prefix}interval') ?? 240;
+        final intervalStr = intervalMins >= 60 ? '${intervalMins ~/ 60}-hour' : '$intervalMins-minute';
+        activeMedicationContext = 'Currently taking "$drug" (Dose #$dose taken $elapsedStr). Tracker status: $status ($intervalStr safe interval active).';
       }
     } catch (_) {}
 
@@ -835,7 +835,6 @@ class _ChatScreenState extends State<ChatScreen> {
             aiMessage.logId = logId;
             if (questions.isNotEmpty) {
               _quickReplyDismissed = false;
-              _skipToAdviceChecked = false;
               _otherSelectedQuestions.clear();
               for (final c in _otherControllers.values) {
                 c.clear();
@@ -1915,63 +1914,6 @@ class _ChatScreenState extends State<ChatScreen> {
                 const Icon(Icons.quiz_outlined, size: 15, color: Color(0xFF0052CC)),
                 const SizedBox(width: 6),
                 const Expanded(child: Text("Quick Reply", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 12))),
-                Tooltip(
-                  message: 'Skip to Advice: Skip clarifying questions and receive immediate home care, OTC guidance, and dietary advice.',
-                  triggerMode: TooltipTriggerMode.longPress,
-                  preferBelow: false,
-                  child: InkWell(
-                    onTap: () {
-                      setState(() {
-                        _skipToAdviceChecked = !_skipToAdviceChecked;
-                      });
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _skipToAdviceChecked ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: _skipToAdviceChecked ? const Color(0xFF2563EB) : const Color(0xFFCBD5E1),
-                          width: 1.1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 13,
-                            height: 13,
-                            decoration: BoxDecoration(
-                              color: _skipToAdviceChecked ? const Color(0xFF2563EB) : Colors.white,
-                              borderRadius: BorderRadius.circular(3),
-                              border: Border.all(
-                                color: _skipToAdviceChecked ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
-                                width: 1.2,
-                              ),
-                            ),
-                            child: _skipToAdviceChecked
-                                ? const Center(
-                                    child: Icon(Icons.check, size: 9.5, color: Colors.white),
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            "Skip to Advice",
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: _skipToAdviceChecked ? FontWeight.w700 : FontWeight.w600,
-                              color: _skipToAdviceChecked ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
                 GestureDetector(
                   onTap: () => setState(() => _quickReplyDismissed = true),
                   child: const Padding(
@@ -2145,15 +2087,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       onPressed: () {
-                        if (_skipToAdviceChecked) {
-                          setState(() {
-                            _quickReplyDismissed = true;
-                            _skipToAdviceChecked = false;
-                          });
-                          _handleSubmitted("⚡ Direct Assessment Requested (Skip clarifying questions).", skipQuestions: true);
-                          return;
-                        }
-
                         List<String> answers = [];
                         for (int i = 0; i < questions.length; i++) {
                           final q = questions[i];
@@ -2178,25 +2111,25 @@ class _ChatScreenState extends State<ChatScreen> {
                         } else {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text("Please answer the questions or check 'Skip to Advice' above."),
+                              content: Text("Please answer the questions before submitting."),
                               duration: Duration(seconds: 2),
                               behavior: SnackBarBehavior.floating,
                             ),
                           );
                         }
                       },
-                      child: Row(
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            _skipToAdviceChecked ? Icons.bolt_rounded : Icons.check_circle_outline_rounded,
+                            Icons.check_circle_outline_rounded,
                             size: 15,
                             color: Colors.white,
                           ),
-                          const SizedBox(width: 6),
+                          SizedBox(width: 6),
                           Text(
-                            _skipToAdviceChecked ? "Get Advice Now (Skip Questions)" : "Submit Answers",
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                            "Submit Answers",
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                           ),
                         ],
                       ),

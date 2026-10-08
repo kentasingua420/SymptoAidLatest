@@ -269,6 +269,67 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     }
   }
 
+  Future<void> _confirmAndSaveProfile() async {
+    final ageText = _ageController.text.trim();
+    if (ageText.isNotEmpty) {
+      final parsedAge = int.tryParse(ageText);
+      if (parsedAge == null || parsedAge < 1 || parsedAge > 100) {
+        setState(() => _ageErrorText = 'Please enter an age between 1 and 100');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enter a valid age between 1 and 100 years.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.health_and_safety_rounded, color: Color(0xFF00875A), size: 24),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Update Medical Profile?',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0A2540)),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Are you sure you want to update your medical profile? These details help SymptoAid provide accurate clinical insights and medication guidance.',
+          style: TextStyle(fontSize: 14, color: Color(0xFF475569), height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00875A),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Yes, Update', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      _saveProfile();
+    }
+  }
+
   Future<void> _saveProfile() async {
     final ageText = _ageController.text.trim();
     if (ageText.isNotEmpty) {
@@ -696,7 +757,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                     width: double.infinity,
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _isSaving ? null : _saveProfile,
+                      onPressed: _isSaving ? null : _confirmAndSaveProfile,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF00875A), 
                         foregroundColor: Colors.white,
