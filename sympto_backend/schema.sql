@@ -196,6 +196,18 @@ CREATE TABLE ai_error_logs (
     INDEX idx_ai_error_created (created_at),
     INDEX idx_ai_error_model (model_name),
     INDEX idx_ai_error_code (error_code),
-    INDEX idx_ai_error_status (status)
 );
 
+-- TABLE: user_activity_logs (User Account & Profile Security Audit Log)
+CREATE TABLE user_activity_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    user_email VARCHAR(255) NOT NULL DEFAULT '',
+    user_name VARCHAR(255) NOT NULL DEFAULT '',
+    activity VARCHAR(100) NOT NULL,
+    details TEXT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_activity_created_at (created_at),
+    INDEX idx_activity_user_id (user_id),
+    INDEX idx_activity_name (activity)
+);

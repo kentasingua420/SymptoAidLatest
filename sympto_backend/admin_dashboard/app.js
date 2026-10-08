@@ -91,17 +91,123 @@ function formatActivityDate(value) {
     return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 }
 
+function maskEmail(email) {
+    if (!email || typeof email !== 'string') return '—';
+    const trimmed = email.trim();
+    if (!trimmed.includes('@')) return trimmed;
+    const parts = trimmed.split('@');
+    const local = parts[0];
+    const domain = parts[1] || '';
+    if (local.length <= 2) {
+        return local[0] + '***@' + domain;
+    }
+    const visibleLen = local.length <= 4 ? 2 : 3;
+    const visible = local.substring(0, visibleLen);
+    return `${visible}***@${domain}`;
+}
+
+function maskGeneralText(val) {
+    if (!val || typeof val !== 'string') return '—';
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'none' || trimmed.toLowerCase() === 'not specified') {
+        return trimmed || 'None';
+    }
+    if (trimmed.includes(',')) {
+        return trimmed.split(',').map(item => maskGeneralText(item.trim())).join(', ');
+    }
+    if (trimmed.length <= 2) {
+        return trimmed[0] + '*';
+    }
+    if (trimmed.length <= 4) {
+        return trimmed.slice(0, 2) + '**';
+    }
+    return trimmed.slice(0, 3) + '***';
+}
+
+function maskHeight(height) {
+    if (!height || typeof height !== 'string') return 'Not specified';
+    const trimmed = height.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'not specified') return 'Not specified';
+    if (/^\d+\s*ft/i.test(trimmed)) {
+        const ft = trimmed.match(/^\d+/)[0];
+        return `${ft} ft ***`;
+    }
+    if (/^\d+\s*cm/i.test(trimmed)) {
+        const num = trimmed.match(/^\d+/)[0];
+        const maskedNum = num.length > 2 ? num.slice(0, 2) + '*' : num[0] + '*';
+        return `${maskedNum} cm`;
+    }
+    return maskGeneralText(trimmed);
+}
+
+function maskWeight(weight) {
+    if (!weight || typeof weight !== 'string') return 'Not specified';
+    const trimmed = weight.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'not specified') return 'Not specified';
+    const match = trimmed.match(/^(\d+)\s*(lbs|kg)?/i);
+    if (match) {
+        const num = match[1];
+        const unit = match[2] ? ` ${match[2]}` : '';
+        const maskedNum = num.length > 2 ? num[0] + '**' : num[0] + '*';
+        return `${maskedNum}${unit}`;
+    }
+    return maskGeneralText(trimmed);
+}
+
+function maskBmi(bmi) {
+    if (!bmi || typeof bmi !== 'string') return 'Not specified';
+    const trimmed = bmi.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'not specified') return 'Not specified';
+    const match = trimmed.match(/^([\d.]+)\s*(\(.*?\))?/);
+    if (match) {
+        const num = match[1];
+        const paren = match[2] ? ` ${match[2]}` : '';
+        const parts = num.split('.');
+        const maskedNum = parts[0].slice(0, 1) + '*.*';
+        return `${maskedNum}${paren}`;
+    }
+    return maskGeneralText(trimmed);
+}
+
+function maskAge(age) {
+    if (!age || typeof age !== 'string') return '—';
+    const trimmed = age.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'not specified') return '—';
+    if (/^\d+$/.test(trimmed)) {
+        return trimmed.length > 1 ? trimmed[0] + '*' : '*';
+    }
+    return maskGeneralText(trimmed);
+}
+
+function maskGender(gender) {
+    if (!gender || typeof gender !== 'string') return '—';
+    const trimmed = gender.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'not specified') return '—';
+    return trimmed[0].toUpperCase() + '***';
+}
+
+function maskName(name) {
+    if (!name || typeof name !== 'string') return '—';
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'guest user') return trimmed;
+    return trimmed.split(/\s+/).map(part => {
+        if (part.length <= 2) return part[0] + '*';
+        return part.slice(0, 2) + '***';
+    }).join(' ');
+}
+
 async function fetchActivityLog() {
     const body = document.getElementById('activityLogBody');
     body.innerHTML = '<tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>';
     try {
-        const response = await fetch('/api/admin/activity?limit=100', {
+        const response = await fetch('/api/admin/activity?limit=150', {
             headers: { 'Authorization': `Bearer ${getToken()}` }
         });
         if (response.status === 401) { logout(); return; }
         if (response.ok) {
             const data = await response.json();
-            renderActivityLog(data.logs || []);
+            const logs = data.activities || data.logs || [];
+            renderActivityLog(logs);
         } else {
             body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#ef4444;padding:20px;">Failed to load activity log.</td></tr>';
         }
@@ -110,25 +216,193 @@ async function fetchActivityLog() {
     }
 }
 
+function getActivityBadgeHtml(activity) {
+    const act = (activity || '').trim();
+    if (act === 'Account Registration') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-user-plus"></i> Account Registration</span>`;
+    } else if (act === 'Password Change / Reset') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#ffedd5; color:#c2410c; border:1px solid #fed7aa; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-key"></i> Password Change / Reset</span>`;
+    } else if (act === 'Email Change') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-envelope"></i> Email Change</span>`;
+    } else if (act === 'Security PIN Setup') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-shield-halved"></i> Security PIN Setup</span>`;
+    } else if (act === 'Personal Profile Updated') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#f3e8ff; color:#7e22ce; border:1px solid #e9d5ff; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-id-card"></i> Personal Profile Updated</span>`;
+    } else if (act === 'Medical Profile Updated') {
+        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#e0e7ff; color:#4338ca; border:1px solid #c7d2fe; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-heart-pulse"></i> Medical Profile Updated</span>`;
+    }
+    return `<span class="activity-pill">${escapeActivityHtml(act || 'Activity')}</span>`;
+}
+
 function renderActivityLog(logs) {
     const body = document.getElementById('activityLogBody');
     if (!logs || logs.length === 0) {
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:24px;">No user activity recorded yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:28px;font-size:13.5px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:8px;"></i> No user security or profile activity recorded yet.</td></tr>';
         return;
     }
 
-    body.innerHTML = logs.map(item => `
-        <tr class="activity-row">
-            <td style="padding:14px 12px;font-weight:600;color:#0f172a;">${escapeActivityHtml(item.user_name || 'Guest User')}</td>
-            <td style="padding:14px 12px;color:#64748b;">${escapeActivityHtml(item.user_email || '—')}</td>
-            <td style="padding:14px 12px;">
-                <span class="activity-pill">${escapeActivityHtml(item.activity || 'Activity')}</span>
-            </td>
-            <td style="padding:14px 12px;color:#64748b;font-size:12.5px;">${formatActivityDate(item.created_at)}</td>
-            <td style="padding:14px 12px;color:#64748b;font-size:13px">${escapeActivityHtml(item.details || '—')}</td>
-        </tr>
-    `).join('');
+    body.innerHTML = logs.map(item => {
+        const isEncrypted = item.is_encrypted || (typeof item.details === 'string' && item.details.startsWith('enc:'));
+        
+        let detailsHtml = '';
+        if (isEncrypted) {
+            detailsHtml = `
+                <button onclick="viewEncryptedAuditLog(${item.id})" class="btn-sm" style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; font-size:12px; font-weight:600; background:#ffffff; color:#0284c7; border:1px solid #bae6fd; border-radius:6px; cursor:pointer; transition:all 0.15s ease;" onmouseover="this.style.background='#f0f9ff'" onmouseout="this.style.background='#ffffff'">
+                    <i class="fa-solid fa-eye"></i> View
+                </button>
+            `;
+        } else {
+            let detailsText = item.details || '—';
+            if (detailsText.includes('@')) {
+                detailsText = detailsText.replace(/([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, m => maskEmail(m));
+            }
+            detailsHtml = `<span style="color:#475569; font-size:13px;">${escapeActivityHtml(detailsText)}</span>`;
+        }
+
+        return `
+            <tr class="activity-row" style="border-bottom: 1px solid #f1f5f9;">
+                <td style="padding:14px 12px;color:#64748b;font-size:12.5px;white-space:nowrap;">
+                    <i class="fa-regular fa-clock" style="margin-right:4px; opacity:0.6;"></i>${formatActivityDate(item.created_at)}
+                </td>
+                <td style="padding:14px 12px;font-weight:600;color:#0f172a;">
+                    ${escapeActivityHtml(maskName(item.user_name || (item.user_id ? 'User #' + item.user_id : 'Guest User')))}
+                </td>
+                <td style="padding:14px 12px;color:#64748b;font-size:13px;">
+                    ${escapeActivityHtml(maskEmail(item.user_email))}
+                </td>
+                <td style="padding:14px 12px;">
+                    ${getActivityBadgeHtml(item.activity)}
+                </td>
+                <td style="padding:14px 12px;">
+                    ${detailsHtml}
+                </td>
+            </tr>
+        `;
+    }).join('');
 }
+
+async function viewEncryptedAuditLog(logId) {
+    const modal = document.getElementById('auditLogModal');
+    const content = document.getElementById('auditModalContent');
+    const title = document.getElementById('auditModalTitle');
+    const subtitle = document.getElementById('auditModalSubtitle');
+    
+    if (!modal) return;
+    
+    modal.style.display = 'flex';
+    content.innerHTML = '<div style="text-align:center; padding:30px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin fa-2x"></i><p style="margin-top:12px; font-size:13px;">Loading audit record...</p></div>';
+    
+    try {
+        const response = await fetch('/api/admin/activity/decrypt', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${getToken()}`
+            },
+            body: JSON.stringify({ log_id: logId })
+        });
+        
+        if (response.status === 401) { logout(); return; }
+        if (!response.ok) {
+            const err = await response.json();
+            content.innerHTML = `<div style="color:#ef4444; padding:16px; text-align:center;"><i class="fa-solid fa-triangle-exclamation fa-2x"></i><p style="margin-top:10px;">${escapeActivityHtml(err.detail || 'Failed to view log entry.')}</p></div>`;
+            return;
+        }
+        
+        const res = await response.json();
+        const data = res.data || {};
+        const activity = res.activity || 'Activity';
+        title.innerHTML = `<i class="fa-solid fa-clipboard-list" style="color:#0284c7;"></i> Activity Record Details`;
+        subtitle.innerText = `${activity} • ${escapeActivityHtml(maskName(res.user_name))} (${escapeActivityHtml(maskEmail(res.user_email))}) • ${formatActivityDate(res.created_at)}`;
+        
+        if (activity === 'Medical Profile Updated') {
+            const vitals = data.vitals || {};
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <!-- Vitals Section (Under Medical Profile) -->
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#0369a1; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-heart-pulse"></i> Patient Vitals (Grouped Under Medical Profile)
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; font-size:13px;">
+                            <div style="background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">HEIGHT</div>
+                                <div style="font-weight:700; color:#0f172a; margin-top:3px; font-size:14px;">${escapeActivityHtml(maskHeight(vitals.height))}</div>
+                            </div>
+                            <div style="background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">WEIGHT</div>
+                                <div style="font-weight:700; color:#0f172a; margin-top:3px; font-size:14px;">${escapeActivityHtml(maskWeight(vitals.weight))}</div>
+                            </div>
+                            <div style="background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">BMI</div>
+                                <div style="font-weight:700; color:#0f172a; margin-top:3px; font-size:14px;">${escapeActivityHtml(maskBmi(vitals.bmi))}</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Medical Demographics & History -->
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#475569; font-size:12.5px; text-transform:uppercase; margin-bottom:10px;">
+                            Medical Profile & Clinical History
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; width:150px; font-weight:600;">Age & Gender:</td>
+                                <td style="padding:7px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(maskAge(data.age))} yrs old • ${escapeActivityHtml(maskGender(data.gender))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Known Allergies:</td>
+                                <td style="padding:7px 0; color:#0f172a;">${escapeActivityHtml(maskGeneralText(data.allergies))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Chronic Conditions:</td>
+                                <td style="padding:7px 0; color:#0f172a;">${escapeActivityHtml(maskGeneralText(data.chronic_condition))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Current Medications:</td>
+                                <td style="padding:7px 0; color:#0f172a;">${escapeActivityHtml(maskGeneralText(data.current_medications))}</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else if (activity === 'Personal Profile Updated') {
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#475569; font-size:12.5px; text-transform:uppercase; margin-bottom:10px;">
+                            Updated Personal Profile Fields
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:140px; font-weight:600;">Full Name:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:700;">${escapeActivityHtml(maskName(data.full_name))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Email Address:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(maskEmail(data.email))}</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else {
+            content.innerHTML = `
+                <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                    <pre style="margin:0; font-family:monospace; font-size:12px; white-space:pre-wrap; word-break:break-all;">${escapeActivityHtml(JSON.stringify(data, null, 2))}</pre>
+                </div>
+            `;
+        }
+    } catch (e) {
+        content.innerHTML = `<div style="color:#ef4444; padding:16px; text-align:center;">Network error viewing audit entry: ${escapeActivityHtml(e.message)}</div>`;
+    }
+}
+
+function closeAuditModal() {
+    const modal = document.getElementById('auditLogModal');
+    if (modal) modal.style.display = 'none';
+}
+
 // =============================================
 // DASHBOARD ANALYTICS
 // =============================================

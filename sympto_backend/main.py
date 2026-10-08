@@ -2,6 +2,9 @@ import json
 import re  
 import bcrypt 
 import os 
+import base64
+import hashlib
+from cryptography.fernet import Fernet
 import asyncio
 import tempfile
 import random
@@ -132,13 +135,19 @@ def ensure_user_activity_log_table():
                 user_email VARCHAR(255) NOT NULL DEFAULT '',
                 user_name VARCHAR(255) NOT NULL DEFAULT '',
                 activity VARCHAR(100) NOT NULL,
-                details VARCHAR(255) NOT NULL DEFAULT '',
+                details TEXT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_activity_created_at (created_at),
-                INDEX idx_activity_user_id (user_id)
+                INDEX idx_activity_user_id (user_id),
+                INDEX idx_activity_name (activity)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """)
         conn.commit()
+        try:
+            cursor.execute("ALTER TABLE user_activity_logs MODIFY COLUMN details TEXT")
+            conn.commit()
+        except Exception:
+            pass
     except mysql.connector.Error as error:
         print(f"User activity log setup failed: {error}")
     finally:
@@ -222,22 +231,59 @@ def ensure_admin_table():
         if cursor: cursor.close()
         if conn: conn.close()
 
-def log_important_user_activity(conn, user_id: int, activity: str, details: str = ""):
+# --- AUDIT CIPHER & USER ACTIVITY LOGGING ---
+def get_audit_cipher() -> Fernet:
+    """Returns a Fernet cipher instance for encrypting/decrypting sensitive audit details."""
+    raw_key = os.getenv("AUDIT_ENCRYPTION_KEY")
+    if not raw_key:
+        raw_digest = hashlib.sha256(b"symptoaid-audit-secure-salt-2026").digest()
+        cipher_key = base64.urlsafe_b64encode(raw_digest)
+    else:
+        cipher_key = raw_key.encode("utf-8") if isinstance(raw_key, str) else raw_key
+    return Fernet(cipher_key)
+
+def encrypt_audit_details(data: dict) -> str:
+    """Encrypt a dictionary payload into an AES token string prefixed with 'enc:'."""
+    try:
+        cipher = get_audit_cipher()
+        payload_bytes = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        token = cipher.encrypt(payload_bytes).decode("utf-8")
+        return f"enc:{token}"
+    except Exception as e:
+        print(f"[AUDIT CIPHER ERROR] Failed to encrypt audit details: {e}")
+        return json.dumps(data)
+
+def decrypt_audit_details(encrypted_text: str) -> dict:
+    """Decrypt an encrypted audit details string back to a Python dictionary."""
+    if not encrypted_text or not str(encrypted_text).startswith("enc:"):
+        try:
+            return json.loads(encrypted_text)
+        except Exception:
+            return {"details": encrypted_text}
+    token = encrypted_text[4:].strip()
+    cipher = get_audit_cipher()
+    decrypted_bytes = cipher.decrypt(token.encode("utf-8"))
+    return json.loads(decrypted_bytes.decode("utf-8"))
+
+def log_important_user_activity(conn, user_id: int, activity: str, details: str = "", user_email: str = None, user_name: str = None):
     """Write an audit entry as part of the current database transaction."""
     cursor = None
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("""
-            SELECT u.email, COALESCE(p.full_name, '') AS full_name
-            FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
-            WHERE u.id = %s
-        """, (user_id,))
-        user = cursor.fetchone() or {}
+        if not user_email or user_name is None:
+            cursor.execute("""
+                SELECT u.email, COALESCE(p.full_name, '') AS full_name
+                FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
+                WHERE u.id = %s
+            """, (user_id,))
+            user = cursor.fetchone() or {}
+            user_email = user_email or user.get("email", "")
+            user_name = user_name if user_name is not None else user.get("full_name", "")
         cursor.execute("""
             INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details)
             VALUES (%s, %s, %s, %s, %s)
-        """, (user_id, user.get("email", ""), user.get("full_name", ""), activity, details))
-    except mysql.connector.Error as error:
+        """, (user_id, user_email or "", user_name or "", activity, details))
+    except Exception as error:
         print(f"User activity log write failed: {error}")
     finally:
         if cursor: cursor.close()
@@ -1177,6 +1223,11 @@ async def reset_forgotten_password(request: ForgotPasswordResetRequest):
         cursor = conn.cursor()
         new_hash = bcrypt.hashpw(request.new_password.encode('utf-8'), bcrypt.gensalt())
         cursor.execute("UPDATE users SET password_hash = %s WHERE email = %s", (new_hash.decode('utf-8'), email))
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        u_row = cursor.fetchone()
+        u_id = u_row[0] if u_row else None
+        if u_id:
+            log_important_user_activity(conn, u_id, "Password Change / Reset", "Password reset via email verification code", user_email=email)
         conn.commit()
         if email in otp_store:
             del otp_store[email]
@@ -1241,6 +1292,16 @@ async def register(request: RegisterRequest):
                 VALUES (%s, %s, %s)
                 ON DUPLICATE KEY UPDATE last_login = CURRENT_TIMESTAMP
             """, (user_id, request.device_id, request.device_name or "Mobile Device"))
+
+        # Log Account Registration event
+        log_important_user_activity(
+            conn,
+            user_id,
+            "Account Registration",
+            f"Account registered for {request.full_name}",
+            user_email=email,
+            user_name=request.full_name
+        )
 
         conn.commit()
         return {"status": "success", "user_id": user_id, "message": "User registered securely"}
@@ -1605,7 +1666,7 @@ async def change_password(request: ChangePasswordRequest):
 
         new_hashed = bcrypt.hashpw(request.new_password.encode("utf-8"), bcrypt.gensalt())
         cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (new_hashed.decode("utf-8"), request.user_id))
-        log_important_user_activity(conn, request.user_id, "Password changed")
+        log_important_user_activity(conn, request.user_id, "Password Change / Reset", "User changed account password with email verification", user_email=email)
         conn.commit()
         otp_store.pop(email, None)
         return {"status": "success", "message": "Password updated successfully"}
@@ -1675,7 +1736,7 @@ async def change_email(request: ChangeEmailRequest):
         if existing and existing["id"] != request.user_id:
             raise HTTPException(status_code=409, detail="This email address is already registered to a different account.")
         cursor.execute("UPDATE users SET email = %s WHERE id = %s", (new_email, request.user_id))
-        log_important_user_activity(conn, request.user_id, "Email changed", f"New email: {new_email}")
+        log_important_user_activity(conn, request.user_id, "Email Change", f"Email address updated to {new_email}", user_email=new_email)
         conn.commit()
         otp_store.pop(new_email, None)
         return {"status": "success", "message": "Email updated successfully."}
@@ -1775,6 +1836,7 @@ async def set_pin(request: PinRequest):
         cursor = conn.cursor(dictionary=True)
         pin_hash = bcrypt.hashpw(request.pin.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
         cursor.execute("UPDATE users SET pin_hash = %s WHERE id = %s", (pin_hash, request.user_id))
+        log_important_user_activity(conn, request.user_id, "Security PIN Setup", "4-digit security PIN configured")
         conn.commit()
         return {"status": "success", "message": "PIN set successfully"}
     except mysql.connector.Error as err:
@@ -2480,6 +2542,9 @@ async def admin_delete_user(user_id: int, authorization: str = Header(None)):
     finally:
         if 'conn' in locals(): conn.close()
 
+class DecryptActivityRequest(BaseModel):
+    log_id: int
+
 @app.get("/api/admin/activity")
 async def get_admin_activity(limit: int = 100, authorization: str = Header(None)):
     verify_admin_token(authorization)
@@ -2490,18 +2555,78 @@ async def get_admin_activity(limit: int = 100, authorization: str = Header(None)
         cursor.execute("""
             SELECT id, user_id, user_email, user_name, activity, details, created_at
             FROM user_activity_logs
+            WHERE activity IN (
+                'Account Registration',
+                'Password Change / Reset',
+                'Email Change',
+                'Security PIN Setup',
+                'Personal Profile Updated',
+                'Medical Profile Updated'
+            )
             ORDER BY created_at DESC, id DESC
             LIMIT %s
         """, (limit,))
         activities = cursor.fetchall()
         for a in activities:
-            a["created_at"] = a["created_at"].isoformat()
-        return {"status": "success", "activities": activities}
+            if a.get("created_at"):
+                a["created_at"] = a["created_at"].isoformat()
+            details_str = str(a.get("details") or "")
+            a["is_encrypted"] = details_str.startswith("enc:")
+        return {"status": "success", "activities": activities, "logs": activities}
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
-        if 'cursor' in locals(): cursor.close()
-        if 'conn' in locals(): conn.close()
+        if 'cursor' in locals() and cursor: cursor.close()
+        if 'conn' in locals() and conn: conn.close()
+
+@app.post("/api/admin/activity/decrypt")
+async def decrypt_activity_log(request: DecryptActivityRequest, authorization: str = Header(None)):
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, user_id, user_email, user_name, activity, details, created_at
+            FROM user_activity_logs
+            WHERE id = %s
+        """, (request.log_id,))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Activity log entry not found.")
+
+        details_str = str(row.get("details") or "")
+        if not details_str.startswith("enc:"):
+            return {
+                "status": "success",
+                "log_id": row["id"],
+                "activity": row["activity"],
+                "user_name": row["user_name"],
+                "user_email": row["user_email"],
+                "created_at": row["created_at"].isoformat() if row.get("created_at") else "",
+                "is_encrypted": False,
+                "data": {"details": details_str}
+            }
+
+        decrypted_obj = decrypt_audit_details(details_str)
+        return {
+            "status": "success",
+            "log_id": row["id"],
+            "activity": row["activity"],
+            "user_name": row["user_name"],
+            "user_email": row["user_email"],
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else "",
+            "is_encrypted": True,
+            "data": decrypted_obj
+        }
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f"Decryption failed: {ex}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
 
 @app.get("/api/admin/analytics")
 async def get_admin_analytics(authorization: str = Header(None)):
@@ -2593,6 +2718,15 @@ async def update_user_profile(request: UserProfileUpdateRequest):
         cursor = conn.cursor()
         cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, request.phone_number or 'Not specified', request.user_id))
         cursor.execute("UPDATE users SET email=%s WHERE id=%s", (request.email, request.user_id))
+
+        # Encrypted audit logging for user data privacy
+        profile_changes = {
+            "full_name": request.full_name,
+            "email": request.email
+        }
+        enc_details = encrypt_audit_details(profile_changes)
+        log_important_user_activity(conn, request.user_id, "Personal Profile Updated", enc_details, user_email=request.email, user_name=request.full_name)
+
         conn.commit()
         return {"status": "success"}
     except Exception as e:
@@ -2623,6 +2757,23 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s WHERE user_id=%s", (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, request.user_id))
+
+        # Encrypted audit logging for patient medical privacy (vitals grouped under medical profile)
+        medical_changes = {
+            "vitals": {
+                "height": request.height,
+                "weight": request.weight,
+                "bmi": request.bmi
+            },
+            "age": age,
+            "gender": gender,
+            "allergies": request.allergies,
+            "chronic_condition": request.chronic_condition,
+            "current_medications": request.current_medications
+        }
+        enc_details = encrypt_audit_details(medical_changes)
+        log_important_user_activity(conn, request.user_id, "Medical Profile Updated", enc_details)
+
         conn.commit()
         return {"status": "success"}
     except HTTPException:
