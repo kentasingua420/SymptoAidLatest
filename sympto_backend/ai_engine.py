@@ -35,11 +35,12 @@ print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation.")
 
 _current_key_cursor = 0
 
-# Active, stable Google Gemini flash models (ordered by clinical reasoning capability)
+# Active Google Gemini flash models in rotation order
 ACTIVE_MODELS_LIST = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
     "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
 ]
 
 # --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
