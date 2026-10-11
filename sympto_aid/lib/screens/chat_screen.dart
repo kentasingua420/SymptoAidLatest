@@ -1093,11 +1093,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // --- NEW: MATCHING DASHBOARD COLORS ---
   Color _getTriageColor(String tier) {
-    switch (tier.toUpperCase()) {
+    switch (tier.toUpperCase().trim()) {
       case 'RED': return Colors.red.shade600;
       case 'YELLOW': return Colors.amber.shade600;
-      case 'GREEN': return const Color(0xFF00875A); // Dashboard Medical Green
-      default: return Colors.grey.shade600;
+      case 'GREEN':
+      default: return const Color(0xFF00875A); // Dashboard Medical Green
     }
   }
 
@@ -2286,23 +2286,31 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
               // AI Triage Badge
               if (!message.isUser && message.triageTier != 'UNKNOWN') ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _getTriageColor(message.triageTier).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(12)
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(isRed ? Icons.warning_rounded : Icons.health_and_safety, size: 14, color: _getTriageColor(message.triageTier)),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${message.triageTier} TIER', 
-                        style: TextStyle(color: _getTriageColor(message.triageTier), fontSize: 11, fontWeight: FontWeight.bold)
+                Builder(
+                  builder: (context) {
+                    final rawTier = message.triageTier.toUpperCase().trim();
+                    final cleanTier = (rawTier == 'RED' || rawTier == 'YELLOW') ? rawTier : 'GREEN';
+                    final tierColor = _getTriageColor(cleanTier);
+
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: tierColor.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12)
                       ),
-                    ],
-                  ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(cleanTier == 'RED' ? Icons.warning_rounded : Icons.health_and_safety, size: 14, color: tierColor),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$cleanTier TIER', 
+                            style: TextStyle(color: tierColor, fontSize: 11, fontWeight: FontWeight.bold)
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
               ],
@@ -2408,10 +2416,79 @@ class _ChatScreenState extends State<ChatScreen> {
             ]
           ),
           const SizedBox(height: 8),
-          ...items.map((item) => Padding(
-            padding: const EdgeInsets.only(left: 26, top: 4), 
-            child: Text(item, style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.3))
-          )),
+          ...items.map((item) {
+            final trimmed = item.trim();
+            final isWarning = trimmed.startsWith('⚠️') || 
+                              trimmed.toLowerCase().startsWith('note:') || 
+                              trimmed.toLowerCase().startsWith('important:');
+
+            if (isWarning) {
+              return Container(
+                margin: const EdgeInsets.only(left: 26, top: 6, bottom: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFED7AA)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFC2410C)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        trimmed,
+                        style: const TextStyle(
+                          color: Color(0xFFC2410C),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            if (trimmed.contains(' — ')) {
+              final parts = trimmed.split(' — ');
+              return Padding(
+                padding: const EdgeInsets.only(left: 26, top: 4),
+                child: RichText(
+                  text: TextSpan(
+                    style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.35),
+                    children: [
+                      TextSpan(
+                        text: '• ${parts[0]}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0A2540),
+                        ),
+                      ),
+                      const TextSpan(
+                        text: ' — ',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                      TextSpan(
+                        text: parts.sublist(1).join(' — '),
+                        style: TextStyle(color: Colors.grey.shade800),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Padding(
+              padding: const EdgeInsets.only(left: 26, top: 4),
+              child: Text(item, style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.3)),
+            );
+          }),
         ],
       ),
     );

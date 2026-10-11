@@ -167,6 +167,24 @@ body {
 
 .btn-primary:hover { background-color: var(--primary-hover); }
 
+.btn-danger {
+    background-color: var(--danger);
+    color: white;
+    border: none;
+    padding: 9px 18px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background-color 0.2s;
+}
+
+.btn-danger:hover { background-color: var(--danger-hover); }
+
+
 /* ---- Stats Cards ---- */
 .stats-grid {
     display: grid;

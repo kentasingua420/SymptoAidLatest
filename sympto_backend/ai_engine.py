@@ -1259,7 +1259,7 @@ async def call_gemini_analysis(
          a) Direct clinical impression/explanation and reassurance in "reply".
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
          c) In "recommendations", you MUST populate ALL fields with concrete, practical guidance:
-            * "otc_medications": List specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
+            * "otc_medications": List specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
             * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
             * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
             * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
@@ -1948,10 +1948,19 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 *This is an offline response based on common clinical patterns. For full AI analysis, connect to the internet.*
 
     STRICT MEDICAL & SAFETY RULES:
-    - MEDICATIONS: You MUST ONLY recommend safe Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol, Ibuprofen, Mefenamic Acid, Cetirizine, Antacids, Oral Rehydration Salts/Hydrite). 
-      ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
+    - MEDICATIONS ("otc_meds"): 
+      * You MUST ONLY recommend safe Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol, Ibuprofen, Mefenamic Acid, Cetirizine, Antacids, Oral Rehydration Salts/Hydrite). 
+        ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
+      * MANDATORY PURPOSE-SPECIFIC LABELS: Do NOT list bare medicine names. Every single medicine in "otc_meds" MUST have an explicit purpose label explaining what specific condition, symptom type, or feeling it is for:
+        Format: "[Brand / Generic (Strength)] — For [Specific Purpose/Indication] (Dosing & timing instructions, e.g. with meals)"
+        Examples:
+        • "Mefenamic Acid (Dolfenal 500mg) — For acute dental nerve pain & throbbing toothache (1 capsule every 8 hours with meals)"
+        • "Paracetamol (Biogesic 500mg) — For mild toothache or accompanying fever (1–2 tablets every 4–6 hours as needed, gentle on stomach)"
+        • "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)"
+      * MANDATORY ANTI-OVERLAP WARNING: When 2 or more pain relievers (Paracetamol, Ibuprofen, Mefenamic Acid, Alaxan) or fever reducers are listed, you MUST append a distinct safety warning item at the end of "otc_meds":
+        "⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take multiple pain relievers together to avoid overdose!"
     - KEYWORDS: Provide 8 to 15 lowercase keywords in English, Tagalog, and colloquial slang (e.g. for Stiff Neck: "stiff neck", "neck pain", "sore neck", "leeg", "paninigas ng leeg", "masakit leeg", "ngalay leeg").
-    - TRIAGE TIER: Must be one of: "MONITOR", "GREEN", "YELLOW", "RED".
+    - TRIAGE TIER: Must be strictly one of: "GREEN", "YELLOW", "RED" (Default to "GREEN" for standard self-care / mild symptoms; only use "YELLOW" if clinic visit needed or "RED" if emergency).
     - CLARIFYING QUESTIONS: Always leave as an empty list []. Offline symptoms provide immediate, complete guidance without back-and-forth interactive questions.
 
     You MUST output ONLY a valid, raw JSON object with this exact structure:
@@ -1960,9 +1969,13 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
       "slug": "{slug}",
       "keywords": ["keyword1", "keyword2", "tagalog1", "tagalog2"],
       "reply": "Clean formatted clinical response following the template above...",
-      "triage_tier": "MONITOR",
+      "triage_tier": "GREEN",
       "severity_score": 4,
-      "otc_meds": ["Medicine 1 (dose guidance)", "Medicine 2 (dose guidance)"],
+      "otc_meds": [
+        "Brand/Generic — For [Specific Role] (dose guidance)",
+        "Alternative Brand/Generic — For [Specific Role] (dose guidance)",
+        "⚠️ Note: Choose only ONE pain reliever above; never take or combine them together!"
+      ],
       "foods_to_eat": ["Recommended food 1", "Recommended food 2"],
       "foods_to_avoid": ["Food to avoid 1", "Food to avoid 2"],
       "lifestyle_changes": ["Self-care tip 1", "Self-care tip 2"],

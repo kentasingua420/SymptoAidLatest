@@ -82,15 +82,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 33
-APP_LATEST_VERSION_NAME = "1.3.2"
+APP_LATEST_VERSION_CODE = 34
+APP_LATEST_VERSION_NAME = "1.3.3"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Smart OTC Categorization: Accurate remedy classification recognizing throat lozenges, saline washes, and soothing liquids as safe complementary relief.\n"
-    "• Intelligent Overdose Warnings: Overdose alerts reserved strictly for genuine overlapping active ingredients (e.g. Paracetamol + Paracetamol, NSAID + NSAID).\n"
-    "• Dynamic Medication Intervals: Customized dosing intervals (24h once-daily, 12h twice-daily, 8h, 6h, 4h) with matching notification alarms.\n"
-    "• Profile Confirmation Dialogs: Added safety confirmation prompts before updating personal and medical profile details.\n"
-    "• Streamlined Questions UI: Cleaned quick reply panel for clarifying symptom assessments."
+    "• Standardized 3-Tier Clinical Triage: Strict adherence to Green (Non-Urgent), Yellow (Clinic Visit), and Red (Emergency) across all online & offline workflows.\n"
+    "• Clarified OTC Medication Guidance: Clear brand, dosage, and specific purpose labels with anti-overlap safety notices to avoid confusion.\n"
+    "• Activity Log Controls: Single-item and bulk delete management in the Admin Dashboard with confirmation safety prompts.\n"
+    "• Performance & Stability: Enhanced offline sync and responsive diagnostic tracking."
 )
 
 @app.get("/api/app-version")
@@ -471,7 +470,7 @@ def ensure_offline_symptoms_table():
                 slug VARCHAR(100) UNIQUE NOT NULL,
                 keywords JSON NOT NULL,
                 reply TEXT NOT NULL,
-                triage_tier VARCHAR(20) NOT NULL DEFAULT 'MONITOR',
+                triage_tier VARCHAR(20) NOT NULL DEFAULT 'GREEN',
                 severity_score INT NOT NULL DEFAULT 4,
                 otc_meds JSON NOT NULL,
                 foods_to_eat JSON NOT NULL,
@@ -495,11 +494,12 @@ def ensure_offline_symptoms_table():
                 "slug": "fever",
                 "keywords": ["fever", "lagnat", "high temperature", "mainit ang katawan", "high temp", "temperature", "malagnat"],
                 "reply": """**🌡️ Fever — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **fever** (elevated body temperature above 37.5°C / 99.5°F).\n\n**What you should know:**\n• Fever is often a sign your immune system is fighting an infection.\n• Most fevers are caused by viral infections (flu, colds) and resolve within 3–5 days.\n• A fever above **39°C (102.2°F)** or lasting more than 3 days requires medical attention.\n• For children under 3 months with any fever, seek medical care immediately.\n\n**Monitor for danger signs:**\n🚨 Difficulty breathing • Stiff neck • Rash • Confusion • Seizures\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 4,
                 "otc": [
-                    "Paracetamol (Biogesic / Tempra 500mg): 1 tablet every 4–6 hours as needed for fever (max 4,000mg/day)",
-                    "Ibuprofen (Medicol Advance / Advil 200–400mg): take with meals every 6–8 hours for stubborn fever"
+                    "Paracetamol (Biogesic / Tempra 500mg) — First-line for fever reduction & body heat (1 tablet every 4–6 hours as needed, max 4,000mg/day)",
+                    "Ibuprofen (Medicol Advance / Advil 200–400mg) — Alternative for stubborn high fever or body aches (take with meals every 6–8 hours)",
+                    "⚠️ Note: Choose only ONE fever reducer; do not take both together without doctor's advice."
                 ],
                 "eat": ["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"],
                 "avoid": ["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"],
@@ -511,12 +511,13 @@ def ensure_offline_symptoms_table():
                 "slug": "headache",
                 "keywords": ["headache", "sakit ng ulo", "head pain", "migraine", "masakit ulo", "sumasakit ulo", "head ache", "tension headache", "throbbing head"],
                 "reply": """**🤕 Headache — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **headache**, which is one of the most common health complaints.\n\n**What you should know:**\n• Most headaches are **tension-type headaches** caused by stress, fatigue, poor posture, or dehydration.\n• **Migraines** are more intense, often one-sided, and may include nausea, light/sound sensitivity, or visual disturbances (aura).\n• Headaches can also be triggered by skipped meals, lack of sleep, eye strain, or caffeine withdrawal.\n• Most headaches resolve within a few hours with rest and OTC pain relief.\n\n**Seek medical attention immediately if you experience:**\n🚨 Sudden 'worst headache of your life' • Fever + stiff neck • Confusion or slurred speech • Vision changes • Headache after a head injury • Weakness or numbness on one side\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 3,
                 "otc": [
-                    "Paracetamol (Biogesic / Tempra 500mg): 1 tablet every 4–6 hours as needed",
-                    "Ibuprofen (Medicol Advance 200–400mg): take with meals every 6–8 hours",
-                    "Ibuprofen + Paracetamol (Alaxan FR): for severe tension headache or muscle tension, take with meals"
+                    "Paracetamol (Biogesic 500mg) — For mild to moderate tension headache or fever (1 tablet every 4–6 hours as needed)",
+                    "Ibuprofen (Medicol Advance 200–400mg) — For throbbing headache, sinus pressure, or migraine relief (take with meals every 6–8 hours)",
+                    "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for intense tension headache with neck or muscle tightness (take after meals)",
+                    "⚠️ Note: Choose only ONE pain reliever above; NEVER take or combine multiple pain relievers together!"
                 ],
                 "eat": ["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"],
                 "avoid": ["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"],
@@ -528,12 +529,13 @@ def ensure_offline_symptoms_table():
                 "slug": "toothache",
                 "keywords": ["toothache", "sakit ng ngipin", "masakit ngipin", "dental pain", "ngipin", "sumasakit ngipin", "tooth ache", "masakit ang ngipin", "dentista"],
                 "reply": """**🦷 Toothache (Sakit ng Ngipin) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing dental discomfort or a **toothache**.\n\n**What you should know:**\n• Most toothaches are caused by tooth decay, cavities, inflamed dental pulp, gum irritation, or an impacted wisdom tooth.\n• Temporary home care helps manage pain, but toothaches generally require a licensed dentist to resolve the underlying cause.\n• Warm salt water mouth rinses help cleanse the affected area and reduce bacterial activity.\n\n**Seek immediate dental or medical emergency care if you experience:**\n🚨 Facial or jaw swelling • Fever with chills • Inability to swallow or open mouth fully • Severe throbbing pain radiating to the neck or ear\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 4,
                 "otc": [
-                    "Mefenamic Acid (Dolfenal / Ponstan 500mg): 1 tablet every 8 hours with meals for dental pain (max 7 days)",
-                    "Ibuprofen + Paracetamol (Alaxan FR): 1 capsule every 6 hours after meals as needed",
-                    "Paracetamol (Biogesic 500mg): 1–2 tablets every 4–6 hours for mild ache"
+                    "Mefenamic Acid (Dolfenal 500mg) — For acute dental nerve pain & throbbing toothache (1 capsule every 8 hours with meals, max 7 days)",
+                    "Paracetamol (Biogesic 500mg) — For mild toothache or if sensitive stomach / fever present (1–2 tablets every 4–6 hours as needed)",
+                    "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)",
+                    "⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take together to avoid overdose!"
                 ],
                 "eat": ["Soft, warm foods (lugaw, soup, mashed potatoes)", "Warm water and hydrating fluids", "Bananas and soft fruits", "Yogurt or pudding"],
                 "avoid": ["Very hot, cold, or icy beverages", "Hard, crunchy, or chewy foods (nuts, candies)", "Sugary sweets and carbonated sodas", "Citrus or highly acidic foods that sting exposed dentin"],
@@ -545,13 +547,13 @@ def ensure_offline_symptoms_table():
                 "slug": "cough",
                 "keywords": ["cough", "ubo", "inuubo", "ubong may plema", "tuyo na ubo", "dry cough", "wet cough", "productive cough", "plema", "makati ang lalamunan", "coughing"],
                 "reply": """**🫁 Cough (Ubo) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing a **cough**, which is a natural reflex to clear the airways of mucus, irritants, or foreign particles.\n\n**What you should know:**\n• **Dry cough (walang plema):** Often caused by viral throat irritation, allergies, dust, or environmental irritants.\n• **Wet/productive cough (may plema):** Expels secretions from the respiratory tract, commonly accompanying the common cold or bronchitis.\n• Stay well-hydrated to thin mucus secretions.\n\n**Seek immediate medical attention if you experience:**\n🚨 Difficulty breathing or shortness of breath • Coughing up blood or rust-colored phlegm • High fever lasting more than 3 days • Persistent chest pain when breathing • Wheezing or stridor\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 3,
                 "otc": [
-                    "For Wet/Productive Cough: Carbocisteine (Solmux 500mg) or Ambroxol (Ambrolex) every 8 hours to dissolve thick phlegm",
-                    "For Dry Cough: Dextromethorphan (Robitussin DM) every 6–8 hours to suppress tickly coughing fits",
-                    "Warm calamansi/lemon water with honey for natural soothing relief",
-                    "Throat lozenges (Strepsils / Difflam) for throat soreness"
+                    "Carbocisteine (Solmux 500mg) or Ambroxol (Ambrolex 30mg) — For wet cough with phlegm (dissolves & loosens thick mucus; take every 8 hours)",
+                    "Dextromethorphan (Robitussin DM) — For dry, tickly, or hacking cough without phlegm (suppresses coughing fits; take every 6–8 hours)",
+                    "Warm water with calamansi & honey — Natural soothing remedy for throat tickle and vocal strain",
+                    "Throat Lozenges (Strepsils / Difflam) — For accompanying raw throat pain or soreness"
                 ],
                 "eat": ["Warm chicken broth, soups, and lugaw", "Abundant warm water and herbal teas (ginger, salabat)", "Honey with warm water or calamansi juice (for children above 1 year)", "Vitamin C-rich fruits (oranges, papayas, strawberries)"],
                 "avoid": ["Ice-cold or iced drinks", "Fried, oily, and greasy snacks that trigger throat irritation", "Dairy products if they make your phlegm feel heavier", "Very spicy or powdered seasonings"],
@@ -563,13 +565,13 @@ def ensure_offline_symptoms_table():
                 "slug": "colds",
                 "keywords": ["colds", "sipon", "runny nose", "barado ang ilong", "baradong ilong", "bahing", "sneeze", "congestion", "sinus", "stuffy nose", "sneezing"],
                 "reply": """**🤧 Common Cold (Sipon) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing the **common cold** (viral upper respiratory tract infection).\n\n**What you should know:**\n• The common cold is caused by viral infections (most frequently rhinoviruses) and resolves on its own within 7–10 days.\n• Antibiotics are **not effective** against viral colds and should never be taken without a physician's prescription.\n• Primary care focuses on symptom relief, hydration, and nasal clearing.\n\n**Consult a healthcare clinic if you experience:**\n🚨 High fever (>38.5°C) • Symptoms lasting longer than 10–14 days without improvement • Severe sinus/facial pain or eye swelling • Earache or difficulty hearing\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 2,
                 "otc": [
-                    "Phenylephrine + Paracetamol (Neozep Forte / Bioflu): 1 tablet every 6 hours for stuffy nose, sneezing, and fever/body ache",
-                    "Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg): 1 tablet once daily for runny nose and allergic sneezing",
-                    "Saline nasal spray (Sterimar / Muconase): safely flushes blocked nasal passages",
-                    "Paracetamol (Biogesic 500mg): for accompanying low-grade fever or mild headache"
+                    "Neozep Forte / Decolgen Forte (Phenylephrine + Paracetamol) — For clogged nose, sinus pressure, headache & mild fever (1 tablet every 6 hours)",
+                    "Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg) — For clear runny nose, allergic sneezing & itchy eyes (1 tablet daily at bedtime)",
+                    "Saline Nasal Spray (Sterimar / Muconase) — For safe non-medicated nasal flushing to clear blocked airways",
+                    "Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone; do NOT combine with Neozep/Decolgen)"
                 ],
                 "eat": ["Warm water, warm lemon/calamansi tea", "Chicken noodle soup and warm broths", "Citrus fruits (calamansi, dalandan, oranges)", "Lugaw with ginger (salabat)"],
                 "avoid": ["Ice-cold water and chilled desserts", "Dairy in large amounts if it increases sensation of mucus", "Alcohol and excessive caffeine (promotes dehydration)"],
@@ -581,14 +583,13 @@ def ensure_offline_symptoms_table():
                 "slug": "stomach_ache",
                 "keywords": ["stomach ache", "sakit ng tiyan", "abdominal pain", "masakit tiyan", "kabag", "cramping", "hyperacidity", "sinisikmura", "heartburn", "acid reflux", "diarrhea", "nagtatae", "tiyan"],
                 "reply": """**🤢 Stomach Ache / Abdominal Discomfort (Sakit ng Tiyan) — Offline Assessment**\n\nBased on your symptoms, you may be experiencing **abdominal discomfort**, which can range from mild indigestion or gas to gastritis or gastroenteritis.\n\n**What you should know:**\n• Mild stomach pain is frequently caused by indigestion, gas (kabag), hyperacidity, or eating irritating foods.\n• If accompanied by loose stools, preventing dehydration with oral rehydration salts (ORS) is the top priority.\n• Never take strong pain relievers like NSAIDs (Ibuprofen, Mefenamic Acid) on an empty stomach with acid pain.\n\n**Seek immediate emergency medical care if you experience:**\n🚨 Severe, sudden, or unbearable sharp abdominal pain • Inability to keep any fluids down for >24 hours • Black, tarry stools or blood in vomit/stool • High fever with rigid, tender belly • Pain starting around the navel and moving to the lower right abdomen (possible appendicitis)\n\n*This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*""",
-                "tier": "MONITOR",
+                "tier": "GREEN",
                 "severity": 4,
                 "otc": [
-                    "Antacid (Kremil-S / Gaviscon): chew 1–2 tablets 1 hour after meals and at bedtime for hyperacidity and heartburn",
-                    "Simethicone (Kremil-S Advance / Restime): for gas, bloating, and kabag",
-                    "Oral Rehydration Salts (Hydrite / Glucolyte): dissolved in 200ml clean water after every loose stool for diarrhea",
-                    "Loperamide (Diatabs 2mg): 2 capsules initially for acute non-infectious diarrhea, then 1 after each loose stool (max 8 capsules/day)",
-                    "Hyoscine-N-butylbromide (Buscopan 10mg): 1 tablet for sharp spasmodic stomach/cramping pain"
+                    "Antacid (Kremil-S / Gaviscon) — For hyperacidity, acid reflux & heartburn (chew 1–2 tablets 1 hour after meals and at bedtime)",
+                    "Simethicone (Kremil-S Advance / Restime) — For trapped stomach gas, bloating, and kabag",
+                    "Oral Rehydration Salts (Hydrite / ORS) — For dehydration and fluid loss if accompanied by loose stools or diarrhea",
+                    "Buscopan (Hyoscine-N-butylbromide 10mg) — For sharp cramping or spasmodic abdominal muscle pain (1 tablet as needed)"
                 ],
                 "eat": ["BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast", "Oral Rehydration Salts dissolved in clean drinking water", "Clear broths and electrolyte solutions", "Ginger or chamomile tea (eases gut spasms)"],
                 "avoid": ["Dairy products and cow's milk until gut recovers", "Fatty, deep-fried, and greasy meals", "Spicy dishes, chili, and acidic tomato sauces", "Coffee, tea, alcohol, and carbonated sodas", "Artificial sweeteners and beans that produce excessive gas"],
@@ -2624,6 +2625,51 @@ async def decrypt_activity_log(request: DecryptActivityRequest, authorization: s
         raise
     except Exception as ex:
         raise HTTPException(status_code=500, detail=f"Decryption failed: {ex}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.delete("/api/admin/activity")
+async def clear_all_activity_logs(authorization: str = Header(None)):
+    """Deletes all user security and audit activity logs, preserving daily symptom-check quotas."""
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM user_activity_logs WHERE activity != 'SYMPTOM_CHECK'")
+        conn.commit()
+        return {"status": "success", "message": "All user activity logs cleared successfully."}
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.delete("/api/admin/activity/all")
+async def clear_all_activity_logs_alias(authorization: str = Header(None)):
+    """Alias for deleting all user activity logs."""
+    return await clear_all_activity_logs(authorization=authorization)
+
+@app.delete("/api/admin/activity/{activity_id}")
+async def delete_single_activity_log(activity_id: int, authorization: str = Header(None)):
+    """Deletes a single user activity log entry by ID."""
+    verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM user_activity_logs WHERE id = %s", (activity_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Activity log entry not found.")
+        return {"status": "success", "message": "Activity log entry deleted successfully."}
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
     finally:
         if cursor: cursor.close()
         if conn: conn.close()

@@ -90,11 +90,12 @@ Based on your symptoms, you may be experiencing a **fever** (elevated body tempe
 🚨 Difficulty breathing • Stiff neck • Rash • Confusion • Seizures
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 4,
       'otcMeds': [
-        'Paracetamol (Biogesic / Tempra 500mg): 1 tablet every 4–6 hours as needed for fever (max 4,000mg/day)',
-        'Ibuprofen (Medicol Advance / Advil 200–400mg): take with meals every 6–8 hours for stubborn fever',
+        'Paracetamol (Biogesic / Tempra 500mg) — First-line for fever reduction & body heat (1 tablet every 4–6 hours as needed, max 4,000mg/day)',
+        'Ibuprofen (Medicol Advance / Advil 200–400mg) — Alternative for stubborn high fever or body aches (take with meals every 6–8 hours)',
+        '⚠️ Note: Choose only ONE fever reducer; do not take both together without doctor\'s advice.',
       ],
       'foodsToEat': [
         'Water and clear fluids (stay hydrated)',
@@ -144,12 +145,13 @@ Based on your symptoms, you may be experiencing a **headache**, which is one of 
 🚨 Sudden "worst headache of your life" • Fever + stiff neck • Confusion or slurred speech • Vision changes • Headache after a head injury • Weakness or numbness on one side
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 3,
       'otcMeds': [
-        'Paracetamol (Biogesic 500mg): 1 tablet every 4–6 hours as needed for headache',
-        'Ibuprofen (Medicol Advance 200–400mg): take with meals if headache is stubborn',
-        'Ibuprofen + Paracetamol (Alaxan FR): 1 capsule for intense headache with tension or muscle pain',
+        'Paracetamol (Biogesic 500mg) — For mild to moderate tension headache or fever (1 tablet every 4–6 hours as needed)',
+        'Ibuprofen (Medicol Advance 200–400mg) — For throbbing headache, sinus pressure, or migraine relief (take with meals every 6–8 hours)',
+        'Ibuprofen + Paracetamol (Alaxan FR) — Alternative for intense tension headache with neck or muscle tightness (take after meals)',
+        '⚠️ Note: Choose only ONE pain reliever above; NEVER take or combine multiple pain relievers together!',
       ],
       'foodsToEat': [
         'Water (dehydration is a top headache cause)',
@@ -204,12 +206,13 @@ Based on your symptoms, you may be experiencing dental discomfort or a **toothac
 🚨 Facial or jaw swelling • Fever with chills • Inability to swallow or open mouth fully • Severe throbbing pain radiating to the neck or ear
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 4,
       'otcMeds': [
-        'Mefenamic Acid (Dolfenal / Gardan 500mg): 1 capsule every 8 hours with meals for dental pain',
-        'Paracetamol (Biogesic 500mg): 1 tablet every 4–6 hours as needed for toothache',
-        'Ibuprofen (Medicol Advance 400mg): take with food every 6–8 hours',
+        'Mefenamic Acid (Dolfenal 500mg) — For acute dental nerve pain & throbbing toothache (1 capsule every 8 hours with meals, max 7 days)',
+        'Paracetamol (Biogesic 500mg) — For mild toothache or if sensitive stomach / fever present (1–2 tablets every 4–6 hours as needed)',
+        'Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)',
+        '⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take together to avoid overdose!',
       ],
       'foodsToEat': [
         'Soft, warm foods (lugaw, soup, mashed potatoes)',
@@ -260,13 +263,13 @@ Based on your symptoms, you may be experiencing a **cough**, which is a natural 
 🚨 Difficulty breathing or shortness of breath • Coughing up blood or rust-colored phlegm • High fever lasting more than 3 days • Persistent chest pain when breathing • Wheezing or stridor
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 3,
       'otcMeds': [
-        'Carbocisteine (Solmux / Loviscol 500mg): 1 capsule 3 times daily for wet cough with phlegm',
-        'Ambroxol (Ambrolex 30mg): 1 tablet 3 times a day to loosen thick phlegm',
-        'Dextromethorphan (Robitussin DM / Tuseran Night): for dry, tickly cough without phlegm',
-        'Warm water with calamansi and honey (natural throat soothing remedy)',
+        'Carbocisteine (Solmux 500mg) or Ambroxol (Ambrolex 30mg) — For wet cough with phlegm (dissolves & loosens thick mucus; take every 8 hours)',
+        'Dextromethorphan (Robitussin DM) — For dry, tickly, or hacking cough without phlegm (suppresses coughing fits; take every 6–8 hours)',
+        'Warm water with calamansi & honey — Natural soothing remedy for throat tickle and vocal strain',
+        'Throat Lozenges (Strepsils / Difflam) — For accompanying raw throat pain or soreness',
       ],
       'foodsToEat': [
         'Warm chicken broth, soups, and lugaw',
@@ -317,13 +320,13 @@ Based on your symptoms, you may be experiencing the **common cold** (viral upper
 🚨 High fever (>38.5°C) • Symptoms lasting longer than 10–14 days without improvement • Severe sinus/facial pain or eye swelling • Earache or difficulty hearing
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 2,
       'otcMeds': [
-        'Cetirizine (Alnix / Allerta / Virlix 10mg): 1 tablet once daily at bedtime for runny nose and sneezing',
-        'Phenylephrine + Chlorpheniramine (Neozep Forte / Decolgen Forte): 1 tablet every 6 hours for clogged nose',
-        'Bioflu (500mg Paracetamol + Decongestant): for flu-like colds with fever and body aches',
-        'Saline nasal spray (Muconase / Sterimar): to clear blocked nasal passages safely',
+        'Neozep Forte / Decolgen Forte (Phenylephrine + Paracetamol) — For clogged nose, sinus pressure, headache & mild fever (1 tablet every 6 hours)',
+        'Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg) — For clear runny nose, allergic sneezing & itchy eyes (1 tablet daily at bedtime)',
+        'Saline Nasal Spray (Sterimar / Muconase) — For safe non-medicated nasal flushing to clear blocked airways',
+        'Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone; do NOT combine with Neozep/Decolgen)',
       ],
       'foodsToEat': [
         'Warm water, warm lemon/calamansi tea',
@@ -375,13 +378,13 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
 🚨 Severe, sudden, or unbearable sharp abdominal pain • Inability to keep any fluids down for >24 hours • Black, tarry stools or blood in vomit/stool • High fever with rigid, tender belly • Pain starting around the navel and moving to the lower right abdomen (possible appendicitis)
 
 *This is an offline response based on common symptom patterns. For a full AI analysis, please connect to the internet.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 4,
       'otcMeds': [
-        'Antacid (Kremil-S / Gaviscon): chew 1–2 tablets 1 hour after meals and at bedtime for hyperacidity and heartburn',
-        'Simethicone (Restime / Kremil-S): for gas, bloating, and kabag',
-        'Oral Rehydration Salts (Hydrite / ORS): dissolve 1 sachet in 200ml clean water for loose stools',
-        'Hyoscine-N-butylbromide (Buscopan 10mg): 1 tablet for spastic abdominal stomach cramps',
+        'Antacid (Kremil-S / Gaviscon) — For hyperacidity, acid reflux & heartburn (chew 1–2 tablets 1 hour after meals and at bedtime)',
+        'Simethicone (Kremil-S Advance / Restime) — For trapped stomach gas, bloating, and kabag',
+        'Oral Rehydration Salts (Hydrite / ORS) — For dehydration and fluid loss if accompanied by loose stools or diarrhea',
+        'Buscopan (Hyoscine-N-butylbromide 10mg) — For sharp cramping or spasmodic abdominal muscle pain (1 tablet as needed)',
       ],
       'foodsToEat': [
         'BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast',
@@ -814,8 +817,9 @@ You noted **facial or gum swelling** associated with your dental pain. Swelling 
         'triageTier': 'YELLOW',
         'severityScore': 7,
         'otcMeds': [
-          'Paracetamol (500mg every 4–6 hours)',
-          'Ibuprofen (200–400mg every 6–8 hours with meals)',
+          'Paracetamol (Biogesic 500mg) — For mild pain or accompanying fever (every 4–6 hours)',
+          'Ibuprofen (Medicol Advance 200–400mg) — For dental inflammation and swelling (take with meals)',
+          '⚠️ Note: Choose only ONE pain reliever; do NOT combine or take both together!',
         ],
         'foodsToEat': ['Lukewarm soft soups', 'Lugaw', 'Water'],
         'foodsToAvoid': ['Hard foods', 'Hot liquids', 'Sugary snacks'],
@@ -881,7 +885,7 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
 • If your condition worsens or new warning signs develop, please consult a healthcare professional.
 
 *Tip: You can ask about another symptom at any time.*''',
-      'triageTier': 'MONITOR',
+      'triageTier': 'GREEN',
       'severityScore': 3,
       'otcMeds': ['Use recommended OTC relief as previously outlined'],
       'foodsToEat': ['Warm fluids, balanced gentle foods'],
@@ -893,10 +897,13 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
 
   /// Normalizes keys from backend camelCase or snake_case into the exact schema required.
   static Map<String, dynamic> _normalizeEntry(Map<String, dynamic> raw) {
+    final rawT = (raw['triageTier'] as String? ?? raw['triage_tier'] as String? ?? 'GREEN').toUpperCase().trim();
+    final normalizedTier = (rawT == 'RED' || rawT == 'YELLOW') ? rawT : 'GREEN';
+
     return {
       'keywords': List<String>.from(raw['keywords'] ?? []),
       'reply': raw['reply'] as String? ?? '',
-      'triageTier': raw['triageTier'] as String? ?? raw['triage_tier'] as String? ?? 'MONITOR',
+      'triageTier': normalizedTier,
       'severityScore': (raw['severityScore'] as num?)?.toInt() ?? (raw['severity_score'] as num?)?.toInt() ?? 4,
       'otcMeds': List<String>.from(raw['otcMeds'] ?? raw['otc_meds'] ?? []),
       'foodsToEat': List<String>.from(raw['foodsToEat'] ?? raw['foods_to_eat'] ?? []),

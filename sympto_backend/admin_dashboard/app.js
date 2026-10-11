@@ -198,7 +198,7 @@ function maskName(name) {
 
 async function fetchActivityLog() {
     const body = document.getElementById('activityLogBody');
-    body.innerHTML = '<tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>';
+    body.innerHTML = '<tr><td colspan="6" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>';
     try {
         const response = await fetch('/api/admin/activity?limit=150', {
             headers: { 'Authorization': `Bearer ${getToken()}` }
@@ -209,10 +209,10 @@ async function fetchActivityLog() {
             const logs = data.activities || data.logs || [];
             renderActivityLog(logs);
         } else {
-            body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#ef4444;padding:20px;">Failed to load activity log.</td></tr>';
+            body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#ef4444;padding:20px;">Failed to load activity log.</td></tr>';
         }
     } catch (err) {
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#ef4444;padding:20px;">Connection error loading activity.</td></tr>';
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#ef4444;padding:20px;">Connection error loading activity.</td></tr>';
     }
 }
 
@@ -237,7 +237,7 @@ function getActivityBadgeHtml(activity) {
 function renderActivityLog(logs) {
     const body = document.getElementById('activityLogBody');
     if (!logs || logs.length === 0) {
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:28px;font-size:13.5px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:8px;"></i> No user security or profile activity recorded yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:28px;font-size:13.5px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:8px;"></i> No user security or profile activity recorded yet.</td></tr>';
         return;
     }
 
@@ -275,6 +275,11 @@ function renderActivityLog(logs) {
                 </td>
                 <td style="padding:14px 12px;">
                     ${detailsHtml}
+                </td>
+                <td style="padding:14px 12px; text-align:center;">
+                    <button onclick="deleteActivityLog(${item.id})" title="Delete activity log" style="padding:6px 10px; font-size:12px; background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; transition:all 0.15s ease; display:inline-flex; align-items:center; justify-content:center;" onmouseover="this.style.background='#dc2626'; this.style.color='#ffffff';" onmouseout="this.style.background='#fee2e2'; this.style.color='#dc2626';">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
                 </td>
             </tr>
         `;
@@ -401,6 +406,90 @@ async function viewEncryptedAuditLog(logId) {
 function closeAuditModal() {
     const modal = document.getElementById('auditLogModal');
     if (modal) modal.style.display = 'none';
+}
+
+async function deleteActivityLog(logId) {
+    const result = await Swal.fire({
+        title: 'Are you sure you want to delete it?',
+        text: 'This activity log record will be permanently deleted.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#ef4444',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: 'Yes, delete it',
+        cancelButtonText: 'Cancel'
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+        const response = await fetch(`/api/admin/activity/${logId}`, {
+            method: 'DELETE',
+            headers: {
+                'Authorization': `Bearer ${getToken()}`
+            }
+        });
+
+        if (response.status === 401) { logout(); return; }
+
+        const data = await response.json();
+        if (response.ok && data.status === 'success') {
+            Swal.fire({
+                title: 'Deleted!',
+                text: 'Activity log record has been deleted.',
+                icon: 'success',
+                timer: 1500,
+                showConfirmButton: false
+            });
+            fetchActivityLog();
+        } else {
+            Swal.fire('Error', data.detail || 'Failed to delete activity log.', 'error');
+        }
+    } catch (err) {
+        Swal.fire('Error', 'Connection error while deleting log.', 'error');
+    }
+}
+
+async function clearAllActivityLogs() {
+    const result = await Swal.fire({
+        title: 'Are you sure you want to delete it?',
+        html: 'Are you sure you want to delete <strong>ALL</strong> user activity logs?<br><br><span style="color:#ef4444; font-size:13px; font-weight:600;">This action cannot be undone!</span>',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#ef4444',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: 'Yes, delete all',
+        cancelButtonText: 'Cancel'
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+        const response = await fetch('/api/admin/activity', {
+            method: 'DELETE',
+            headers: {
+                'Authorization': `Bearer ${getToken()}`
+            }
+        });
+
+        if (response.status === 401) { logout(); return; }
+
+        const data = await response.json();
+        if (response.ok && data.status === 'success') {
+            Swal.fire({
+                title: 'Cleared!',
+                text: 'All user activity logs have been removed.',
+                icon: 'success',
+                timer: 1800,
+                showConfirmButton: false
+            });
+            fetchActivityLog();
+        } else {
+            Swal.fire('Error', data.detail || 'Failed to clear activity logs.', 'error');
+        }
+    } catch (err) {
+        Swal.fire('Error', 'Connection error while clearing logs.', 'error');
+    }
 }
 
 // =============================================
@@ -1730,12 +1819,13 @@ async function fetchOfflineSymptoms() {
             const keywordsList = Array.isArray(sym.keywords) ? sym.keywords : [];
             const otcList = Array.isArray(sym.otc_meds) ? sym.otc_meds : [];
             
-            // Triage tier badge styling
-            let tierColor = '#3b82f6';
-            let tierBg = '#eff6ff';
-            if (sym.triage_tier === 'RED') { tierColor = '#ef4444'; tierBg = '#fef2f2'; }
-            else if (sym.triage_tier === 'YELLOW') { tierColor = '#d97706'; tierBg = '#fffbeb'; }
-            else if (sym.triage_tier === 'GREEN') { tierColor = '#16a34a'; tierBg = '#f0fdf4'; }
+            // Triage tier badge styling (Strictly GREEN, YELLOW, RED)
+            const rawTier = (sym.triage_tier || '').toUpperCase().trim();
+            const tier = (rawTier === 'RED' || rawTier === 'YELLOW') ? rawTier : 'GREEN';
+            let tierColor = '#16a34a';
+            let tierBg = '#f0fdf4';
+            if (tier === 'RED') { tierColor = '#ef4444'; tierBg = '#fef2f2'; }
+            else if (tier === 'YELLOW') { tierColor = '#d97706'; tierBg = '#fffbeb'; }
 
             const activeBadge = sym.is_active 
                 ? '<span style="background:#f0fdf4; color:#16a34a; border:1px solid #bbf7d0; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;"><i class="fa-solid fa-circle-check"></i> Active</span>'
@@ -1765,7 +1855,7 @@ async function fetchOfflineSymptoms() {
                     </td>
                     <td style="padding:14px 12px;">
                         <span style="background:${tierBg}; color:${tierColor}; border:1px solid ${tierColor}40; padding:3px 10px; border-radius:12px; font-size:11px; font-weight:700;">
-                            ${escapeActivityHtml(sym.triage_tier)}
+                            ${escapeActivityHtml(tier)}
                         </span>
                         <div style="font-size:10px; color:#94a3b8; margin-top:2px;">Severity: ${sym.severity_score}/10</div>
                     </td>
@@ -1819,7 +1909,7 @@ function openOfflineModal(symptomData = null) {
         document.getElementById('modalSymptomName').value = symptomData.symptom_name || '';
         document.getElementById('modalSymptomSlug').value = symptomData.slug || '';
         document.getElementById('modalSymptomKeywords').value = Array.isArray(symptomData.keywords) ? symptomData.keywords.join(', ') : (symptomData.keywords || '');
-        document.getElementById('modalTriageTier').value = symptomData.triage_tier || 'MONITOR';
+        document.getElementById('modalTriageTier').value = (symptomData.triage_tier === 'RED' || symptomData.triage_tier === 'YELLOW') ? symptomData.triage_tier : 'GREEN';
         document.getElementById('modalSeverityScore').value = symptomData.severity_score ?? 4;
         document.getElementById('modalIsActive').checked = Boolean(symptomData.is_active);
         document.getElementById('modalReply').value = symptomData.reply || '';
@@ -1835,7 +1925,7 @@ function openOfflineModal(symptomData = null) {
         document.getElementById('offlineModalTitle').innerText = 'Add New Offline Symptom';
         document.getElementById('btnSaveOfflineSymptom').innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Publish to Offline Library';
         document.getElementById('modalSeverityScore').value = 4;
-        document.getElementById('modalTriageTier').value = 'MONITOR';
+        document.getElementById('modalTriageTier').value = 'GREEN';
         document.getElementById('modalIsActive').checked = true;
         document.getElementById('modalClarifyingQuestions').value = '[]';
         document.getElementById('modalMedicalSource').value = 'Philippine DOH & WHO Clinical Guidelines';
@@ -1926,7 +2016,10 @@ async function draftSymptomWithAi() {
             }
             document.getElementById('modalSymptomKeywords').value = kws.join(', ');
         }
-        if (draft.triage_tier) document.getElementById('modalTriageTier').value = draft.triage_tier;
+        if (draft.triage_tier) {
+            const dTier = draft.triage_tier.toUpperCase().trim();
+            document.getElementById('modalTriageTier').value = (dTier === 'RED' || dTier === 'YELLOW') ? dTier : 'GREEN';
+        }
         if (draft.severity_score !== undefined) document.getElementById('modalSeverityScore').value = draft.severity_score;
         if (draft.reply) document.getElementById('modalReply').value = draft.reply;
         if (draft.otc_meds) document.getElementById('modalOtcMeds').value = Array.isArray(draft.otc_meds) ? draft.otc_meds.join('\n') : '';

@@ -445,9 +445,14 @@
                         <h1>User Activity Log</h1>
                         <p>Important account and record changes only.</p>
                     </div>
-                    <button class="btn-primary" onclick="fetchActivityLog()">
-                        <i class="fa-solid fa-rotate-right"></i> Refresh
-                    </button>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <button class="btn-primary" onclick="fetchActivityLog()">
+                            <i class="fa-solid fa-rotate-right"></i> Refresh
+                        </button>
+                        <button class="btn-danger" onclick="clearAllActivityLogs()">
+                            <i class="fa-solid fa-trash-can"></i> Clear All Logs
+                        </button>
+                    </div>
                 </div>
 
                 <div class="users-card" style="padding: 24px;">
@@ -460,10 +465,11 @@
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">EMAIL</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTIVITY</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DETAILS</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px; text-align: center;">ACTIONS</th>
                                 </tr>
                             </thead>
                             <tbody id="activityLogBody">
-                                <tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>
+                                <tr><td colspan="6" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -613,8 +619,7 @@
                             <div>
                                 <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Triage Tier</label>
                                 <select id="modalTriageTier" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; margin-top:4px;">
-                                    <option value="MONITOR">MONITOR (Mild / Home Care)</option>
-                                    <option value="GREEN">GREEN (Non-Urgent)</option>
+                                    <option value="GREEN">GREEN (Mild / Non-Urgent)</option>
                                     <option value="YELLOW">YELLOW (Clinic Visit Needed)</option>
                                     <option value="RED">RED (Emergency Danger Signs)</option>
                                 </select>
@@ -638,8 +643,8 @@
                         <!-- OTC Medications & Lifestyle -->
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">OTC Medications (One per line — Use Philippine Brands)</label>
-                                <textarea id="modalOtcMeds" rows="3" placeholder="Paracetamol (Biogesic / Tempra 500mg every 4–6 hrs)&#10;Ibuprofen (Medicol Advance 200–400mg with food)&#10;Include generic + Philippine brand name" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">OTC Medications (One per line — Include purpose: Brand — For Purpose)</label>
+                                <textarea id="modalOtcMeds" rows="3" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                             </div>
                             <div>
                                 <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Home Care &amp; Lifestyle (One per line)</label>
@@ -710,6 +715,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=29"></script>
+    <script src="app.js?v=30"></script>
 </body>
 </html>

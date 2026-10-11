@@ -1769,11 +1769,49 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
   // Helper to render readable, multi-line medication cards
   Widget _buildMedicationCard(String med, {bool isCompact = false}) {
+    final trimmed = med.trim();
+    final isSafetyNote = trimmed.startsWith('⚠️') || 
+                         trimmed.toLowerCase().startsWith('note:') || 
+                         trimmed.toLowerCase().startsWith('important:');
+    if (isSafetyNote) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFED7AA), width: 1.2),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline_rounded, color: Color(0xFFC2410C), size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                trimmed,
+                style: const TextStyle(
+                  color: Color(0xFF9A3412),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final hasDash = med.contains(' — ');
     final hasColon = med.contains(':');
     String drugName;
     String drugInstructions;
 
-    if (hasColon) {
+    if (hasDash) {
+      drugName = med.split(' — ').first.trim();
+      drugInstructions = med.substring(med.indexOf(' — ') + 3).trim();
+    } else if (hasColon) {
       drugName = med.split(':').first.trim();
       drugInstructions = med.substring(med.indexOf(':') + 1).trim();
     } else {

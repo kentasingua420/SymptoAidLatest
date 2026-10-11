@@ -211,3 +211,26 @@ CREATE TABLE user_activity_logs (
     INDEX idx_activity_user_id (user_id),
     INDEX idx_activity_name (activity)
 );
+
+-- TABLE: offline_symptoms (Offline Knowledge Base & Clinical Guidelines)
+CREATE TABLE offline_symptoms (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    symptom_name VARCHAR(150) NOT NULL,
+    slug VARCHAR(100) UNIQUE NOT NULL,
+    keywords JSON NOT NULL,
+    reply TEXT NOT NULL,
+    triage_tier VARCHAR(20) NOT NULL DEFAULT 'GREEN',
+    severity_score INT NOT NULL DEFAULT 4,
+    otc_meds JSON NOT NULL,
+    foods_to_eat JSON NOT NULL,
+    foods_to_avoid JSON NOT NULL,
+    lifestyle_changes JSON NOT NULL,
+    clarifying_questions JSON NOT NULL,
+    medical_source VARCHAR(255) DEFAULT 'Philippine DOH & WHO Clinical Guidelines',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_offline_slug (slug),
+    INDEX idx_offline_active (is_active)
+);
+

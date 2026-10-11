@@ -141,7 +141,9 @@ class MedicationSafetyService {
     if (rawText.trim().isEmpty) return '';
 
     String cleaned = rawText.trim();
-    if (cleaned.contains(':')) {
+    if (cleaned.contains(' — ')) {
+      cleaned = cleaned.split(' — ').first.trim();
+    } else if (cleaned.contains(':')) {
       cleaned = cleaned.split(':').first.trim();
     }
 
