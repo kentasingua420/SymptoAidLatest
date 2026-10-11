@@ -272,6 +272,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     }
 
     const known = [
+      MapEntry('toothache', 'Toothache'),
+      MapEntry('tooth pain', 'Toothache'),
+      MapEntry('dental', 'Toothache / Dental Pain'),
+      MapEntry('ngipin', 'Toothache'),
+      MapEntry('pimple', 'Pimples / Acne'),
+      MapEntry('pimples', 'Pimples / Acne'),
+      MapEntry('acne', 'Acne / Breakouts'),
+      MapEntry('breakout', 'Acne / Breakouts'),
+      MapEntry('skincare', 'Skin Breakouts'),
+      MapEntry('skin', 'Skin Concern'),
+      MapEntry('rash', 'Skin Rash'),
+      MapEntry('itch', 'Itching / Pruritus'),
+      MapEntry('allergy', 'Allergy'),
+      MapEntry('lbm', 'Loose Stools (LBM)'),
       MapEntry('dry cough', 'Dry cough'),
       MapEntry('productive cough', 'Productive cough'),
       MapEntry('cough', 'Cough'),
@@ -1607,16 +1621,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           final tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
           final currentTier = weekDaysList[dayIdx]['tier'] as String;
 
-          bool shouldUpdate = false;
           if (currentTier == 'NONE') {
-            shouldUpdate = true;
-          } else if (currentTier == 'GREEN' && (tier.contains('YELLOW') || tier.contains('RED'))) {
-            shouldUpdate = true;
-          } else if (currentTier == 'YELLOW' && tier.contains('RED')) {
-            shouldUpdate = true;
-          }
-
-          if (shouldUpdate) {
+            // First time encountering this day = NEWEST check of that day (history is sorted newest first)
             String normalizedTier = 'GREEN';
             if (tier.contains('RED')) {
               normalizedTier = 'RED';
@@ -1629,6 +1635,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
             weekDaysList[dayIdx]['symptoms'] = entry['symptoms']?.toString() ?? 'Routine check';
             weekDaysList[dayIdx]['severity'] = entry['severity_score'] is int ? entry['severity_score'] : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
             weekDaysList[dayIdx]['notes'] = entry['ai_response']?.toString() ?? '';
+          } else {
+            // If an earlier check on the same day had a more critical triage tier (RED > YELLOW > GREEN),
+            // escalate the tier badge safely without losing the latest consultation's symptoms!
+            if (currentTier == 'GREEN' && (tier.contains('YELLOW') || tier.contains('RED'))) {
+              weekDaysList[dayIdx]['tier'] = tier.contains('RED') ? 'RED' : 'YELLOW';
+            } else if (currentTier == 'YELLOW' && tier.contains('RED')) {
+              weekDaysList[dayIdx]['tier'] = 'RED';
+            }
           }
         }
       }
@@ -1715,18 +1729,25 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       extractFromListOrString(latestEntry['lifestyle_changes'], lifeSet);
     }
 
-    // 2. Second priority: if any list is empty, scan up to 5 recent logs
-    if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
+    // 2. Second priority: only fallback if the latest log was a legacy entry with ZERO recommendations
+    final bool latestHadRecs = (latestEntry != null &&
+        ((latestEntry['otc_medications'] is List && (latestEntry['otc_medications'] as List).isNotEmpty) ||
+         (latestEntry['foods_to_eat'] is List && (latestEntry['foods_to_eat'] as List).isNotEmpty) ||
+         (latestEntry['foods_to_avoid'] is List && (latestEntry['foods_to_avoid'] as List).isNotEmpty) ||
+         (latestEntry['lifestyle_changes'] is List && (latestEntry['lifestyle_changes'] as List).isNotEmpty)));
+
+    if (!latestHadRecs && otcSet.isEmpty && eatSet.isEmpty && avoidSet.isEmpty && lifeSet.isEmpty) {
       for (final entry in parsedRecentLogs.take(5)) {
         if (otcSet.isEmpty) extractFromListOrString(entry['otc_medications'], otcSet);
         if (eatSet.isEmpty) extractFromListOrString(entry['foods_to_eat'], eatSet);
         if (avoidSet.isEmpty) extractFromListOrString(entry['foods_to_avoid'], avoidSet);
         if (lifeSet.isEmpty) extractFromListOrString(entry['lifestyle_changes'], lifeSet);
+        if (otcSet.isNotEmpty || eatSet.isNotEmpty) break;
       }
     }
 
-    // 3. Third priority: local chat history cache fallback
-    if (otcSet.isEmpty || eatSet.isEmpty || avoidSet.isEmpty || lifeSet.isEmpty) {
+    // 3. Third priority: local chat history cache fallback if completely empty
+    if (!latestHadRecs && otcSet.isEmpty && eatSet.isEmpty && avoidSet.isEmpty && lifeSet.isEmpty) {
       final String? savedChat = prefs.getString('chat_history_$userId');
       if (savedChat != null) {
         try {

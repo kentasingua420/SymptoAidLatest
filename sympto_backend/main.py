@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 import shutil
 import uuid
 import secrets
-from typing import Optional
+from typing import Optional, List
 from pydantic import BaseModel
 import mysql.connector
 
@@ -82,14 +82,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 34
-APP_LATEST_VERSION_NAME = "1.3.3"
+APP_LATEST_VERSION_CODE = 35
+APP_LATEST_VERSION_NAME = "1.3.4"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Standardized 3-Tier Clinical Triage: Strict adherence to Green (Non-Urgent), Yellow (Clinic Visit), and Red (Emergency) across all online & offline workflows.\n"
-    "• Clarified OTC Medication Guidance: Clear brand, dosage, and specific purpose labels with anti-overlap safety notices to avoid confusion.\n"
-    "• Activity Log Controls: Single-item and bulk delete management in the Admin Dashboard with confirmation safety prompts.\n"
-    "• Performance & Stability: Enhanced offline sync and responsive diagnostic tracking."
+    "• Offline Sync Timestamp & Ordering: Synchronized offline logs in UTC with strict chronological ordering so synced checks never overwrite newer online logs.\n"
+    "• Isolated Care Plan Persistence: Synced offline records retain full OTC meds, diet, and lifestyle recommendations without cross-symptom blending.\n"
+    "• AI Continuity Follow-Up: AI assistant now smoothly acknowledges recent consultations (within 48 hours) when greeting you, checking how your condition is doing.\n"
+    "• Health Track History Prioritization: Displays newest same-day consultation details and isolated care recommendations."
 )
 
 @app.get("/api/app-version")
@@ -2876,7 +2876,7 @@ async def get_history(user_id: int):
                FROM symptom_logs sl
                LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
                WHERE sl.user_id = %s AND hsl.log_id IS NULL
-               ORDER BY sl.created_at DESC""", 
+               ORDER BY sl.created_at DESC, sl.id DESC""", 
             (user_id,)
         )
         logs = cursor.fetchall()
@@ -3067,6 +3067,7 @@ async def check_symptoms(request: SymptomRequest):
     is_social, social_cat, social_reply = check_social_greeting_or_gratitude(request.symptoms_text)
     if is_social:
         user_name = ""
+        recent_symptom = ""
         try:
             conn_u = get_db_connection()
             cursor_u = conn_u.cursor(dictionary=True)
@@ -3074,12 +3075,31 @@ async def check_symptoms(request: SymptomRequest):
             row_u = cursor_u.fetchone()
             if row_u and row_u.get("full_name"):
                 user_name = row_u["full_name"]
+
+            # Query most recent symptom consultation within the last 48 hours for continuity follow-up
+            cursor_u.execute("""
+                SELECT symptoms, triage_tier, created_at 
+                FROM symptom_logs 
+                WHERE user_id = %s 
+                ORDER BY created_at DESC, id DESC 
+                LIMIT 1
+            """, (request.user_id,))
+            last_log = cursor_u.fetchone()
+            if last_log and last_log.get('created_at'):
+                diff_hours = (datetime.utcnow() - last_log['created_at']).total_seconds() / 3600.0
+                if 0 <= diff_hours <= 48:
+                    raw_s = (last_log.get('symptoms') or "").strip()
+                    clean_s = raw_s.split('\n')[0].strip()
+                    if ":" in clean_s:
+                        clean_s = clean_s.split(":")[-1].strip()
+                    if clean_s and len(clean_s) <= 50 and not clean_s.lower().startswith(("hi", "hello", "hey", "kamusta", "routine")):
+                        recent_symptom = clean_s
             cursor_u.close()
             conn_u.close()
         except Exception:
             pass
 
-        _, _, personalized_reply = check_social_greeting_or_gratitude(request.symptoms_text, user_name)
+        _, _, personalized_reply = check_social_greeting_or_gratitude(request.symptoms_text, user_name, recent_symptom)
 
         used_today = 0
         daily_limit = 20
@@ -3571,6 +3591,12 @@ class OfflineLogRequest(BaseModel):
     symptoms_text: str
     reply_text: str
     timestamp: str
+    triage_tier: Optional[str] = "GREEN"
+    severity_score: Optional[int] = 0
+    otc_medications: Optional[List[str]] = []
+    foods_to_eat: Optional[List[str]] = []
+    foods_to_avoid: Optional[List[str]] = []
+    lifestyle_changes: Optional[List[str]] = []
 
 @app.post("/api/save-offline-log")
 async def save_offline_log(req: OfflineLogRequest):
@@ -3578,11 +3604,34 @@ async def save_offline_log(req: OfflineLogRequest):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+
+        # Parse timestamp safely. If it contains timezone (e.g. UTC Z), normalize to UTC naive datetime for MySQL
+        created_at_val = req.timestamp
+        try:
+            ts_str = req.timestamp.replace("Z", "+00:00")
+            dt_clean = datetime.fromisoformat(ts_str)
+            if dt_clean.tzinfo is not None:
+                dt_clean = dt_clean.astimezone(timezone.utc).replace(tzinfo=None)
+            created_at_val = dt_clean.strftime("%Y-%m-%d %H:%M:%S")
+        except Exception as dt_err:
+            print(f"[OFFLINE TIMESTAMP PARSE NOTICE] {dt_err}")
+
+        raw_tier = (req.triage_tier or "GREEN").upper().strip()
+        tier = raw_tier if raw_tier in ["RED", "YELLOW", "GREEN"] else "GREEN"
+        severity = int(req.severity_score) if req.severity_score is not None else 0
+
+        otc_json = json.dumps(req.otc_medications or [])
+        eat_json = json.dumps(req.foods_to_eat or [])
+        avoid_json = json.dumps(req.foods_to_avoid or [])
+        life_json = json.dumps(req.lifestyle_changes or [])
+
         cursor.execute(
             """INSERT INTO symptom_logs
-               (user_id, symptoms, ai_response, triage_tier, severity_score, created_at)
-               VALUES (%s, %s, %s, 'OFFLINE', 0, %s)""",
-            (req.user_id, req.symptoms_text, req.reply_text, req.timestamp)
+               (user_id, symptoms, ai_response, triage_tier, severity_score, 
+                otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (req.user_id, req.symptoms_text, req.reply_text, tier, severity,
+             otc_json, eat_json, avoid_json, life_json, created_at_val)
         )
         conn.commit()
         log_id = cursor.lastrowid

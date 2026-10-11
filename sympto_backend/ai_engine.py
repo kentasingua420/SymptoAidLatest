@@ -330,7 +330,7 @@ def detect_user_language(text: str) -> str:
 
     return "English"
 
-def check_social_greeting_or_gratitude(text: str, user_name: str = "") -> tuple[bool, str, str]:
+def check_social_greeting_or_gratitude(text: str, user_name: str = "", recent_symptom: str = "") -> tuple[bool, str, str]:
     """
     Returns (is_social, category, response_text).
     category is 'greeting', 'gratitude', or 'closure'.
@@ -377,10 +377,17 @@ def check_social_greeting_or_gratitude(text: str, user_name: str = "") -> tuple[
     }
     if clean in greetings or t in greetings or (len(words) <= 3 and any(w in ["hello", "hi", "hey", "kamusta", "kumusta"] for w in words)):
         name_str = f", {user_name}" if user_name and user_name.lower() not in ["unknown", "user"] else ""
-        reply = (
-            f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
-            "How are you feeling today? Please let me know any symptoms or health concerns you are experiencing."
-        )
+        if recent_symptom:
+            reply = (
+                f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
+                f"I noticed your recent check-in regarding **{recent_symptom}** — are you feeling any better now? "
+                "How is it feeling, or are there any other health concerns you'd like to share today?"
+            )
+        else:
+            reply = (
+                f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
+                "How are you feeling today? Please let me know any symptoms or health concerns you are experiencing."
+            )
         return True, "greeting", reply
 
     # 2. Gratitude

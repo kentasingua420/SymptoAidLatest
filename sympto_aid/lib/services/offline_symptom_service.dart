@@ -33,6 +33,12 @@ class OfflineSymptomService {
     required String symptomsText,
     required String replyText,
     required DateTime timestamp,
+    String triageTier = 'GREEN',
+    int severityScore = 0,
+    List<String> otcMeds = const [],
+    List<String> foodsToEat = const [],
+    List<String> foodsToAvoid = const [],
+    List<String> lifestyleChanges = const [],
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_queueKey);
@@ -41,7 +47,13 @@ class OfflineSymptomService {
       'user_id': userId,
       'symptoms_text': symptomsText,
       'reply_text': replyText,
-      'timestamp': timestamp.toIso8601String(),
+      'timestamp': timestamp.toUtc().toIso8601String(),
+      'triage_tier': triageTier,
+      'severity_score': severityScore,
+      'otc_medications': otcMeds,
+      'foods_to_eat': foodsToEat,
+      'foods_to_avoid': foodsToAvoid,
+      'lifestyle_changes': lifestyleChanges,
     });
     await prefs.setString(_queueKey, jsonEncode(queue));
   }

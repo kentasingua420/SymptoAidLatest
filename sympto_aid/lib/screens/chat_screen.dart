@@ -745,6 +745,12 @@ class _ChatScreenState extends State<ChatScreen> {
         symptomsText: text,
         replyText: aiOfflineMsg.text,
         timestamp: aiOfflineMsg.timestamp,
+        triageTier: aiOfflineMsg.triageTier,
+        severityScore: aiOfflineMsg.severityScore,
+        otcMeds: aiOfflineMsg.otcMeds,
+        foodsToEat: aiOfflineMsg.foodsToEat,
+        foodsToAvoid: aiOfflineMsg.foodsToAvoid,
+        lifestyleChanges: aiOfflineMsg.lifestyleChanges,
       );
       return;
     }
