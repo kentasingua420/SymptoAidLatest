@@ -37,6 +37,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
   
   String _unitSystem = 'metric';
   String? _selectedGender; // 'Male' or 'Female'
+  String _pregnancyStatus = 'None'; // 'None', 'Pregnant', 'Breastfeeding', 'Both'
   String? _ageErrorText;
 
   void _onUserTyped() {
@@ -166,12 +167,24 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     if (rawGender.toLowerCase() == 'male') {
       _selectedGender = 'Male';
       _genderController.text = 'Male';
+      _pregnancyStatus = 'None';
     } else if (rawGender.toLowerCase() == 'female') {
       _selectedGender = 'Female';
       _genderController.text = 'Female';
+      final rawPreg = (profile['pregnancy_status'] ?? 'None').toString().trim();
+      if (rawPreg.toLowerCase() == 'pregnant') {
+        _pregnancyStatus = 'Pregnant';
+      } else if (rawPreg.toLowerCase() == 'breastfeeding') {
+        _pregnancyStatus = 'Breastfeeding';
+      } else if (rawPreg.toLowerCase() == 'both') {
+        _pregnancyStatus = 'Both';
+      } else {
+        _pregnancyStatus = 'None';
+      }
     } else {
       _selectedGender = null;
       _genderController.text = '';
+      _pregnancyStatus = 'None';
     }
 
     final rawAge = (profile['age'] ?? '').toString().trim();
@@ -257,6 +270,8 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
               _populateFromProfileMap(profile);
               _isLoading = false;
             });
+            await prefs.setString('user_pregnancy_status', _pregnancyStatus);
+            await prefs.setString('user_age', _ageController.text.trim());
           }
         }
       }
@@ -353,6 +368,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
     if (userId == null) return;
 
     final finalGender = _selectedGender ?? (_genderController.text.isNotEmpty ? _genderController.text : "Not specified");
+    final finalPregnancy = finalGender == 'Female' ? _pregnancyStatus : 'None';
     final finalAge = _ageController.text.trim().isEmpty ? "Not specified" : _ageController.text.trim();
 
     try {
@@ -362,6 +378,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
         body: jsonEncode({
           'user_id': userId,
           'gender': finalGender,
+          'pregnancy_status': finalPregnancy,
           'age': finalAge,
           'height': _unitSystem == 'metric' 
               ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
@@ -378,10 +395,11 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
         _isUserEditing = false;
         final savedMap = {
           'gender': finalGender,
+          'pregnancy_status': finalPregnancy,
           'age': finalAge,
           'height': _unitSystem == 'metric' 
               ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
-              : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not specified" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
+              : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not practical" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
           'weight': _weightController.text.isEmpty ? "Not specified" : "${_weightController.text} ${_unitSystem == 'metric' ? 'kg' : 'lbs'}",
           'bmi': _bmiController.text.isEmpty ? "Not specified" : _bmiController.text,
           'allergies': _allergiesController.text.isEmpty ? "None" : _allergiesController.text,
@@ -389,6 +407,8 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
           'current_medications': _medicationsController.text.isEmpty ? "None" : _medicationsController.text,
         };
         await prefs.setString('cached_medical_profile_$userId', jsonEncode(savedMap));
+        await prefs.setString('user_pregnancy_status', finalPregnancy);
+        await prefs.setString('user_age', finalAge);
 
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -574,6 +594,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                             setState(() {
                               _selectedGender = 'Male';
                               _genderController.text = 'Male';
+                              _pregnancyStatus = 'None';
                             });
                           },
                         ),
@@ -594,6 +615,134 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                     ),
                   ),
 
+                  if (_selectedGender == 'Female') ...[
+                    _buildInputLabel('Maternal Health Status (Optional)'),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 20.0),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.02),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFCE7F3),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(
+                                    Icons.health_and_safety_outlined,
+                                    color: Color(0xFFBE185D),
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Pregnancy & Nursing Status',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Personalizes medication safety and OTC filtering',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                _buildMaternalOption(
+                                  label: 'Not Applicable',
+                                  value: 'None',
+                                ),
+                                const SizedBox(width: 10),
+                                _buildMaternalOption(
+                                  label: 'Pregnant',
+                                  value: 'Pregnant',
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                _buildMaternalOption(
+                                  label: 'Breastfeeding',
+                                  value: 'Breastfeeding',
+                                ),
+                                const SizedBox(width: 10),
+                                _buildMaternalOption(
+                                  label: 'Both',
+                                  value: 'Both',
+                                ),
+                              ],
+                            ),
+                            if (_pregnancyStatus != 'None') ...[
+                              const SizedBox(height: 14),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF1F2),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: const Color(0xFFFECDD3)),
+                                ),
+                                child: const Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: EdgeInsets.only(top: 1.0),
+                                      child: Icon(Icons.shield_outlined, color: Color(0xFFBE185D), size: 16),
+                                    ),
+                                    SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Maternal safety filtering is active. High-risk remedies (NSAIDs & oral decongestants) are restricted with physician consult notes.',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          height: 1.35,
+                                          color: Color(0xFF9F1239),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+
                   _buildInputLabel('Age (1 – 100)'),
                   _buildTextField(
                     controller: _ageController,
@@ -606,8 +755,12 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                       LengthLimitingTextInputFormatter(3),
                     ],
                     errorText: _ageErrorText,
-                    onChanged: _onAgeChanged,
+                    onChanged: (val) {
+                      _onAgeChanged(val);
+                      setState(() {});
+                    },
                   ),
+                  _buildAgeCategoryBadge(),
 
                   Wrap(
                     alignment: WrapAlignment.start,
@@ -917,4 +1070,120 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       ),
     );
   }
+
+  Widget _buildMaternalOption({required String label, required String value}) {
+    final isSelected = _pregnancyStatus == value;
+    const activeColor = Color(0xFFBE185D);
+    const activeBgColor = Color(0xFFFDF2F8);
+
+    return Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () {
+            setState(() {
+              _pregnancyStatus = value;
+            });
+          },
+          borderRadius: BorderRadius.circular(10),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            decoration: BoxDecoration(
+              color: isSelected ? activeBgColor : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isSelected ? activeColor : const Color(0xFFCBD5E1),
+                width: isSelected ? 1.6 : 1.0,
+              ),
+              boxShadow: isSelected
+                  ? [
+                      BoxShadow(
+                        color: activeColor.withValues(alpha: 0.12),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.02),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (isSelected) ...[
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 15,
+                    color: activeColor,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                      color: isSelected ? activeColor : const Color(0xFF334155),
+                      letterSpacing: 0.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAgeCategoryBadge() {
+    final ageText = _ageController.text.trim();
+    final age = int.tryParse(ageText);
+    if (age == null || age < 1 || age >= 12) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4.0, bottom: 16.0, left: 4.0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: const Color(0xFFFDBA74),
+          ),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.child_care_rounded,
+              size: 16,
+              color: Color(0xFFC2410C),
+            ),
+            SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Pediatric Mode (< 12 yrs): OTC will recommend kid formulations & syrups',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFC2410C),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
+

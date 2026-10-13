@@ -704,8 +704,27 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // ── OFFLINE INTERCEPT ────────────────────────────────────────────────────
     if (_isOffline) {
-      final localResponse = OfflineSymptomService.matchSymptom(text)
-          ?? OfflineSymptomService.unknownOfflineResponse();
+      int? offlineUserAge;
+      String? offlinePregnancyStatus;
+      try {
+        final cachedProfileStr = prefs.getString('cached_medical_profile_$userId');
+        if (cachedProfileStr != null) {
+          final profileMap = jsonDecode(cachedProfileStr);
+          if (profileMap is Map) {
+            final rawAge = profileMap['age']?.toString();
+            if (rawAge != null) offlineUserAge = int.tryParse(rawAge);
+            offlinePregnancyStatus = profileMap['pregnancy_status']?.toString();
+          }
+        }
+        offlineUserAge ??= int.tryParse(prefs.getString('user_age') ?? '');
+        offlinePregnancyStatus ??= prefs.getString('user_pregnancy_status');
+      } catch (_) {}
+
+      final localResponse = OfflineSymptomService.matchSymptom(
+            text,
+            userAge: offlineUserAge,
+            pregnancyStatus: offlinePregnancyStatus,
+          ) ?? OfflineSymptomService.unknownOfflineResponse();
 
       String replyText = localResponse['reply'] as String? ?? '';
       if (activePillDrug != null) {
@@ -1904,7 +1923,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildQuickReplyPanel(List<dynamic> questions) {
     return Container(
-      constraints: const BoxConstraints(maxHeight: 200),
+      constraints: const BoxConstraints(maxHeight: 240),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200)),

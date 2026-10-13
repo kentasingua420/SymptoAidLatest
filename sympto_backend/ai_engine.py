@@ -427,13 +427,14 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
     is_throat = bool(re.search(r'\b(throat|lalamunan|swallow|lunok|tonsil|tonsils|tonsillitis|namamaos|husky voice|sore throat)\b', t))
     is_chest = bool(re.search(r'\b(chest|dibdib|heart|palpitation|palpitations|tightness|tibok|paninikip|shortness of breath|hingal)\b', t))
     is_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|pangingilo|ngilo|gums|bagang|wisdom)\b', t))
-    is_eye = bool(re.search(r'\b(eye|eyes|mata|sore eyes|red eye|paningin|mutang|glare|nagluluha|blurry vision)\b', t))
+    is_eye = bool(re.search(r'\b(eye|eyes|mata|sore eyes|red eye|mutang|glare|nagluluha|blurry vision|malabong paningin)\b', t))
     is_ear = bool(re.search(r'\b(ear|ears|tainga|tenga|dalunggan|earache|tulak|swimmer|ear pain|pungot)\b', t))
     is_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|mahapdi ang ihi|hapdi umihi|uti|pantog|balasbas)\b', t))
     is_menstrual = bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t))
     is_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b', t))
     is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
 
+    # 1. Digestive / Vomit / LBM / Diarrhea
     # 1. Digestive / Vomit / LBM / Diarrhea
     if is_digestive:
         return [
@@ -445,12 +446,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
+                "question_text": "Do you have other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Watery loose stools (LBM / diarrhea)", "Nausea or vomiting", "Acid reflux, heartburn, or gas (kabag)", "Fever, chills, or body weakness"]
+            },
+            {
+                "id": 3,
                 "question_text": "Are you able to keep water or fluids down without vomiting?",
                 "type": "multiple_choice",
                 "options": ["Yes, able to drink water/liquids", "Hard to keep liquids down", "Feeling very weak or dehydrated"]
             },
             {
-                "id": 3,
+                "id": 4,
                 "question_text": "Rate your stomach cramping or discomfort from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -469,12 +476,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Did you twist, bump, or injure your foot or ankle recently?",
+                "question_text": "Did you twist, bump, or injure your foot or leg recently?",
                 "type": "multiple_choice",
-                "options": ["No injury, pain started on its own", "Twisted or sprained ankle/foot", "Direct hit or bumped into something"]
+                "options": ["No injury, pain started on its own", "Twisted or sprained ankle/knee", "Direct bump or impact", "Overuse / repetitive strain"]
             },
             {
                 "id": 3,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Visible swelling or warmth around joint", "Numbness, tingling, or weakness", "Cannot bear weight or walk properly", "Muscle soreness only"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your foot/leg pain when walking from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -493,12 +506,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Does the pain radiate down your legs/arms or cause numbness?",
+                "question_text": "Do you have any other accompanying symptoms?",
                 "type": "multiple_choice",
-                "options": ["Localized to back/neck only", "Radiates down leg or buttocks", "With numbness or tingling sensation"]
+                "options": ["Shooting pain down legs or buttocks (Sciatica)", "Numbness or tingling in arms/legs", "Stiff neck unable to turn head", "Muscle tightness & spasms only"]
             },
             {
                 "id": 3,
+                "question_text": "How long have you felt this muscle or back pain?",
+                "type": "multiple_choice",
+                "options": ["Just started today", "1 to 2 days", "3 or more days (Persistent)", "Recurring chronic flare-up"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your back or muscle pain from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -511,18 +530,24 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
         return [
             {
                 "id": 1,
+                "question_text": "Where is the head pain located and does it throb?",
+                "type": "multiple_choice",
+                "options": ["One side of head (throbbing)", "Tight band across forehead/temples", "Behind the eyes or base of neck", "All over head / heavy pressure"]
+            },
+            {
+                "id": 2,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Nausea, vomiting, or sensitivity to light/sound", "Dizziness, eye strain, or blurred vision", "Fever or stiff neck (Seek prompt care)", "None, just head pain"]
+            },
+            {
+                "id": 3,
                 "question_text": "Did you experience lack of sleep, high stress, or prolonged screen time?",
                 "type": "multiple_choice",
                 "options": ["Lack of sleep or fatigue", "Prolonged phone or monitor screen time", "Skipped meals or dehydration", "High stress or anxiety"]
             },
             {
-                "id": 2,
-                "question_text": "Where is the head pain located and does it throb?",
-                "type": "multiple_choice",
-                "options": ["One side of head (throbbing)", "Tight band across forehead/temples", "Behind the eyes or base of neck"]
-            },
-            {
-                "id": 3,
+                "id": 4,
                 "question_text": "Rate your headache pain from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -535,19 +560,25 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
         return [
             {
                 "id": 1,
-                "question_text": "Have you been exposed to floodwaters or frequent mosquito bites recently?",
+                "question_text": "What is your measured body temperature (or estimated feeling)?",
                 "type": "multiple_choice",
-                "options": ["Frequent mosquito exposure (Dengue risk)", "Waded in floodwaters (Leptospirosis risk)", "Contact with someone who has flu/cough", "None of these / mostly indoors"]
+                "options": ["Mild / Warm (37.5°C – 38.0°C)", "Moderate fever (38.1°C – 38.9°C)", "High fever (>39.0°C / Very hot)", "Haven't measured with thermometer"]
             },
             {
                 "id": 2,
-                "question_text": "How many days have you had this fever?",
+                "question_text": "Do you have any other accompanying symptoms?",
                 "type": "multiple_choice",
-                "options": ["Just started today (< 24 hours)", "1 to 2 days", "3 or more days"]
+                "options": ["Chills & severe muscle/body aches", "Cough, runny nose, or sore throat", "Rashes, bleeding gums, or pain behind eyes", "None, just elevated temperature"]
             },
             {
                 "id": 3,
-                "question_text": "Rate your fever intensity or body chills from 1 to 10",
+                "question_text": "How many days have you had this fever, or recent mosquito/flood exposure?",
+                "type": "multiple_choice",
+                "options": ["Just started today (< 24 hours)", "1 to 2 days", "3 or more days (Persistent)", "Frequent mosquito bites or waded in floodwaters"]
+            },
+            {
+                "id": 4,
+                "question_text": "Rate your fever discomfort or body weakness from 1 to 10",
                 "type": "slider",
                 "min": 1,
                 "max": 10
@@ -561,16 +592,22 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
                 "id": 1,
                 "question_text": "Is your cough dry, or does it produce phlegm / mucus?",
                 "type": "multiple_choice",
-                "options": ["Dry cough (walang plema)", "Wet cough with clear/white phlegm", "Wet cough with thick yellow/green phlegm", "With fever or shortness of breath"]
+                "options": ["Dry cough (walang plema)", "Wet cough with clear/white phlegm", "Wet cough with thick yellow/green phlegm", "Barking cough or throat tickle"]
             },
             {
                 "id": 2,
-                "question_text": "Have you been exposed to dust, smoke, sudden cold rain, or flu?",
+                "question_text": "Do you have any other accompanying symptoms?",
                 "type": "multiple_choice",
-                "options": ["Cold rain or sudden weather change", "Dust, pollution, or cigarette smoke", "Contact with someone with flu/cough", "None of these"]
+                "options": ["Runny or blocked nose (sipon)", "Fever or body chills", "Sore throat or chest soreness", "Shortness of breath or wheezing"]
             },
             {
                 "id": 3,
+                "question_text": "Have you been exposed to dust, smoke, sudden cold rain, or someone sick?",
+                "type": "multiple_choice",
+                "options": ["Cold rain or sudden weather change", "Dust, pollution, or cigarette smoke", "Contact with someone who has flu/cough", "None of these"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate the cough severity or chest discomfort from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -589,12 +626,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Fever or body chills", "Swollen painful neck lymph nodes", "Cough, runny nose, or headache", "None, just sore throat"]
+            },
+            {
+                "id": 3,
                 "question_text": "Did this start after cold drinks, shouting, or being near someone sick?",
                 "type": "multiple_choice",
                 "options": ["Drank iced drinks or cold water", "Exposed to someone with flu/colds", "Started after shouting / vocal strain", "No obvious trigger"]
             },
             {
-                "id": 3,
+                "id": 4,
                 "question_text": "Rate your throat pain or difficulty swallowing from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -619,6 +662,12 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Shortness of breath or difficulty breathing", "Cold sweating, dizziness, or nausea", "Fast pounding heartbeat (palpitations)", "None of these"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your chest discomfort or pressure from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -643,6 +692,12 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Fever or body chills", "Throbbing headache or ear pain", "Bad taste or pus draining from gums", "Difficulty opening mouth or chewing"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your toothache pain from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -667,6 +722,12 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Contact with someone who has sore eyes (Viral)", "Sneezing, runny nose, or facial itch", "Headache or fever", "None of these"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your eye discomfort from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -691,6 +752,12 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
+                "question_text": "Do you have any other accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Fever or body chills", "Dizziness or spinning sensation (Vertigo)", "Swelling or tenderness behind ear", "None, just ear pain"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your ear pain from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -709,12 +776,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have lower stomach pressure, lower back pain, or fever?",
+                "question_text": "What does your urine look like, and how is your daily water intake?",
                 "type": "multiple_choice",
-                "options": ["Lower stomach / pelvic ache (puson)", "Lower back or flank pain with fever", "No other symptoms, just stinging urine"]
+                "options": ["Dark concentrated yellow / Rarely drink water", "Cloudy or foul-smelling urine", "Pink, tea-colored, or visible blood", "Normal clear urine"]
             },
             {
                 "id": 3,
+                "question_text": "Do you have lower stomach pressure, lower back pain, or fever?",
+                "type": "multiple_choice",
+                "options": ["Lower stomach / pelvic ache (puson)", "Lower back or flank pain with fever", "Chills or vomiting", "No other symptoms, just stinging urine"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate the burning or discomfort when urinating from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -739,6 +812,12 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
+                "question_text": "Do you have unusually heavy flow, large clots, or extreme dizziness?",
+                "type": "multiple_choice",
+                "options": ["Soaking through pads every 1-2 hours", "Passing unusually large blood clots", "Feeling faint or very dizzy", "Normal manageable flow"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your menstrual cramps from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -757,12 +836,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Are you also experiencing nausea, cold sweats, or dehydration?",
+                "question_text": "Do you have any other accompanying symptoms?",
                 "type": "multiple_choice",
-                "options": ["Yes, with nausea or cold sweat", "Feeling dehydrated / lack of water", "No other symptoms, just unsteady"]
+                "options": ["Nausea, cold sweats, or vomiting", "Ringing in ears (tinnitus) or ear fullness", "Blurred vision or sudden headache", "None, just unsteady"]
             },
             {
                 "id": 3,
+                "question_text": "Did you skip meals, lack sleep, or become dehydrated?",
+                "type": "multiple_choice",
+                "options": ["Skipped meals / low blood sugar", "Lack of water / hot weather dehydration", "Lack of sleep or extreme fatigue", "High blood pressure / anxiety"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate your dizziness severity from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -781,12 +866,18 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Is the rash spreading, or do you have any facial or lip swelling?",
+                "question_text": "What does the rash look like and where is it located?",
                 "type": "multiple_choice",
-                "options": ["Mild localized itch or bumps", "Spreading across arms/legs/body", "With lip, eye, or throat swelling (Urgent)"]
+                "options": ["Raised red welts / hives (pantal)", "Tiny red itchy bumps (bungang araw)", "Dry, red, peeling skin patches", "Blisters or oozing fluid"]
             },
             {
                 "id": 3,
+                "question_text": "Do you have any dangerous accompanying symptoms?",
+                "type": "multiple_choice",
+                "options": ["Swelling of lips, eyes, or face (Urgent)", "Difficulty breathing or tight throat (Emergency ER)", "High fever with spreading rash", "Mild localized itch only"]
+            },
+            {
+                "id": 4,
                 "question_text": "Rate the itching or burning sensation from 1 to 10",
                 "type": "slider",
                 "min": 1,
@@ -800,19 +891,26 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             "id": 1,
             "question_text": "How long have you been experiencing this discomfort?",
             "type": "multiple_choice",
-            "options": ["Just started today", "1 to 2 days", "3 or more days"]
+            "options": ["Just started today", "1 to 2 days", "3 or more days (Persistent)"]
         },
         {
             "id": 2,
+            "question_text": "Do you have any other accompanying symptoms?",
+            "type": "multiple_choice",
+            "options": ["Fever, chills, or sweating", "Nausea, vomiting, or stomach ache", "Headache, cough, or body weakness", "None, just this discomfort"]
+        },
+        {
+            "id": 3,
+            "question_text": "Did this start after physical strain, specific food, or stress?",
+            "type": "multiple_choice",
+            "options": ["Physical strain or heavy activity", "After eating or drinking something", "Lack of sleep or intense stress", "Started suddenly without warning"]
+        },
+        {
+            "id": 4,
             "question_text": "Rate the severity or discomfort from 1 to 10",
             "type": "slider",
             "min": 1,
             "max": 10
-        },
-        {
-            "id": 3,
-            "question_text": "Do you have any fever, chills, or difficulty breathing?",
-            "type": "yes_no"
         }
     ]
 
@@ -868,7 +966,7 @@ def _sanitize_clarifying_questions(questions: list, symptoms_text: str = "", pre
     if len(sanitized) < 2:
         return _generate_default_intake_questions(symptoms_text, predicted_disease)
 
-    return sanitized[:3]
+    return sanitized[:4]
 
 def is_answering_clarifying_questions(
     symptoms_text: str, 
@@ -1233,6 +1331,7 @@ async def call_gemini_analysis(
         """
 
     prof_gender = p.get('gender', 'Not specified')
+    prof_pregnancy = p.get('pregnancy_status', 'None')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
     prof_weight = p.get('weight', 'Not specified')
@@ -1275,14 +1374,14 @@ async def call_gemini_analysis(
         conversational_diagnosis_rule = f"""
     4. CONVERSATIONAL DIAGNOSIS RULE - STEP 1 (INITIAL SYMPTOM INTAKE - CLINICALLY TARGETED QUESTIONS):
        - The user has reported an initial symptom ("{symptoms_text}").
-       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have 2 to 3 quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
-       - You MUST ask EXACTLY 2 to 3 clarifying questions tailored specifically to the physiological trigger and root causes of whatever symptom they reported:
-         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask what food or drinks they consumed recently (e.g. street food, seafood, dairy, leftovers) and whether they can keep liquids down.
+       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have a few quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
+       - You MUST ask 3 to 4 focused clarifying questions tailored specifically to the physiological trigger, clinical signs, and accompanying symptoms of whatever symptom they reported:
+         * Fever / Chills: Always ask: (1) measured body temperature (or estimated warmth range), (2) other accompanying symptoms (e.g. chills, body ache, cough, rash, eye pain), (3) duration and mosquito/floodwater exposure (Dengue / Leptospirosis), and (4) fever discomfort slider (1-10).
+         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask: (1) what food or drinks consumed recently (e.g. street food, seafood, dairy, leftovers), (2) accompanying symptoms (stomach cramps, vomiting, fever), (3) hydration/ability to keep liquids down, and (4) pain/discomfort slider (1-10).
+         * Headache / Migraine: Ask: (1) possible triggers (lack of sleep, eye strain/screens, dehydration, skipped meals), (2) accompanying symptoms (nausea, sensitivity to light/sound, stiff neck), (3) duration/type of pain, and (4) pain slider (1-10).
+         * Cough / Colds: Ask: (1) dry vs phlegm (color), (2) accompanying symptoms (fever, sore throat, difficulty breathing), (3) exposure to dust, smoke, or rain, and (4) severity slider (1-10).
          * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.
          * Back / Neck / Shoulder: Ask about heavy lifting, prolonged desk sitting / computer work, poor posture, or awkward sleep.
-         * Headache / Migraine: Ask about lack of sleep, eye strain / screen time, dehydration, or skipped meals.
-         * Fever / Chills: Ask about mosquito bites, floodwater contact (Dengue / Leptospirosis), or duration.
-         * Cough / Colds: Ask whether it is dry vs phlegm (color) and exposure to dust, smoke, or rain.
          * Sore Throat / Tonsillitis: Ask about pain swallowing, cold drinks, viral contact, or visible white tonsil spots.
          * Chest Tightness / Palpitations: Ask about exertion vs rest, radiation to arm/jaw, shortness of breath, or coffee/panic.
          * Toothache / Dental / Gums: Ask about hot/cold sensitivity, chewing pressure, cavity, or swollen gums.
@@ -1291,8 +1390,8 @@ async def call_gemini_analysis(
          * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
          * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
          * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
-         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, recent activities, or dietary causes and ask about them directly.
-       - Always include 1 slider for severity / pain (1-10) and multiple-choice options with practical, selectable answers.
+         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
+       - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -1303,7 +1402,7 @@ async def call_gemini_analysis(
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
 
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
@@ -1347,6 +1446,25 @@ async def call_gemini_analysis(
          * Dry Cough: Dextromethorphan (Robitussin DM)
          * Colds / Runny nose / Allergy: Neozep Forte, Bioflu, Cetirizine (Alnix / Virlix), Loratadine (Allerta), Saline spray (Sterimar)
          * Stomach / Acid / Diarrhea: Kremil-S, Gaviscon, Diatabs, Hydrite ORS, Buscopan
+    9. MATERNAL HEALTH & PREGNANCY / BREASTFEEDING SAFETY (CRITICAL MEDICAL RULE):
+       - If Pregnancy/Maternal Status is "Pregnant" or "Breastfeeding", OR the patient mentions being pregnant / nursing:
+         a) STRICT CONTRAINDICATION: NEVER recommend NSAIDs (Ibuprofen, Mefenamic Acid, Aspirin, Alaxan FR, Medicol Advance, Advil, Dolfenal) or oral vasoconstrictor decongestants (Pseudoephedrine, Phenylephrine in Neozep/Bioflu). NSAIDs carry severe risks of premature ductus arteriosus closure, oligohydramnios, and maternal bleeding.
+         b) SAFE FIRST-LINE: Recommend only Paracetamol (Biogesic/Tempra) at lowest effective dose if medically appropriate, alongside non-pharmacological relief (cool compress, rest, hydration).
+         c) MANDATORY MATERNAL SAFETY NOTE: In BOTH your "reply" and "recommendations.otc_medications", ALWAYS include the explicit warning note:
+            "⚠️ Maternal Safety Note: Because you are pregnant / breastfeeding, always consult your OB-GYN or attending physician before taking any medication, even over-the-counter remedies."
+    10. PEDIATRIC (< 12 YEARS) VS. ADULT OTC DOSING (CRITICAL DRUG SAFETY RULE):
+       - Parse patient's Age from PATIENT PROFILE or message:
+         a) PEDIATRIC PATIENTS (< 12 YEARS OLD):
+            * ABSOLUTELY ZERO ASPIRIN (fatal Reye's syndrome risk).
+            * NEVER recommend adult 500mg tablets or multi-ingredient cold capsules (Alaxan FR, Neozep Forte adult tablets).
+            * ONLY recommend pediatric liquid formulations (oral suspensions, drops, syrups) such as:
+              - Calpol / Tempra Paracetamol Drops (infants) or Syrup (120mg/5mL or 250mg/5mL for children) dosed strictly by child's weight/age every 4–6 hours.
+              - Solmux / Mucosolvan Pediatric Syrup for cough.
+              - Saline nasal drops/spray (Muconase, Sterimar Baby) for nasal congestion.
+              - Pedialyte / Hydrite Oral Rehydration Salts for diarrhea/vomiting.
+            * Emphasize: Always dose strictly according to child's weight or pediatrician's advice using the calibrated measuring syringe/cup provided.
+         b) ADULTS & ADOLESCENTS (12+ YEARS OLD):
+            * Recommend standard adult tablets/capsules (e.g. Biogesic 500mg tablet, Neozep Forte, Medicol Advance).
 
     You MUST respond ONLY with a raw JSON object. No markdown backticks.
     {{
@@ -1354,9 +1472,10 @@ async def call_gemini_analysis(
       "severity_score": 1,
       "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
       "clarifying_questions": [
-          {{"id": 1, "question_text": "How long have you felt this?", "type": "multiple_choice", "options": ["Just started", "1-2 days", "More than 3 days"]}},
-          {{"id": 2, "question_text": "Rate your pain from 1 to 10", "type": "slider", "min": 1, "max": 10}},
-          {{"id": 3, "question_text": "Are you experiencing nausea?", "type": "yes_no"}}
+          {{"id": 1, "question_text": "What is your measured body temperature or warmth?", "type": "multiple_choice", "options": ["Below 37.5°C (Mild)", "37.5°C - 38.5°C (Moderate)", "Above 38.5°C (High fever)", "Not measured yet"]}},
+          {{"id": 2, "question_text": "Do you have other accompanying symptoms?", "type": "multiple_choice", "options": ["Chills & body aches", "Cough or sore throat", "Rashes or vomiting", "None, just fever"]}},
+          {{"id": 3, "question_text": "How many days have you had this fever?", "type": "multiple_choice", "options": ["Just started today", "1-2 days", "3 or more days"]}},
+          {{"id": 4, "question_text": "Rate your overall discomfort from 1 to 10", "type": "slider", "min": 1, "max": 10}}
       ],
       "behavioral_insight": "Analyze patterns across history logs. If same symptom appears multiple times across different dates, flag it as recurring. If no pattern, state 'No recurring patterns detected.'",
       "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -1609,6 +1728,7 @@ async def stream_gemini_analysis(
         """
 
     prof_gender = p.get('gender', 'Not specified')
+    prof_pregnancy = p.get('pregnancy_status', 'None')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
     prof_weight = p.get('weight', 'Not specified')
@@ -1649,14 +1769,14 @@ async def stream_gemini_analysis(
         conversational_diagnosis_rule = f"""
     4. CONVERSATIONAL DIAGNOSIS RULE - STEP 1 (INITIAL SYMPTOM INTAKE - CLINICALLY TARGETED QUESTIONS):
        - The user has reported an initial symptom ("{symptoms_text}").
-       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have 2 to 3 quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
-       - You MUST ask EXACTLY 2 to 3 clarifying questions tailored specifically to the physiological trigger and root causes of whatever symptom they reported:
-         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask what food or drinks they consumed recently (e.g. street food, seafood, dairy, leftovers) and whether they can keep liquids down.
+       - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have a few quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
+       - You MUST ask 3 to 4 focused clarifying questions tailored specifically to the physiological trigger, clinical signs, and accompanying symptoms of whatever symptom they reported:
+         * Fever / Chills: Always ask: (1) measured body temperature (or estimated warmth range), (2) other accompanying symptoms (e.g. chills, body ache, cough, rash, eye pain), (3) duration and mosquito/floodwater exposure (Dengue / Leptospirosis), and (4) fever discomfort slider (1-10).
+         * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask: (1) what food or drinks consumed recently (e.g. street food, seafood, dairy, leftovers), (2) accompanying symptoms (stomach cramps, vomiting, fever), (3) hydration/ability to keep liquids down, and (4) pain/discomfort slider (1-10).
+         * Headache / Migraine: Ask: (1) possible triggers (lack of sleep, eye strain/screens, dehydration, skipped meals), (2) accompanying symptoms (nausea, sensitivity to light/sound, stiff neck), (3) duration/type of pain, and (4) pain slider (1-10).
+         * Cough / Colds: Ask: (1) dry vs phlegm (color), (2) accompanying symptoms (fever, sore throat, difficulty breathing), (3) exposure to dust, smoke, or rain, and (4) severity slider (1-10).
          * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.
          * Back / Neck / Shoulder: Ask about heavy lifting, prolonged desk sitting / computer work, poor posture, or awkward sleep.
-         * Headache / Migraine: Ask about lack of sleep, eye strain / screen time, dehydration, or skipped meals.
-         * Fever / Chills: Ask about mosquito bites, floodwater contact (Dengue / Leptospirosis), or duration.
-         * Cough / Colds: Ask whether it is dry vs phlegm (color) and exposure to dust, smoke, or rain.
          * Sore Throat / Tonsillitis: Ask about pain swallowing, cold drinks, viral contact, or visible white tonsil spots.
          * Chest Tightness / Palpitations: Ask about exertion vs rest, radiation to arm/jaw, shortness of breath, or coffee/panic.
          * Toothache / Dental / Gums: Ask about hot/cold sensitivity, chewing pressure, cavity, or swollen gums.
@@ -1665,8 +1785,8 @@ async def stream_gemini_analysis(
          * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
          * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
          * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
-         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, recent activities, or dietary causes and ask about them directly.
-       - Always include 1 slider for severity / pain (1-10) and multiple-choice options with practical, selectable answers.
+         * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
+       - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -1677,7 +1797,7 @@ async def stream_gemini_analysis(
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
 
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
@@ -1696,6 +1816,25 @@ async def stream_gemini_analysis(
     {conversational_diagnosis_rule}
     5. Always assign a triage tier based on the FULL picture (current message + history combined).
     6. ALWAYS factor in the PATIENT PROFILE details when analyzing symptoms, assigning tiers, or suggesting OTC medications.
+    7. MATERNAL HEALTH & PREGNANCY / BREASTFEEDING SAFETY (CRITICAL MEDICAL RULE):
+       - If Pregnancy/Maternal Status is "Pregnant" or "Breastfeeding", OR the patient states they are pregnant / nursing:
+         a) STRICT CONTRAINDICATION: NEVER recommend NSAIDs (Ibuprofen, Mefenamic Acid, Aspirin, Alaxan FR, Medicol Advance, Advil, Dolfenal) or oral vasoconstrictor decongestants (Pseudoephedrine, Phenylephrine in Neozep/Bioflu). NSAIDs carry severe risks of premature ductus arteriosus closure, oligohydramnios, and maternal bleeding.
+         b) SAFE FIRST-LINE: Recommend only Paracetamol (Biogesic/Tempra) at lowest effective dose if medically appropriate, alongside non-pharmacological relief (cool compress, rest, hydration).
+         c) MANDATORY MATERNAL SAFETY NOTE: In BOTH your "reply" and "recommendations.otc_medications", ALWAYS include the explicit warning note:
+            "⚠️ Maternal Safety Note: Because you are pregnant / breastfeeding, always consult your OB-GYN or attending physician before taking any medication, even over-the-counter remedies."
+    8. PEDIATRIC (< 12 YEARS) VS. ADULT OTC DOSING (CRITICAL DRUG SAFETY RULE):
+       - Parse patient's Age from PATIENT PROFILE or message:
+         a) PEDIATRIC PATIENTS (< 12 YEARS OLD):
+            * ABSOLUTELY ZERO ASPIRIN (fatal Reye's syndrome risk).
+            * NEVER recommend adult 500mg tablets or multi-ingredient cold capsules (Alaxan FR, Neozep Forte adult tablets).
+            * ONLY recommend pediatric liquid formulations (oral suspensions, drops, syrups) such as:
+              - Calpol / Tempra Paracetamol Drops (infants) or Syrup (120mg/5mL or 250mg/5mL for children) dosed strictly by child's weight/age every 4–6 hours.
+              - Solmux / Mucosolvan Pediatric Syrup for cough.
+              - Saline nasal drops/spray (Muconase, Sterimar Baby) for nasal congestion.
+              - Pedialyte / Hydrite Oral Rehydration Salts for diarrhea/vomiting.
+            * Emphasize: Always dose strictly according to child's weight or pediatrician's advice using the calibrated measuring syringe/cup provided.
+         b) ADULTS & ADOLESCENTS (12+ YEARS OLD):
+            * Recommend standard adult tablets/capsules (e.g. Biogesic 500mg tablet, Neozep Forte, Medicol Advance).
 
     You MUST respond ONLY with a raw JSON object. No markdown backticks.
     {{
@@ -1703,9 +1842,10 @@ async def stream_gemini_analysis(
       "severity_score": 1,
       "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
       "clarifying_questions": [
-          {{"id": 1, "question_text": "How long have you felt this?", "type": "multiple_choice", "options": ["Just started", "1-2 days", "More than 3 days"]}},
-          {{"id": 2, "question_text": "Rate your pain from 1 to 10", "type": "slider", "min": 1, "max": 10}},
-          {{"id": 3, "question_text": "Are you experiencing nausea?", "type": "yes_no"}}
+          {{"id": 1, "question_text": "What is your measured body temperature or warmth?", "type": "multiple_choice", "options": ["Below 37.5°C (Mild)", "37.5°C - 38.5°C (Moderate)", "Above 38.5°C (High fever)", "Not measured yet"]}},
+          {{"id": 2, "question_text": "Do you have other accompanying symptoms?", "type": "multiple_choice", "options": ["Chills & body aches", "Cough or sore throat", "Rashes or vomiting", "None, just fever"]}},
+          {{"id": 3, "question_text": "How many days have you had this fever?", "type": "multiple_choice", "options": ["Just started today", "1-2 days", "3 or more days"]}},
+          {{"id": 4, "question_text": "Rate your overall discomfort from 1 to 10", "type": "slider", "min": 1, "max": 10}}
       ],
       "behavioral_insight": "Analyze patterns across history logs. If same symptom appears multiple times across different dates, flag it as recurring. If no pattern, state 'No recurring patterns detected.'",
       "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -1955,16 +2095,14 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 *This is an offline response based on common clinical patterns. For full AI analysis, connect to the internet.*
 
     STRICT MEDICAL & SAFETY RULES:
-    - MEDICATIONS ("otc_meds"): 
-      * You MUST ONLY recommend safe Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol, Ibuprofen, Mefenamic Acid, Cetirizine, Antacids, Oral Rehydration Salts/Hydrite). 
-        ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
-      * MANDATORY PURPOSE-SPECIFIC LABELS: Do NOT list bare medicine names. Every single medicine in "otc_meds" MUST have an explicit purpose label explaining what specific condition, symptom type, or feeling it is for:
-        Format: "[Brand / Generic (Strength)] — For [Specific Purpose/Indication] (Dosing & timing instructions, e.g. with meals)"
-        Examples:
-        • "Mefenamic Acid (Dolfenal 500mg) — For acute dental nerve pain & throbbing toothache (1 capsule every 8 hours with meals)"
-        • "Paracetamol (Biogesic 500mg) — For mild toothache or accompanying fever (1–2 tablets every 4–6 hours as needed, gentle on stomach)"
-        • "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)"
-      * MANDATORY ANTI-OVERLAP WARNING: When 2 or more pain relievers (Paracetamol, Ibuprofen, Mefenamic Acid, Alaxan) or fever reducers are listed, you MUST append a distinct safety warning item at the end of "otc_meds":
+    - MEDICATIONS ("otc_meds" FOR ADULTS 12+, AND "otc_meds_kids" FOR CHILDREN < 12): 
+      * Adult medications ("otc_meds"): Recommend standard adult Over-the-Counter (OTC) non-prescription medicines (e.g., Paracetamol 500mg tablet, Ibuprofen 200mg, Mefenamic Acid 500mg, Cetirizine 10mg, Antacids, ORS). ABSOLUTELY NO ANTIBIOTICS (e.g. Amoxicillin), NO STEROIDS, and NO PRESCRIPTION DRUGS.
+      * Kids medications ("otc_meds_kids"): Recommend safe pediatric liquid formulations (pediatric syrups, drops, oral suspensions like Calpol / Tempra Paracetamol syrup or drops, Solmux pediatric syrup, Saline nasal drops, Hydrite / Pedialyte).
+      * PEDIATRIC SAFETY: In "otc_meds_kids", ABSOLUTELY ZERO ASPIRIN (fatal Reye's syndrome risk). Always append a clear pediatric warning:
+        "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring cup or dropper."
+      * MANDATORY PURPOSE-SPECIFIC LABELS: Do NOT list bare medicine names. Every single medicine MUST have an explicit purpose label:
+        Format: "[Brand / Generic (Strength or Form)] — For [Specific Purpose] (Dosing & timing instructions)"
+      * MANDATORY ANTI-OVERLAP WARNING: When 2 or more pain relievers or fever reducers are listed in "otc_meds", append:
         "⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take multiple pain relievers together to avoid overdose!"
     - KEYWORDS: Provide 8 to 15 lowercase keywords in English, Tagalog, and colloquial slang (e.g. for Stiff Neck: "stiff neck", "neck pain", "sore neck", "leeg", "paninigas ng leeg", "masakit leeg", "ngalay leeg").
     - TRIAGE TIER: Must be strictly one of: "GREEN", "YELLOW", "RED" (Default to "GREEN" for standard self-care / mild symptoms; only use "YELLOW" if clinic visit needed or "RED" if emergency).
@@ -1979,9 +2117,13 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
       "triage_tier": "GREEN",
       "severity_score": 4,
       "otc_meds": [
-        "Brand/Generic — For [Specific Role] (dose guidance)",
+        "Adult Brand/Generic (500mg Tablet) — For [Specific Role] (dose guidance)",
         "Alternative Brand/Generic — For [Specific Role] (dose guidance)",
         "⚠️ Note: Choose only ONE pain reliever above; never take or combine them together!"
+      ],
+      "otc_meds_kids": [
+        "Pediatric Brand/Generic (Syrup/Drops) — For [Specific Role in Children] (dosing by child's weight/age every 4–6 hours)",
+        "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to fatal Reye's Syndrome risk. Always use a calibrated dropper or cup."
       ],
       "foods_to_eat": ["Recommended food 1", "Recommended food 2"],
       "foods_to_avoid": ["Food to avoid 1", "Food to avoid 2"],
@@ -2066,6 +2208,10 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     data.setdefault("triage_tier", "MONITOR")
     data.setdefault("severity_score", 4)
     data.setdefault("otc_meds", ["Paracetamol (500mg every 4–6 hours as needed)"])
+    data.setdefault("otc_meds_kids", [
+        "Paracetamol Pediatric Oral Suspension / Drops (Calpol / Tempra) — Dosed strictly by child's weight & age every 4–6 hours as needed",
+        "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring dropper or cup."
+    ])
     data.setdefault("foods_to_eat", ["Water and clear fluids", "Soft nutritious meals"])
     data.setdefault("foods_to_avoid", ["Excessive caffeine", "Alcohol", "Very spicy foods"])
     data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])

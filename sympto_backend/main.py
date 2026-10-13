@@ -82,14 +82,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 35
-APP_LATEST_VERSION_NAME = "1.3.4"
+APP_LATEST_VERSION_CODE = 36
+APP_LATEST_VERSION_NAME = "1.3.5"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Offline Sync Timestamp & Ordering: Synchronized offline logs in UTC with strict chronological ordering so synced checks never overwrite newer online logs.\n"
-    "• Isolated Care Plan Persistence: Synced offline records retain full OTC meds, diet, and lifestyle recommendations without cross-symptom blending.\n"
-    "• AI Continuity Follow-Up: AI assistant now smoothly acknowledges recent consultations (within 48 hours) when greeting you, checking how your condition is doing.\n"
-    "• Health Track History Prioritization: Displays newest same-day consultation details and isolated care recommendations."
+    "• Maternal Health & Pregnancy Safety: Personalized intake for pregnancy & breastfeeding with strict NSAID/decongestant restrictions and professional UI.\n"
+    "• Pediatric vs. Adult Dosing: Tailors OTC recommendations based on age (pediatric drops & syrups for <12 yrs vs. adult formulations for 12+ yrs).\n"
+    "• Enhanced Clinical Clarifying Intake: Comprehensive 4-question intake covering temperature, accompanying symptoms, daily triggers, and discomfort sliders.\n"
+    "• Admin Offline Library: Support for dedicated adult and pediatric OTC medication guidance across offline symptoms."
 )
 
 @app.get("/api/app-version")
@@ -487,6 +487,19 @@ def ensure_offline_symptoms_table():
         """)
         conn.commit()
 
+        # Dynamic schema compatibility: Ensure otc_meds_kids and pregnancy_status exist
+        try:
+            cursor.execute("ALTER TABLE offline_symptoms ADD COLUMN otc_meds_kids JSON NULL AFTER otc_meds")
+            conn.commit()
+        except Exception:
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE medical_profiles ADD COLUMN pregnancy_status VARCHAR(50) DEFAULT 'None' AFTER current_medications")
+            conn.commit()
+        except Exception:
+            pass
+
         # Ensure all standard baseline symptoms are seeded in database
         defaults = [
             {
@@ -500,6 +513,10 @@ def ensure_offline_symptoms_table():
                     "Paracetamol (Biogesic / Tempra 500mg) — First-line for fever reduction & body heat (1 tablet every 4–6 hours as needed, max 4,000mg/day)",
                     "Ibuprofen (Medicol Advance / Advil 200–400mg) — Alternative for stubborn high fever or body aches (take with meals every 6–8 hours)",
                     "⚠️ Note: Choose only ONE fever reducer; do not take both together without doctor's advice."
+                ],
+                "otc_kids": [
+                    "Paracetamol Pediatric Drops / Syrup (Calpol / Tempra Drops for infants, Syrup 120mg/5mL or 250mg/5mL for kids) — Dose strictly by child's weight/age every 4–6 hours as needed",
+                    "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring dropper or cup."
                 ],
                 "eat": ["Water and clear fluids (stay hydrated)", "Coconut water (electrolytes)", "Chicken soup or broth", "Fresh fruits (oranges, watermelon)", "Rice porridge (lugaw)"],
                 "avoid": ["Alcohol", "Caffeinated drinks (coffee, energy drinks)", "Heavy, greasy, or fried foods", "Very spicy foods"],
@@ -519,6 +536,10 @@ def ensure_offline_symptoms_table():
                     "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for intense tension headache with neck or muscle tightness (take after meals)",
                     "⚠️ Note: Choose only ONE pain reliever above; NEVER take or combine multiple pain relievers together!"
                 ],
+                "otc_kids": [
+                    "Paracetamol Pediatric Oral Suspension / Syrup (Calpol / Tempra) — For headache relief dosed strictly according to child's weight and age",
+                    "⚠️ Pediatric Note: Encourage child to rest in a quiet, dark room and drink plenty of water. Consult pediatrician if headache includes vomiting or neck stiffness."
+                ],
                 "eat": ["Water (dehydration is a top headache cause)", "Ginger tea (natural anti-inflammatory)", "Bananas (magnesium helps relax muscles)", "Almonds and nuts (magnesium-rich)", "Leafy greens (spinach, kangkong)", "Watermelon (hydration + electrolytes)"],
                 "avoid": ["Alcohol (especially red wine)", "Aged cheeses", "Processed meats (hot dogs, bacon)", "Foods with MSG", "Excessive caffeine", "Chocolate (in large amounts)"],
                 "life": ["Rest in a quiet, dark room", "Apply a cold or warm compress to forehead or neck", "Drink plenty of water", "Practice deep breathing or relaxation techniques", "Avoid screen time until headache subsides", "Maintain a regular sleep schedule", "Take breaks if working at a computer for long periods"],
@@ -536,6 +557,10 @@ def ensure_offline_symptoms_table():
                     "Paracetamol (Biogesic 500mg) — For mild toothache or if sensitive stomach / fever present (1–2 tablets every 4–6 hours as needed)",
                     "Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)",
                     "⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take together to avoid overdose!"
+                ],
+                "otc_kids": [
+                    "Paracetamol Pediatric Syrup (Calpol / Tempra) — For mild toothache discomfort dosed strictly by weight and age",
+                    "⚠️ Pediatric Safety Warning: NEVER place crushed aspirin or alcohol directly against a child's gums. Seek licensed pediatric dental treatment promptly."
                 ],
                 "eat": ["Soft, warm foods (lugaw, soup, mashed potatoes)", "Warm water and hydrating fluids", "Bananas and soft fruits", "Yogurt or pudding"],
                 "avoid": ["Very hot, cold, or icy beverages", "Hard, crunchy, or chewy foods (nuts, candies)", "Sugary sweets and carbonated sodas", "Citrus or highly acidic foods that sting exposed dentin"],
@@ -555,6 +580,11 @@ def ensure_offline_symptoms_table():
                     "Warm water with calamansi & honey — Natural soothing remedy for throat tickle and vocal strain",
                     "Throat Lozenges (Strepsils / Difflam) — For accompanying raw throat pain or soreness"
                 ],
+                "otc_kids": [
+                    "Carbocisteine / Ambroxol Pediatric Syrup (Solmux / Mucosolvan Pediatric Syrup) — For wet phlegmy cough to loosen mucus as guided by pediatrician",
+                    "Honey (1 teaspoon for children strictly ABOVE 1 year old) — Natural throat soother (⚠️ NEVER give honey to infants under 1 year due to infant botulism risk)",
+                    "⚠️ Pediatric Note: Avoid multi-ingredient adult cough combinations in young children. Ensure generous fluid intake."
+                ],
                 "eat": ["Warm chicken broth, soups, and lugaw", "Abundant warm water and herbal teas (ginger, salabat)", "Honey with warm water or calamansi juice (for children above 1 year)", "Vitamin C-rich fruits (oranges, papayas, strawberries)"],
                 "avoid": ["Ice-cold or iced drinks", "Fried, oily, and greasy snacks that trigger throat irritation", "Dairy products if they make your phlegm feel heavier", "Very spicy or powdered seasonings"],
                 "life": ["Drink at least 8–10 glasses of warm water daily to keep airways hydrated", "Inhale steam from a bowl of hot water to loosen chest congestion", "Use an extra pillow to elevate your head while sleeping", "Avoid cigarette smoke, vaping, and air pollution", "Rest your voice and get adequate sleep"],
@@ -572,6 +602,11 @@ def ensure_offline_symptoms_table():
                     "Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg) — For clear runny nose, allergic sneezing & itchy eyes (1 tablet daily at bedtime)",
                     "Saline Nasal Spray (Sterimar / Muconase) — For safe non-medicated nasal flushing to clear blocked airways",
                     "Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone; do NOT combine with Neozep/Decolgen)"
+                ],
+                "otc_kids": [
+                    "Pediatric Saline Nasal Spray / Drops (Sterimar Baby / Muconase) — Gentle non-medicated saline to safely clear blocked nasal passages and crusting",
+                    "Cetirizine Pediatric Drops / Syrup (Alnix Pediatric) — For allergic runny nose and sneezing as guided by pediatrician",
+                    "⚠️ Pediatric Note: Do NOT give oral decongestants (such as adult Neozep) to young children. Use a cool mist humidifier and hydrate well."
                 ],
                 "eat": ["Warm water, warm lemon/calamansi tea", "Chicken noodle soup and warm broths", "Citrus fruits (calamansi, dalandan, oranges)", "Lugaw with ginger (salabat)"],
                 "avoid": ["Ice-cold water and chilled desserts", "Dairy in large amounts if it increases sensation of mucus", "Alcohol and excessive caffeine (promotes dehydration)"],
@@ -591,6 +626,11 @@ def ensure_offline_symptoms_table():
                     "Oral Rehydration Salts (Hydrite / ORS) — For dehydration and fluid loss if accompanied by loose stools or diarrhea",
                     "Buscopan (Hyoscine-N-butylbromide 10mg) — For sharp cramping or spasmodic abdominal muscle pain (1 tablet as needed)"
                 ],
+                "otc_kids": [
+                    "Oral Rehydration Salts (Hydrite / Pedialyte) — Priority first-line therapy to prevent dehydration from vomiting or diarrhea",
+                    "Simethicone Pediatric Drops (Restime) — Safe relief for trapped stomach gas, baby colic, and abdominal bloating (kabag)",
+                    "⚠️ Pediatric Safety Warning: Do NOT give adult antispasmodics (Buscopan) or strong painkillers without pediatrician checkup. Seek emergency care immediately if pain localizes to the lower right abdomen."
+                ],
                 "eat": ["BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast", "Oral Rehydration Salts dissolved in clean drinking water", "Clear broths and electrolyte solutions", "Ginger or chamomile tea (eases gut spasms)"],
                 "avoid": ["Dairy products and cow's milk until gut recovers", "Fatty, deep-fried, and greasy meals", "Spicy dishes, chili, and acidic tomato sauces", "Coffee, tea, alcohol, and carbonated sodas", "Artificial sweeteners and beans that produce excessive gas"],
                 "life": ["Sip small amounts of fluids frequently rather than gulping large glasses", "Apply a warm heating pad or warm water bag to the abdomen for 15–20 minutes", "Eat smaller, more frequent meals instead of heavy portions", "Avoid lying flat immediately after eating; stay upright for at least 2 hours", "Rest in a comfortable curled or semi-reclined posture"],
@@ -607,8 +647,8 @@ def ensure_offline_symptoms_table():
             for b in defaults:
                 cursor.execute("""
                     INSERT IGNORE INTO offline_symptoms 
-                    (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
+                    (symptom_name, slug, keywords, reply, triage_tier, severity_score, otc_meds, otc_meds_kids, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, medical_source, is_active)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Philippine DOH & WHO Clinical Guidelines', 1)
                 """, (
                     b["name"],
                     b["slug"],
@@ -617,6 +657,7 @@ def ensure_offline_symptoms_table():
                     b["tier"],
                     b["severity"],
                     json.dumps(b["otc"]),
+                    json.dumps(b["otc_kids"]),
                     json.dumps(b["eat"]),
                     json.dumps(b["avoid"]),
                     json.dumps(b["life"]),
@@ -624,6 +665,15 @@ def ensure_offline_symptoms_table():
                 ))
             conn.commit()
             print("Ensured 6 core baseline offline symptoms are present.")
+        else:
+            # Update existing core baseline symptoms if otc_meds_kids is missing
+            for b in defaults:
+                cursor.execute("""
+                    UPDATE offline_symptoms
+                    SET otc_meds_kids = %s
+                    WHERE slug = %s AND (otc_meds_kids IS NULL OR JSON_LENGTH(otc_meds_kids) = 0)
+                """, (json.dumps(b["otc_kids"]), b["slug"]))
+            conn.commit()
     except mysql.connector.Error as error:
         print(f"Offline symptoms table setup failed: {error}")
     finally:
@@ -659,6 +709,7 @@ class OfflineSymptomCreateRequest(BaseModel):
     triage_tier: str = "MONITOR"
     severity_score: int = 4
     otc_meds: list[str] = []
+    otc_meds_kids: list[str] = []
     foods_to_eat: list[str] = []
     foods_to_avoid: list[str] = []
     lifestyle_changes: list[str] = []
@@ -674,6 +725,7 @@ class OfflineSymptomUpdateRequest(BaseModel):
     triage_tier: Optional[str] = None
     severity_score: Optional[int] = None
     otc_meds: Optional[list[str]] = None
+    otc_meds_kids: Optional[list[str]] = None
     foods_to_eat: Optional[list[str]] = None
     foods_to_avoid: Optional[list[str]] = None
     lifestyle_changes: Optional[list[str]] = None
@@ -803,6 +855,7 @@ class MedicalProfileUpdateRequest(BaseModel):
     allergies: str
     chronic_condition: str
     current_medications: str
+    pregnancy_status: Optional[str] = "None"
 
 class PrescriptionRequest(BaseModel):
     user_id: int
@@ -2742,7 +2795,7 @@ async def get_profile(user_id: int):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute("""
-            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications 
+            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status 
             FROM users usr
             LEFT JOIN user_profiles u ON usr.id = u.user_id 
             LEFT JOIN medical_profiles m ON usr.id = m.user_id 
@@ -2799,10 +2852,14 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
         except ValueError:
             raise HTTPException(status_code=400, detail="Age must be an integer between 1 and 100.")
 
+    pregnancy_status = (request.pregnancy_status or "None").strip()
+    if gender.lower() != "female":
+        pregnancy_status = "None"
+
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s WHERE user_id=%s", (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, request.user_id))
+        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s, pregnancy_status=%s WHERE user_id=%s", (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, pregnancy_status, request.user_id))
 
         # Encrypted audit logging for patient medical privacy (vitals grouped under medical profile)
         medical_changes = {
@@ -2815,7 +2872,8 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
             "gender": gender,
             "allergies": request.allergies,
             "chronic_condition": request.chronic_condition,
-            "current_medications": request.current_medications
+            "current_medications": request.current_medications,
+            "pregnancy_status": pregnancy_status
         }
         enc_details = encrypt_audit_details(medical_changes)
         log_important_user_activity(conn, request.user_id, "Medical Profile Updated", enc_details)
@@ -3181,14 +3239,14 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_limit' in locals() and cursor_limit: cursor_limit.close()
         if 'conn_limit' in locals() and conn_limit: conn_limit.close()
 
-    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None"}
     
     # 2. Fetch User Profile
     try:
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status
             FROM user_profiles u
             JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id
@@ -3360,13 +3418,13 @@ async def check_symptoms(request: SymptomRequest):
 # --- STREAMING SYMPTOM CHECKER ENDPOINT (SSE) ---
 @app.post("/api/check-symptoms/stream")
 async def check_symptoms_stream(request: SymptomRequest):
-    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None"}
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None"}
 
     try:
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status
             FROM user_profiles u
             JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id
@@ -3989,7 +4047,7 @@ async def get_offline_library():
         cursor = conn.cursor(dictionary=True)
         cursor.execute("""
             SELECT id, symptom_name, slug, keywords, reply, triage_tier, severity_score, 
-                   otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+                   otc_meds, otc_meds_kids, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
                    medical_source, updated_at
             FROM offline_symptoms
             WHERE is_active = TRUE
@@ -4001,6 +4059,7 @@ async def get_offline_library():
         for r in rows:
             raw_keywords = json.loads(r["keywords"]) if isinstance(r["keywords"], str) else (r["keywords"] or [])
             otc_meds = json.loads(r["otc_meds"]) if isinstance(r["otc_meds"], str) else (r["otc_meds"] or [])
+            otc_meds_kids = json.loads(r["otc_meds_kids"]) if isinstance(r.get("otc_meds_kids"), str) else (r.get("otc_meds_kids") or [])
             foods_to_eat = json.loads(r["foods_to_eat"]) if isinstance(r["foods_to_eat"], str) else (r["foods_to_eat"] or [])
             foods_to_avoid = json.loads(r["foods_to_avoid"]) if isinstance(r["foods_to_avoid"], str) else (r["foods_to_avoid"] or [])
             lifestyle_changes = json.loads(r["lifestyle_changes"]) if isinstance(r["lifestyle_changes"], str) else (r["lifestyle_changes"] or [])
@@ -4025,6 +4084,8 @@ async def get_offline_library():
                 "triageTier": r["triage_tier"],
                 "severityScore": r["severity_score"],
                 "otcMeds": otc_meds,
+                "otcMedsAdult": otc_meds,
+                "otcMedsKids": otc_meds_kids,
                 "foodsToEat": foods_to_eat,
                 "foodsToAvoid": foods_to_avoid,
                 "lifestyleChanges": lifestyle_changes,
@@ -4056,7 +4117,7 @@ async def get_admin_offline_symptoms(authorization: str = Header(None)):
         cursor = conn.cursor(dictionary=True)
         cursor.execute("""
             SELECT id, symptom_name, slug, keywords, reply, triage_tier, severity_score, 
-                   otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+                   otc_meds, otc_meds_kids, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
                    medical_source, is_active, created_at, updated_at
             FROM offline_symptoms
             ORDER BY id DESC
@@ -4065,6 +4126,8 @@ async def get_admin_offline_symptoms(authorization: str = Header(None)):
         for r in rows:
             if isinstance(r.get("keywords"), str): r["keywords"] = json.loads(r["keywords"])
             if isinstance(r.get("otc_meds"), str): r["otc_meds"] = json.loads(r["otc_meds"])
+            if isinstance(r.get("otc_meds_kids"), str): r["otc_meds_kids"] = json.loads(r["otc_meds_kids"])
+            elif r.get("otc_meds_kids") is None: r["otc_meds_kids"] = []
             if isinstance(r.get("foods_to_eat"), str): r["foods_to_eat"] = json.loads(r["foods_to_eat"])
             if isinstance(r.get("foods_to_avoid"), str): r["foods_to_avoid"] = json.loads(r["foods_to_avoid"])
             if isinstance(r.get("lifestyle_changes"), str): r["lifestyle_changes"] = json.loads(r["lifestyle_changes"])
@@ -4127,9 +4190,9 @@ async def create_offline_symptom(request: OfflineSymptomCreateRequest, authoriza
         cursor.execute("""
             INSERT INTO offline_symptoms
             (symptom_name, slug, keywords, reply, triage_tier, severity_score, 
-             otc_meds, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
+             otc_meds, otc_meds_kids, foods_to_eat, foods_to_avoid, lifestyle_changes, clarifying_questions, 
              medical_source, is_active)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             symptom_name,
             slug,
@@ -4138,6 +4201,7 @@ async def create_offline_symptom(request: OfflineSymptomCreateRequest, authoriza
             request.triage_tier,
             request.severity_score,
             json.dumps(request.otc_meds),
+            json.dumps(request.otc_meds_kids or []),
             json.dumps(request.foods_to_eat),
             json.dumps(request.foods_to_avoid),
             json.dumps(request.lifestyle_changes),
@@ -4183,6 +4247,13 @@ async def update_offline_symptom(symptom_id: int, request: OfflineSymptomUpdateR
         triage_tier = request.triage_tier if request.triage_tier is not None else existing["triage_tier"]
         severity_score = request.severity_score if request.severity_score is not None else existing["severity_score"]
         otc_meds_json = json.dumps(request.otc_meds) if request.otc_meds is not None else existing["otc_meds"]
+        
+        if request.otc_meds_kids is not None:
+            otc_meds_kids_json = json.dumps(request.otc_meds_kids)
+        else:
+            existing_kids = existing.get("otc_meds_kids")
+            otc_meds_kids_json = existing_kids if isinstance(existing_kids, str) else json.dumps(existing_kids or [])
+            
         foods_eat_json = json.dumps(request.foods_to_eat) if request.foods_to_eat is not None else existing["foods_to_eat"]
         foods_avoid_json = json.dumps(request.foods_to_avoid) if request.foods_to_avoid is not None else existing["foods_to_avoid"]
         lifestyle_json = json.dumps(request.lifestyle_changes) if request.lifestyle_changes is not None else existing["lifestyle_changes"]
@@ -4193,12 +4264,12 @@ async def update_offline_symptom(symptom_id: int, request: OfflineSymptomUpdateR
         cursor.execute("""
             UPDATE offline_symptoms
             SET symptom_name = %s, slug = %s, keywords = %s, reply = %s, triage_tier = %s,
-                severity_score = %s, otc_meds = %s, foods_to_eat = %s, foods_to_avoid = %s,
+                severity_score = %s, otc_meds = %s, otc_meds_kids = %s, foods_to_eat = %s, foods_to_avoid = %s,
                 lifestyle_changes = %s, clarifying_questions = %s, medical_source = %s, is_active = %s
             WHERE id = %s
         """, (
             symptom_name, slug, keywords_json, reply, triage_tier, severity_score,
-            otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json,
+            otc_meds_json, otc_meds_kids_json, foods_eat_json, foods_avoid_json, lifestyle_json,
             questions_json, medical_source, is_active, symptom_id
         ))
         conn.commit()

@@ -109,6 +109,12 @@ Based on your symptoms, you may be experiencing a **fever** (elevated body tempe
         'Ibuprofen (Medicol Advance / Advil 200–400mg) — Alternative for stubborn high fever or body aches (take with meals every 6–8 hours)',
         '⚠️ Note: Choose only ONE fever reducer; do not take both together without doctor\'s advice.',
       ],
+      'otcMedsKids': [
+        'Paracetamol Pediatric Drops/Syrup (Calpol / Tempra 100mg/mL drops or 120mg/5mL syrup) — Dose strictly by child\'s weight (10–15 mg/kg every 4–6 hrs, max 5 doses/day)',
+        'Ibuprofen Pediatric Suspension (Dolan FP / Medicol for Kids 100mg/5mL) — For children >6 months only; take with milk or food every 6–8 hrs',
+        '⚠️ NEVER give Aspirin to children or teenagers due to fatal Reye\'s Syndrome risk!',
+        '⚠️ Note: Always use the measuring dropper or syringe provided with the medication.',
+      ],
       'foodsToEat': [
         'Water and clear fluids (stay hydrated)',
         'Coconut water (electrolytes)',
@@ -164,6 +170,12 @@ Based on your symptoms, you may be experiencing a **headache**, which is one of 
         'Ibuprofen (Medicol Advance 200–400mg) — For throbbing headache, sinus pressure, or migraine relief (take with meals every 6–8 hours)',
         'Ibuprofen + Paracetamol (Alaxan FR) — Alternative for intense tension headache with neck or muscle tightness (take after meals)',
         '⚠️ Note: Choose only ONE pain reliever above; NEVER take or combine multiple pain relievers together!',
+      ],
+      'otcMedsKids': [
+        'Paracetamol Pediatric Suspension (Calpol / Tempra 120mg/5mL or 250mg/5mL) — Safe first-line relief dosed by weight (10–15 mg/kg every 4–6 hrs)',
+        'Ibuprofen Pediatric Suspension (Dolan FP 100mg/5mL) — For persistent headache in children >6 months (take with meals or milk)',
+        'Rest in a quiet, dark room with a cool washcloth on forehead and gentle hydration',
+        '⚠️ NEVER give Aspirin to children or teens (severe Reye\'s Syndrome risk)!',
       ],
       'foodsToEat': [
         'Water (dehydration is a top headache cause)',
@@ -226,6 +238,12 @@ Based on your symptoms, you may be experiencing dental discomfort or a **toothac
         'Ibuprofen + Paracetamol (Alaxan FR) — Alternative for severe pain with gum inflammation or swelling (1 capsule every 6 hours after meals)',
         '⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take together to avoid overdose!',
       ],
+      'otcMedsKids': [
+        'Paracetamol Pediatric Syrup (Tempra / Calpol) — First-line safe pain relief dosed by weight (10–15 mg/kg every 4–6 hrs)',
+        'Ibuprofen Pediatric Suspension (Dolan FP 100mg/5mL) — For gum swelling and inflammation in kids >6 months (take with meals)',
+        'Warm salt water mouth rinse (for kids old enough to swish and spit without swallowing)',
+        '⚠️ NEVER put crushed Aspirin or pain pills on gums. Schedule a pediatric dental clinic visit.',
+      ],
       'foodsToEat': [
         'Soft, warm foods (lugaw, soup, mashed potatoes)',
         'Warm water and hydrating fluids',
@@ -283,6 +301,13 @@ Based on your symptoms, you may be experiencing a **cough**, which is a natural 
         'Warm water with calamansi & honey — Natural soothing remedy for throat tickle and vocal strain',
         'Throat Lozenges (Strepsils / Difflam) — For accompanying raw throat pain or soreness',
       ],
+      'otcMedsKids': [
+        'Carbocisteine Pediatric Syrup (Solmux / Loviscol 100mg/5mL) — For productive cough with phlegm in kids >2 yrs (take every 8 hrs)',
+        'Ambroxol Pediatric Syrup (Ambrolex 15mg/5mL) — Mucolytic for wet cough in children',
+        'Warm calamansi water with honey (HONEY ONLY FOR CHILDREN > 1 YEAR; NEVER give honey to infants under 1 yr due to botulism risk)',
+        'Saline nasal drops + bulb syringe to clear post-nasal drip triggering the cough',
+        '⚠️ Do NOT give OTC cough suppressants (like dextromethorphan) to young children without pediatrician guidance.',
+      ],
       'foodsToEat': [
         'Warm chicken broth, soups, and lugaw',
         'Abundant warm water and herbal teas (ginger, salabat)',
@@ -339,6 +364,12 @@ Based on your symptoms, you may be experiencing the **common cold** (viral upper
         'Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg) — For clear runny nose, allergic sneezing & itchy eyes (1 tablet daily at bedtime)',
         'Saline Nasal Spray (Sterimar / Muconase) — For safe non-medicated nasal flushing to clear blocked airways',
         'Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone; do NOT combine with Neozep/Decolgen)',
+      ],
+      'otcMedsKids': [
+        'Saline Nasal Drops / Spray (Sterimar Baby / Muconase) — Gentle non-medicated saline drops to loosen mucus in small nasal passages',
+        'Cetirizine Pediatric Drops/Syrup (Alnix 2.5mg/mL drops or 5mg/5mL syrup) — For runny nose & allergic sneezing in kids >6 months (once daily)',
+        'Paracetamol Pediatric Syrup (Tempra / Calpol) — For mild fever or body discomfort (dose strictly by weight)',
+        '⚠️ Avoid multi-symptom adult decongestant pills (Neozep/Decolgen). Use steam inhalation or cool-mist humidifier.',
       ],
       'foodsToEat': [
         'Warm water, warm lemon/calamansi tea',
@@ -398,6 +429,12 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
         'Oral Rehydration Salts (Hydrite / ORS) — For dehydration and fluid loss if accompanied by loose stools or diarrhea',
         'Buscopan (Hyoscine-N-butylbromide 10mg) — For sharp cramping or spasmodic abdominal muscle pain (1 tablet as needed)',
       ],
+      'otcMedsKids': [
+        'Oral Rehydration Salts (Hydrite / Pedialyte 45) — Essential fluid & electrolyte replenishment for loose stools or vomiting (sip slowly)',
+        'Simethicone Pediatric Drops (Restime / Disflatyl 40mg/0.6mL drops) — For infant colic, gas bubbles, and bloated tummy (kabag)',
+        'Probiotics / Zinc supplement drops (as recommended by pediatrician for gut mucosal recovery)',
+        '⚠️ NEVER give adult anti-diarrheal pills (like Loperamide/Imodium) or NSAIDs to young children with stomach ache. Consult pediatrician if pain is severe.',
+      ],
       'foodsToEat': [
         'BRAT diet: Bananas, Rice (plain or lugaw), Applesauce, Toast',
         'Oral Rehydration Salts dissolved in clean drinking water',
@@ -427,12 +464,28 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
   static const String _cachedSymptomsKey = 'cached_offline_symptoms';
   static Map<String, dynamic> _activeLibrary = Map<String, dynamic>.from(_symptomLibrary);
   static bool _hasLoadedFromPrefs = false;
+  static int? _cachedUserAge;
+  static String? _cachedPregnancyStatus;
+
+  /// Sets or updates cached user profile metadata for offline OTC personalization.
+  static void setUserProfile({int? age, String? pregnancyStatus}) {
+    if (age != null) _cachedUserAge = age;
+    if (pregnancyStatus != null) _cachedPregnancyStatus = pregnancyStatus;
+  }
 
   /// Loads cached symptoms from device storage and merges with baseline library.
   static Future<void> loadCachedLibrary() async {
-    if (_hasLoadedFromPrefs) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      final ageStr = prefs.getString('user_age');
+      if (ageStr != null && ageStr.isNotEmpty) {
+        _cachedUserAge = int.tryParse(ageStr);
+      }
+      final preg = prefs.getString('user_pregnancy_status');
+      if (preg != null && preg.isNotEmpty) {
+        _cachedPregnancyStatus = preg;
+      }
+      if (_hasLoadedFromPrefs) return;
       final raw = prefs.getString(_cachedSymptomsKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -733,11 +786,22 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
   // ─── Matching Logic & Clarifying Follow-ups ─────────────────────────────────
 
   /// Try to match user input against the local symptom library or evaluate follow-up answers.
-  static Map<String, dynamic>? matchSymptom(String userInput) {
+  static Map<String, dynamic>? matchSymptom(
+    String userInput, {
+    int? userAge,
+    String? pregnancyStatus,
+  }) {
+    final effectiveAge = userAge ?? _cachedUserAge;
+    final effectivePregnancy = pregnancyStatus ?? _cachedPregnancyStatus ?? 'None';
     final lower = userInput.toLowerCase().trim();
 
     // 1. Check if user input is an interactive follow-up / clarifying response
-    final followUp = _evaluateClarifyingAnswers(lower, userInput);
+    final followUp = _evaluateClarifyingAnswers(
+      lower,
+      userInput,
+      userAge: effectiveAge,
+      pregnancyStatus: effectivePregnancy,
+    );
     if (followUp != null) {
       return followUp;
     }
@@ -750,13 +814,13 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       final rawName = (val['symptomName'] as String? ?? val['symptom_name'] as String? ?? '').toLowerCase();
       final cleanName = rawName.split('(').first.trim();
       if (cleanName.isNotEmpty && (lower.contains(cleanName) || cleanName.contains(lower))) {
-        return _normalizeEntry(val);
+        return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
       }
 
       // B. Check slug (e.g. "sakit_ng_paa" -> "sakit ng paa")
       final slug = (val['slug'] as String? ?? entry.key).toLowerCase().replaceAll('_', ' ').trim();
       if (slug.isNotEmpty && (lower.contains(slug) || slug.contains(lower))) {
-        return _normalizeEntry(val);
+        return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
       }
 
       // C. Check keywords list
@@ -766,7 +830,7 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       for (final kw in keywords) {
         if (kw.isEmpty) continue;
         if (lower.contains(kw) || kw.contains(lower)) {
-          return _normalizeEntry(val);
+          return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
         }
       }
     }
@@ -775,7 +839,12 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
   }
 
   /// Evaluates clarifying question answers and dynamically escalates triage when needed.
-  static Map<String, dynamic>? _evaluateClarifyingAnswers(String lower, String originalInput) {
+  static Map<String, dynamic>? _evaluateClarifyingAnswers(
+    String lower,
+    String originalInput, {
+    int? userAge,
+    String? pregnancyStatus,
+  }) {
     final isStructuredAnswer = originalInput.contains(':') ||
         lower.contains('temperature') ||
         lower.contains('phlegm') ||
@@ -783,6 +852,14 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
         lower.contains('pain located');
 
     if (!isStructuredAnswer) return null;
+
+    final isPediatric = userAge != null && userAge < 12;
+    final isMaternal = pregnancyStatus != null &&
+        pregnancyStatus.isNotEmpty &&
+        pregnancyStatus.toLowerCase() != 'none';
+    final maternalLabel = isMaternal
+        ? (pregnancyStatus.toLowerCase() == 'both' ? 'pregnant and breastfeeding' : pregnancyStatus.toLowerCase())
+        : '';
 
     // Severe escalation triggers
     final hasHighFever = lower.contains('above 39') || lower.contains('>39') || lower.contains('high temp');
@@ -814,25 +891,41 @@ You reported **shortness of breath or difficulty breathing**. This is a critical
     }
 
     if (hasSwelling) {
-      return {
-        'reply': '''⚠️ **Dental / Facial Swelling Alert (YELLOW Tier)**
+      List<String> swellingOtc = [];
+      if (isMaternal) {
+        swellingOtc.add('⚠️ Maternal Safety Note: Because you are currently $maternalLabel, always consult your OB-GYN or dentist before taking any pain medication.');
+        swellingOtc.add('Paracetamol (500mg) — For dental discomfort with OB-GYN approval (strictly avoid Ibuprofen / NSAIDs).');
+      } else if (isPediatric) {
+        swellingOtc.add('Paracetamol Pediatric Syrup (Tempra / Calpol) — Dosed strictly by weight (10–15 mg/kg every 4–6 hrs)');
+        swellingOtc.add('Ibuprofen Pediatric Suspension (Dolan FP 100mg/5mL) — For children >6 months with food/milk');
+        swellingOtc.add('⚠️ NEVER give Aspirin to children (Reye\'s Syndrome risk). See a pediatric dentist urgently.');
+      } else {
+        swellingOtc.add('Paracetamol (Biogesic 500mg) — For mild pain or accompanying fever (every 4–6 hours)');
+        swellingOtc.add('Ibuprofen (Medicol Advance 200–400mg) — For dental inflammation and swelling (take with meals)');
+        swellingOtc.add('⚠️ Note: Choose only ONE pain reliever; do NOT combine or take both together!');
+      }
+
+      String swellingReply = '''⚠️ **Dental / Facial Swelling Alert (YELLOW Tier)**
 
 You noted **facial or gum swelling** associated with your dental pain. Swelling indicates that infection may have spread into deep tissues or formed an abscess.
 
 **Action Steps:**
 • Schedule an urgent consultation with a licensed dentist or emergency dental clinic.
 • Gently rinse your mouth with warm salt water to help soothe tissue.
-• Take Paracetamol or Ibuprofen with meals for temporary pain management.
+• Take appropriate pain relief with meals for temporary comfort.
 • Do **not** apply heat directly to the outside of your cheek (use a cold pack instead).
 
-*If swelling spreads to your eye or throat, seek emergency care immediately.*''',
+*If swelling spreads to your eye or throat, seek emergency care immediately.*''';
+
+      if (isMaternal) {
+        swellingReply += '\n\n🤰 **Maternal Safety Note:** Because you are currently $maternalLabel, avoid NSAIDs (Ibuprofen, Mefenamic Acid). Consult your OB-GYN or dentist promptly.';
+      }
+
+      return {
+        'reply': swellingReply,
         'triageTier': 'YELLOW',
         'severityScore': 7,
-        'otcMeds': [
-          'Paracetamol (Biogesic 500mg) — For mild pain or accompanying fever (every 4–6 hours)',
-          'Ibuprofen (Medicol Advance 200–400mg) — For dental inflammation and swelling (take with meals)',
-          '⚠️ Note: Choose only ONE pain reliever; do NOT combine or take both together!',
-        ],
+        'otcMeds': swellingOtc,
         'foodsToEat': ['Lukewarm soft soups', 'Lugaw', 'Water'],
         'foodsToAvoid': ['Hard foods', 'Hot liquids', 'Sugary snacks'],
         'lifestyleChanges': ['Apply cold pack to cheek for 15 mins', 'Elevate head with pillows', 'Visit dentist urgently'],
@@ -841,21 +934,38 @@ You noted **facial or gum swelling** associated with your dental pain. Swelling 
     }
 
     if (hasHighFever) {
-      return {
-        'reply': '''⚠️ **High Fever Alert (>39°C / 102.2°F)**
+      List<String> feverOtc = [];
+      if (isMaternal) {
+        feverOtc.add('⚠️ Maternal Safety Note: Because you are currently $maternalLabel, always consult your OB-GYN or attending physician before taking any medication.');
+        feverOtc.add('Paracetamol (500mg) — First-line safe fever reducer during pregnancy/nursing (avoid Ibuprofen).');
+      } else if (isPediatric) {
+        feverOtc.add('Paracetamol Pediatric Drops/Syrup (Calpol / Tempra) — Dose strictly by child weight (10–15 mg/kg every 4–6 hrs)');
+        feverOtc.add('⚠️ NEVER give Aspirin to children (fatal Reye\'s Syndrome risk)!');
+      } else {
+        feverOtc.add('Paracetamol (500mg every 4–6 hours as needed, max 4 doses/day)');
+      }
+
+      String feverReply = '''⚠️ **High Fever Alert (>39°C / 102.2°F)**
 
 Your reported temperature is in the **high fever range**. High temperatures place additional metabolic stress on the body and can lead to dehydration.
 
 **Recommended Actions:**
-• Take **Paracetamol (500mg)** every 4–6 hours (max 4 doses in 24 hours).
+• Take **Paracetamol** as indicated for age-appropriate fever reduction.
 • Apply cool damp cloths (sponge bath) to the forehead, armpits, and neck.
 • Drink plenty of room-temperature fluids, oral rehydration salts (ORS), or coconut water.
 • 🚨 **Seek Medical Attention:** If the temperature does not drop within 2 hours of medication, or if accompanied by a stiff neck, rash, or confusion.
 
-*For children under 5, monitor closely for febrile convulsions.*''',
+*For children under 5, monitor closely for febrile convulsions.*''';
+
+      if (isMaternal) {
+        feverReply += '\n\n🤰 **Maternal Safety Note:** Because you are currently $maternalLabel, persistent high fever can affect pregnancy; contact your OB-GYN immediately.';
+      }
+
+      return {
+        'reply': feverReply,
         'triageTier': 'YELLOW',
         'severityScore': 7,
-        'otcMeds': ['Paracetamol (500mg every 4–6 hours)'],
+        'otcMeds': feverOtc,
         'foodsToEat': ['Oral Rehydration Salts (ORS)', 'Water and clear broth', 'Watermelon / citrus'],
         'foodsToAvoid': ['Heavy, greasy food', 'Alcohol', 'Caffeine'],
         'lifestyleChanges': ['Tepid sponge bath (not cold/ice)', 'Wear light cotton clothes', 'Rest in a cool airy room'],
@@ -907,17 +1017,91 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
     };
   }
 
-  /// Normalizes keys from backend camelCase or snake_case into the exact schema required.
-  static Map<String, dynamic> _normalizeEntry(Map<String, dynamic> raw) {
+  /// Normalizes keys from backend camelCase or snake_case into the exact schema required,
+  /// applying pediatric vs. adult OTC formulation routing and pregnancy/maternal contraindication safety.
+  static Map<String, dynamic> _normalizeEntry(
+    Map<String, dynamic> raw, {
+    int? userAge,
+    String? pregnancyStatus,
+  }) {
     final rawT = (raw['triageTier'] as String? ?? raw['triage_tier'] as String? ?? 'GREEN').toUpperCase().trim();
     final normalizedTier = (rawT == 'RED' || rawT == 'YELLOW') ? rawT : 'GREEN';
 
+    final effectiveAge = userAge ?? _cachedUserAge;
+    final effectivePregnancy = pregnancyStatus ?? _cachedPregnancyStatus ?? 'None';
+    final isPediatric = effectiveAge != null && effectiveAge < 12;
+
+    // 1. Select OTC based on age (Pediatric < 12 vs Adult 12+)
+    List<String> rawOtc;
+    if (isPediatric) {
+      final kidsList = raw['otcMedsKids'] ?? raw['otc_meds_kids'];
+      if (kidsList is List && kidsList.isNotEmpty) {
+        rawOtc = List<String>.from(kidsList.map((e) => e.toString()));
+      } else {
+        rawOtc = List<String>.from((raw['otcMeds'] ?? raw['otc_meds'] ?? []).map((e) => e.toString()));
+      }
+    } else {
+      final adultList = raw['otcMedsAdult'] ?? raw['otc_meds_adult'] ?? raw['otcMeds'] ?? raw['otc_meds'];
+      if (adultList is List && adultList.isNotEmpty) {
+        rawOtc = List<String>.from(adultList.map((e) => e.toString()));
+      } else {
+        rawOtc = [];
+      }
+    }
+
+    // 2. Pregnancy & Breastfeeding Safety Filtering
+    final isMaternal = effectivePregnancy.isNotEmpty && effectivePregnancy.toLowerCase() != 'none';
+    List<String> finalOtc = [];
+    String replyText = raw['reply'] as String? ?? '';
+
+    if (isMaternal) {
+      final statusLabel = effectivePregnancy.toLowerCase() == 'both'
+          ? 'pregnant and breastfeeding'
+          : effectivePregnancy.toLowerCase();
+
+      // Prepend mandatory maternal safety note
+      finalOtc.add(
+        '⚠️ Maternal Safety Note: Because you are currently $statusLabel, always consult your OB-GYN or attending physician before taking any medication.',
+      );
+
+      // Filter out contraindicated agents
+      final contraindicatedTerms = [
+        'ibuprofen',
+        'mefenamic',
+        'alaxan',
+        'aspirin',
+        'advil',
+        'dolfenal',
+        'phenylephrine',
+        'neozep',
+        'decolgen',
+      ];
+
+      for (final med in rawOtc) {
+        final medLower = med.toLowerCase();
+        final hasContraindication = contraindicatedTerms.any((term) => medLower.contains(term));
+        if (!hasContraindication) {
+          finalOtc.add(med);
+        }
+      }
+
+      if (finalOtc.length <= 1) {
+        finalOtc.add('Paracetamol (500mg) — First-line safe option for fever/pain if approved by your OB-GYN (strictly avoid NSAIDs like Ibuprofen/Mefenamic Acid).');
+      }
+
+      if (!replyText.contains('Maternal Safety Note') && !replyText.contains('Maternal Safety Notice')) {
+        replyText += '\n\n⚠️ **Maternal Safety Note:** Because you are currently $statusLabel, avoid NSAIDs (Ibuprofen, Mefenamic Acid) and oral decongestants. Always consult your OB-GYN or attending doctor before taking any medication.';
+      }
+    } else {
+      finalOtc = rawOtc;
+    }
+
     return {
       'keywords': List<String>.from(raw['keywords'] ?? []),
-      'reply': raw['reply'] as String? ?? '',
+      'reply': replyText,
       'triageTier': normalizedTier,
       'severityScore': (raw['severityScore'] as num?)?.toInt() ?? (raw['severity_score'] as num?)?.toInt() ?? 4,
-      'otcMeds': List<String>.from(raw['otcMeds'] ?? raw['otc_meds'] ?? []),
+      'otcMeds': finalOtc,
       'foodsToEat': List<String>.from(raw['foodsToEat'] ?? raw['foods_to_eat'] ?? []),
       'foodsToAvoid': List<String>.from(raw['foodsToAvoid'] ?? raw['foods_to_avoid'] ?? []),
       'lifestyleChanges': List<String>.from(raw['lifestyleChanges'] ?? raw['lifestyle_changes'] ?? []),

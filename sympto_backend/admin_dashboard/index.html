@@ -552,7 +552,7 @@
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">SYMPTOM NAME</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">KEYWORDS (TAGALOG &amp; EN)</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">TRIAGE TIER</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">OTC MEDICATIONS</th>
+                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">OTC MEDICATIONS (ADULT &amp; KIDS)</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">STATUS</th>
                                     <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTIONS</th>
                                 </tr>
@@ -640,16 +640,26 @@
                             <textarea id="modalReply" rows="6" placeholder="**Toothache — Offline Assessment**\n\nExplanation of causes and self-care..." required style="width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; margin-top:4px; font-family:monospace; line-height:1.5;"></textarea>
                         </div>
 
-                        <!-- OTC Medications & Lifestyle -->
+                        <!-- Dual OTC Medications: Adult (12+) vs Kids (< 12) -->
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">OTC Medications (One per line — Include purpose: Brand — For Purpose)</label>
+                                <label style="font-size:11px; font-weight:700; color:#1e40af; text-transform:uppercase;">
+                                    <i class="fa-solid fa-user"></i> Adult OTC Medications (Age 12+ — One per line)
+                                </label>
                                 <textarea id="modalOtcMeds" rows="3" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                             </div>
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Home Care &amp; Lifestyle (One per line)</label>
-                                <textarea id="modalLifestyleChanges" rows="3" placeholder="Rest as much as possible&#10;Apply cold compress&#10;Warm salt water rinse" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <label style="font-size:11px; font-weight:700; color:#047857; text-transform:uppercase;">
+                                    <i class="fa-solid fa-child"></i> Kids OTC Medications (&lt; 12 yrs — Pediatric Syrups/Drops)
+                                </label>
+                                <textarea id="modalOtcMedsKids" rows="3" placeholder="Paracetamol Pediatric Drops / Syrup (Calpol / Tempra) — Dosed by weight/age every 4–6 hrs&#10;⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to Reye's Syndrome risk." style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                             </div>
+                        </div>
+
+                        <!-- Home Care & Lifestyle -->
+                        <div>
+                            <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Home Care &amp; Lifestyle (One per line)</label>
+                            <textarea id="modalLifestyleChanges" rows="2" placeholder="Rest as much as possible&#10;Apply cold compress&#10;Warm salt water rinse" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                         </div>
 
                         <!-- Foods to Eat & Avoid -->

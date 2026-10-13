@@ -38,6 +38,7 @@ CREATE TABLE medical_profiles (
     allergies TEXT,
     chronic_condition TEXT,
     current_medications TEXT,
+    pregnancy_status VARCHAR(50) DEFAULT 'None',
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -154,6 +155,7 @@ CREATE TABLE offline_symptoms (
     triage_tier VARCHAR(20) NOT NULL DEFAULT 'MONITOR',
     severity_score INT NOT NULL DEFAULT 4,
     otc_meds JSON NOT NULL,
+    otc_meds_kids JSON NULL,
     foods_to_eat JSON NOT NULL,
     foods_to_avoid JSON NOT NULL,
     lifestyle_changes JSON NOT NULL,
@@ -222,6 +224,7 @@ CREATE TABLE offline_symptoms (
     triage_tier VARCHAR(20) NOT NULL DEFAULT 'GREEN',
     severity_score INT NOT NULL DEFAULT 4,
     otc_meds JSON NOT NULL,
+    otc_meds_kids JSON NULL,
     foods_to_eat JSON NOT NULL,
     foods_to_avoid JSON NOT NULL,
     lifestyle_changes JSON NOT NULL,

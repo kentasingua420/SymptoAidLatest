@@ -1835,9 +1835,18 @@ async function fetchOfflineSymptoms() {
                 `<span style="display:inline-block; background:#f1f5f9; color:#475569; font-size:11px; padding:2px 6px; border-radius:4px; margin:2px;">${escapeActivityHtml(k)}</span>`
             ).join('') + (keywordsList.length > 4 ? ` <span style="font-size:10px; color:#94a3b8;">+${keywordsList.length - 4} more</span>` : '');
 
-            const otcHtml = otcList.slice(0, 2).map(o => 
-                `<div style="font-size:11px; color:#334155; line-height:1.4;">• ${escapeActivityHtml(o)}</div>`
-            ).join('') + (otcList.length > 2 ? `<div style="font-size:10px; color:#94a3b8;">+${otcList.length - 2} more</div>` : '');
+            const otcHtml = otcList.slice(0, 1).map(o => 
+                `<div style="font-size:11px; color:#1e3a8a; line-height:1.3; margin-bottom:2px;"><span style="background:#dbeafe; color:#1d4ed8; font-weight:700; padding:1px 4px; border-radius:4px; font-size:10px;">12+ Adult</span> ${escapeActivityHtml(o)}</div>`
+            ).join('') + (otcList.length > 1 ? `<div style="font-size:10px; color:#94a3b8; margin-bottom:4px;">+${otcList.length - 1} more adult</div>` : '');
+
+            const kidsOtcList = Array.isArray(sym.otc_meds_kids) ? sym.otc_meds_kids : [];
+            const kidsHtml = kidsOtcList.slice(0, 1).map(k => 
+                `<div style="font-size:11px; color:#065f46; line-height:1.3; margin-top:3px;"><span style="background:#d1fae5; color:#047857; font-weight:700; padding:1px 4px; border-radius:4px; font-size:10px;">&lt;12 Kids</span> ${escapeActivityHtml(k)}</div>`
+            ).join('') + (kidsOtcList.length > 1 ? `<div style="font-size:10px; color:#94a3b8;">+${kidsOtcList.length - 1} more pediatric</div>` : '');
+
+            const kidsBadge = kidsOtcList.length > 0 
+                ? `<div style="margin-top:4px;"><span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:1px 6px; border-radius:10px; font-size:10px; font-weight:700;"><i class="fa-solid fa-child"></i> Kids OTC (${kidsOtcList.length})</span></div>` 
+                : `<div style="margin-top:4px;"><span style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; padding:1px 6px; border-radius:10px; font-size:10px; font-weight:600;"><i class="fa-solid fa-triangle-exclamation"></i> No Kids OTC</span></div>`;
 
             const isCore = ['fever', 'headache', 'toothache', 'cough', 'colds', 'stomach_ache'].includes((sym.slug || '').toLowerCase());
 
@@ -1859,8 +1868,10 @@ async function fetchOfflineSymptoms() {
                         </span>
                         <div style="font-size:10px; color:#94a3b8; margin-top:2px;">Severity: ${sym.severity_score}/10</div>
                     </td>
-                    <td style="padding:14px 12px; max-width:200px;">
+                    <td style="padding:14px 12px; max-width:220px;">
                         ${otcHtml || '<span style="color:#94a3b8; font-size:11px;">None</span>'}
+                        ${kidsHtml}
+                        ${kidsBadge}
                     </td>
                     <td style="padding:14px 12px;">
                         ${activeBadge}
@@ -1913,7 +1924,11 @@ function openOfflineModal(symptomData = null) {
         document.getElementById('modalSeverityScore').value = symptomData.severity_score ?? 4;
         document.getElementById('modalIsActive').checked = Boolean(symptomData.is_active);
         document.getElementById('modalReply').value = symptomData.reply || '';
-        document.getElementById('modalOtcMeds').value = Array.isArray(symptomData.otc_meds) ? symptomData.otc_meds.join('\n') : '';
+        document.getElementById('modalOtcMeds').value = Array.isArray(symptomData.otc_meds) ? symptomData.otc_meds.join('\n') : (symptomData.otc_meds || '');
+        const kidsInput = document.getElementById('modalOtcMedsKids');
+        if (kidsInput) {
+            kidsInput.value = Array.isArray(symptomData.otc_meds_kids) ? symptomData.otc_meds_kids.join('\n') : (symptomData.otc_meds_kids || '');
+        }
         document.getElementById('modalLifestyleChanges').value = Array.isArray(symptomData.lifestyle_changes) ? symptomData.lifestyle_changes.join('\n') : '';
         document.getElementById('modalFoodsToEat').value = Array.isArray(symptomData.foods_to_eat) ? symptomData.foods_to_eat.join('\n') : '';
         document.getElementById('modalFoodsToAvoid').value = Array.isArray(symptomData.foods_to_avoid) ? symptomData.foods_to_avoid.join('\n') : '';
@@ -1922,6 +1937,9 @@ function openOfflineModal(symptomData = null) {
     } else {
         document.getElementById('offlineSymptomForm').reset();
         document.getElementById('modalSymptomId').value = '';
+        if (document.getElementById('modalOtcMedsKids')) {
+            document.getElementById('modalOtcMedsKids').value = '';
+        }
         document.getElementById('offlineModalTitle').innerText = 'Add New Offline Symptom';
         document.getElementById('btnSaveOfflineSymptom').innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Publish to Offline Library';
         document.getElementById('modalSeverityScore').value = 4;
@@ -2023,6 +2041,9 @@ async function draftSymptomWithAi() {
         if (draft.severity_score !== undefined) document.getElementById('modalSeverityScore').value = draft.severity_score;
         if (draft.reply) document.getElementById('modalReply').value = draft.reply;
         if (draft.otc_meds) document.getElementById('modalOtcMeds').value = Array.isArray(draft.otc_meds) ? draft.otc_meds.join('\n') : '';
+        if (draft.otc_meds_kids && document.getElementById('modalOtcMedsKids')) {
+            document.getElementById('modalOtcMedsKids').value = Array.isArray(draft.otc_meds_kids) ? draft.otc_meds_kids.join('\n') : '';
+        }
         if (draft.lifestyle_changes) document.getElementById('modalLifestyleChanges').value = Array.isArray(draft.lifestyle_changes) ? draft.lifestyle_changes.join('\n') : '';
         if (draft.foods_to_eat) document.getElementById('modalFoodsToEat').value = Array.isArray(draft.foods_to_eat) ? draft.foods_to_eat.join('\n') : '';
         if (draft.foods_to_avoid) document.getElementById('modalFoodsToAvoid').value = Array.isArray(draft.foods_to_avoid) ? draft.foods_to_avoid.join('\n') : '';
@@ -2073,6 +2094,7 @@ async function handleOfflineFormSubmit(event) {
     const isActive = document.getElementById('modalIsActive').checked;
     const reply = document.getElementById('modalReply').value.trim();
     const otcMedsRaw = document.getElementById('modalOtcMeds').value;
+    const otcKidsRaw = document.getElementById('modalOtcMedsKids') ? document.getElementById('modalOtcMedsKids').value : '';
     const lifestyleRaw = document.getElementById('modalLifestyleChanges').value;
     const foodsEatRaw = document.getElementById('modalFoodsToEat').value;
     const foodsAvoidRaw = document.getElementById('modalFoodsToAvoid').value;
@@ -2086,6 +2108,7 @@ async function handleOfflineFormSubmit(event) {
 
     const keywords = keywordsRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
     const otcMeds = otcMedsRaw.split('\n').map(s => s.trim()).filter(Boolean);
+    const otcMedsKids = otcKidsRaw.split('\n').map(s => s.trim()).filter(Boolean);
     const lifestyleChanges = lifestyleRaw.split('\n').map(s => s.trim()).filter(Boolean);
     const foodsToEat = foodsEatRaw.split('\n').map(s => s.trim()).filter(Boolean);
     const foodsToAvoid = foodsAvoidRaw.split('\n').map(s => s.trim()).filter(Boolean);
@@ -2110,6 +2133,7 @@ async function handleOfflineFormSubmit(event) {
         is_active: isActive,
         reply: reply,
         otc_meds: otcMeds,
+        otc_meds_kids: otcMedsKids,
         lifestyle_changes: lifestyleChanges,
         foods_to_eat: foodsToEat,
         foods_to_avoid: foodsToAvoid,
