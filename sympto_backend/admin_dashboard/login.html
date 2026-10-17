@@ -488,6 +488,11 @@
                 <p id="passwordLockoutText" style="color: #991B1B; font-size: 12px; margin-top: 6px; line-height: 1.4;">
                     Too many failed attempts. Please wait for the lockout countdown to expire.
                 </p>
+                <div style="margin-top: 8px; text-align: right;">
+                    <button type="button" onclick="clearLockoutNow()" style="background: none; border: none; color: #DC2626; font-size: 11.5px; font-weight: 700; text-decoration: underline; cursor: pointer;">
+                        Reset Lockout Timer
+                    </button>
+                </div>
             </div>
 
             <form id="passwordLoginForm">
@@ -520,6 +525,48 @@
         </div>
 
         <!-- ============================================== -->
+        <!-- VIEW 1.5: NEW DEVICE DETECTED (EMAIL 2FA)      -->
+        <!-- ============================================== -->
+        <div id="device2faView" style="display: none;">
+            <div class="pin-badge-container">
+                <div class="pin-badge" style="background: #EBF3FE; color: #0052CC;">
+                    <i class="fa-solid fa-shield-halved"></i>
+                </div>
+            </div>
+
+            <div class="brand-header">
+                <span class="status-badge" style="background:#EBF3FE; color:#0052CC;"><i class="fa-solid fa-laptop-medical"></i> Device Authorization</span>
+                <h2>New Device <span>Detected</span></h2>
+                <p id="device2faSubtitle">Enter the 6-digit verification code sent to <strong id="device2faEmail" style="color:var(--text-main);">your email</strong> to authorize this device.</p>
+            </div>
+
+            <form id="device2faForm">
+                <div class="otp-inputs">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                    <input type="text" maxlength="1" class="otp-box device-otp" inputmode="numeric">
+                </div>
+
+                <button type="submit" class="btn-primary" id="device2faBtn">
+                    <span>Authorize Device</span>
+                    <i class="fa-solid fa-check"></i>
+                </button>
+
+                <div class="resend-row">
+                    Didn't receive code? 
+                    <button type="button" class="resend-btn" id="device2faResendBtn" onclick="resendDevice2faCode()">Resend</button>
+                </div>
+
+                <button type="button" class="btn-secondary" onclick="backToPasswordLogin()">
+                    <i class="fa-solid fa-arrow-left"></i> Back to Sign In
+                </button>
+            </form>
+        </div>
+
+        <!-- ============================================== -->
         <!-- VIEW 2: STEP 2 - SECURITY PIN PAD             -->
         <!-- ============================================== -->
         <div id="pinPadView" style="display: none;">
@@ -546,6 +593,11 @@
                 <p id="pinLockoutText" style="color: #991B1B; font-size: 12px; margin-top: 6px; line-height: 1.4;">
                     Too many failed PIN attempts. Keypad temporarily locked.
                 </p>
+                <div style="margin-top: 8px; text-align: right;">
+                    <button type="button" onclick="clearLockoutNow()" style="background: none; border: none; color: #DC2626; font-size: 11.5px; font-weight: 700; text-decoration: underline; cursor: pointer;">
+                        Reset Lockout Timer
+                    </button>
+                </div>
             </div>
 
             <div class="pin-dots-container" id="pinDots">
@@ -797,8 +849,43 @@
         let resetOtpCode = '';
         let resetNewPassword = '';
 
+        // Device 2FA State
+        let pending2faIdentifier = '';
+        let pending2faEmail = '';
+        let device2faCountdown = 0;
+        let device2faInterval = null;
+
+        function getAdminDeviceId() {
+            let devId = localStorage.getItem('sympto_admin_device_id');
+            if (!devId) {
+                devId = 'admin_dev_' + (window.crypto && crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36)));
+                localStorage.setItem('sympto_admin_device_id', devId);
+            }
+            return devId;
+        }
+
+        function getAdminDeviceName() {
+            const ua = navigator.userAgent;
+            let browser = "Web Browser";
+            let os = "Desktop";
+            if (ua.includes("Firefox")) browser = "Firefox";
+            else if (ua.includes("Chrome") && !ua.includes("Edg")) browser = "Chrome";
+            else if (ua.includes("Safari") && !ua.includes("Chrome")) browser = "Safari";
+            else if (ua.includes("Edg")) browser = "Edge";
+            
+            if (ua.includes("Windows")) os = "Windows PC";
+            else if (ua.includes("Mac OS")) os = "macOS";
+            else if (ua.includes("Android")) os = "Android";
+            else if (ua.includes("iPhone") || ua.includes("iPad")) os = "iOS";
+            else if (ua.includes("Linux")) os = "Linux";
+            
+            return `${browser} on ${os}`;
+        }
+
         function hideAllViews() {
             document.getElementById('passwordLoginView').style.display = 'none';
+            const dev2fa = document.getElementById('device2faView');
+            if (dev2fa) dev2fa.style.display = 'none';
             document.getElementById('pinPadView').style.display = 'none';
             document.getElementById('setupView').style.display = 'none';
             document.getElementById('otpView').style.display = 'none';
@@ -820,6 +907,12 @@
         function isPinLocked() {
             const until = parseInt(localStorage.getItem('admin_pin_lockout_until') || '0', 10);
             return (until > Date.now());
+        }
+
+        function clearLockoutNow() {
+            localStorage.removeItem('admin_pw_lockout_until');
+            localStorage.removeItem('admin_pin_lockout_until');
+            location.reload();
         }
 
         function startPasswordLockout(seconds) {
@@ -1048,7 +1141,9 @@
                         body: JSON.stringify({
                             email: pendingAdminEmail,
                             code: pendingOtpCode,
-                            pin: enteredPin
+                            pin: enteredPin,
+                            device_id: getAdminDeviceId(),
+                            device_name: getAdminDeviceName()
                         })
                     });
                     const data = await res.json();
@@ -1167,17 +1262,32 @@
             btn.innerHTML = '<span class="btn-spinner"></span> <span>Signing In...</span>';
 
             try {
+                const deviceId = getAdminDeviceId();
+                const deviceName = getAdminDeviceName();
+
                 const res = await fetch('/api/admin/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ identifier, password })
+                    body: JSON.stringify({ identifier, password, device_id: deviceId, device_name: deviceName })
                 });
                 const data = await res.json();
 
                 if (res.ok) {
                     localStorage.removeItem('admin_pw_lockout_until');
-                    if (data.status === 'requires_pin') {
-                        // Password correct! Transition to Step 2: PIN Keypad!
+                    if (data.status === 'requires_device_2fa') {
+                        // Unrecognized device detected! Transition to Device 2FA View
+                        pending2faIdentifier = data.identifier || identifier;
+                        pending2faEmail = data.email || '';
+                        const emailLabel = document.getElementById('device2faEmail');
+                        if (emailLabel) emailLabel.innerText = data.masked_email || data.email || 'your email';
+                        hideAllViews();
+                        document.getElementById('device2faView').style.display = 'block';
+                        setupOtpBoxes('.device-otp');
+                        startDevice2faResendCountdown(30);
+                        btn.disabled = false;
+                        btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
+                    } else if (data.status === 'requires_pin') {
+                        // Password correct & device trusted! Transition to Step 2: PIN Keypad!
                         verifiedIdentifier = data.identifier || identifier;
                         setupPinStep = 0;
                         enteredPin = '';
@@ -1223,6 +1333,126 @@
                 btn.innerHTML = '<span>Sign In</span> <i class="fa-solid fa-arrow-right"></i>';
             }
         });
+
+        // Step 1.5: Device 2FA Submission
+        document.getElementById('device2faForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const boxes = document.querySelectorAll('.device-otp');
+            let code = '';
+            boxes.forEach(b => code += b.value);
+            if (code.length !== 6) {
+                Swal.fire('Incomplete Code', 'Please enter the complete 6-digit verification code.', 'warning');
+                return;
+            }
+
+            const btn = document.getElementById('device2faBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="btn-spinner"></span> <span>Authorizing Device...</span>';
+
+            try {
+                const res = await fetch('/api/admin/login/verify-device', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        identifier: pending2faIdentifier,
+                        code: code,
+                        device_id: getAdminDeviceId(),
+                        device_name: getAdminDeviceName()
+                    })
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    if (data.status === 'requires_pin') {
+                        verifiedIdentifier = data.identifier || pending2faIdentifier;
+                        setupPinStep = 0;
+                        enteredPin = '';
+                        isResetMode = false;
+                        updatePinDots();
+                        hideAllViews();
+                        document.getElementById('pinPadView').style.display = 'block';
+                        document.getElementById('pinForgotLink').style.display = 'inline-flex';
+                        document.getElementById('pinTitle').innerText = 'Enter Your PIN';
+                        document.getElementById('pinSubtitle').innerText = 'Device authorized! Enter your 4-digit PIN to continue';
+                        checkExistingPinLockout();
+                    } else if (data.status === 'success') {
+                        localStorage.setItem('sympto_admin_token', data.token);
+                        if (data.admin) localStorage.setItem('sympto_admin_user', JSON.stringify(data.admin));
+                        window.location.href = '/admin/';
+                    }
+                } else {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Authorization Failed',
+                        text: data.detail || 'The verification code you entered is incorrect.',
+                        confirmButtonColor: '#0052CC'
+                    });
+                    boxes.forEach(b => b.value = '');
+                    if (boxes[0]) boxes[0].focus();
+                }
+            } catch (err) {
+                Swal.fire('Error', 'Unable to reach backend.', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>Authorize Device</span> <i class="fa-solid fa-check"></i>';
+            }
+        });
+
+        function startDevice2faResendCountdown(seconds) {
+            device2faCountdown = seconds;
+            const resendBtn = document.getElementById('device2faResendBtn');
+            if (!resendBtn) return;
+            resendBtn.disabled = true;
+            resendBtn.style.opacity = '0.6';
+            resendBtn.style.cursor = 'not-allowed';
+            resendBtn.innerText = `Resend (${device2faCountdown}s)`;
+            
+            if (device2faInterval) clearInterval(device2faInterval);
+            device2faInterval = setInterval(() => {
+                device2faCountdown--;
+                if (device2faCountdown <= 0) {
+                    clearInterval(device2faInterval);
+                    device2faInterval = null;
+                    resendBtn.disabled = false;
+                    resendBtn.style.opacity = '1';
+                    resendBtn.style.cursor = 'pointer';
+                    resendBtn.innerText = 'Resend';
+                } else {
+                    resendBtn.innerText = `Resend (${device2faCountdown}s)`;
+                }
+            }, 1000);
+        }
+
+        async function resendDevice2faCode() {
+            const resendBtn = document.getElementById('device2faResendBtn');
+            if (device2faCountdown > 0) return;
+            
+            try {
+                const res = await fetch('/api/admin/login/resend-device-code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ identifier: pending2faIdentifier })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Code Sent',
+                        text: data.message || 'A new verification code has been dispatched to your email.',
+                        timer: 2000,
+                        showConfirmButton: false
+                    });
+                    startDevice2faResendCountdown(30);
+                    const boxes = document.querySelectorAll('.device-otp');
+                    boxes.forEach(b => b.value = '');
+                    if (boxes[0]) boxes[0].focus();
+                } else {
+                    Swal.fire('Resend Failed', data.detail || 'Could not resend code.', 'error');
+                }
+            } catch (e) {
+                Swal.fire('Error', 'Unable to reach backend.', 'error');
+            }
+        }
 
         // 2. First-Time Setup Submission
         document.getElementById('setupForm').addEventListener('submit', async (e) => {

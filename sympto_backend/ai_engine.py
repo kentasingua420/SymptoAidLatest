@@ -15,7 +15,7 @@ from sklearn.ensemble import RandomForestClassifier
 import numpy as np
 import pandas as pd
 
-load_dotenv()
+load_dotenv(override=True)
 
 # --- 1. GEMINI CLIENT SETUP ---
 GEMINI_KEYS = [

@@ -32,7 +32,7 @@ from ai_engine import (
 )
 
 # --- LOAD ENVIRONMENT VARIABLES ---
-load_dotenv()
+load_dotenv(override=True)
 
 app = FastAPI(title="SymptoAid Backend")
 
@@ -226,6 +226,32 @@ def ensure_admin_table():
         conn.commit()
     except mysql.connector.Error as error:
         print(f"Admin table setup failed: {error}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def ensure_admin_trusted_devices_table():
+    """Create the admin trusted devices table if it doesn't exist."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_trusted_devices (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                admin_id INT NOT NULL,
+                device_id VARCHAR(255) NOT NULL,
+                device_name VARCHAR(255) NULL DEFAULT 'Web Browser',
+                last_login DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_admin_device (admin_id, device_id),
+                FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        conn.commit()
+    except mysql.connector.Error as error:
+        print(f"Admin trusted devices setup failed: {error}")
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
@@ -686,6 +712,7 @@ async def _run_startup_checks():
         await asyncio.to_thread(ensure_user_trusted_devices_table)
         await asyncio.to_thread(ensure_user_active_sessions_table)
         await asyncio.to_thread(ensure_admin_table)
+        await asyncio.to_thread(ensure_admin_trusted_devices_table)
         await asyncio.to_thread(ensure_ai_token_usage_table)
         await asyncio.to_thread(ensure_ai_error_logs_table)
         await asyncio.to_thread(ensure_offline_symptoms_table)
@@ -796,10 +823,34 @@ class AdminVerifySetupRequest(BaseModel):
     email: str
     code: str
     pin: Optional[str] = "" 
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
 
 class AdminLoginRequest(BaseModel):
     identifier: str  # Email or Username
     password: str
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+
+class AdminVerifyDeviceRequest(BaseModel):
+    identifier: str  # Email or Username
+    code: str
+    device_id: str
+    device_name: Optional[str] = None
+
+class AdminResendDeviceCodeRequest(BaseModel):
+    identifier: str
+
+class AdminChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+class AdminRequestEmailChangeRequest(BaseModel):
+    new_email: str
+
+class AdminVerifyEmailChangeRequest(BaseModel):
+    new_email: str
+    code: str
 
 class AdminPinLoginRequest(BaseModel):
     pin: str  # Security PIN
@@ -1154,6 +1205,19 @@ async def send_verification_code(request: EmailRequest, check_existing: bool = F
         "email_delivered": email_sent,
         "code": code if not email_sent else None
     }
+
+def mask_email(email: str) -> str:
+    """Mask email address for privacy (e.g. m*****0@gmail.com)."""
+    if not email or "@" not in email:
+        return email or ""
+    parts = email.split("@")
+    name = parts[0]
+    domain = parts[1]
+    if len(name) <= 2:
+        masked_name = name[0] + "*"
+    else:
+        masked_name = name[0] + ("*" * (len(name) - 2)) + name[-1]
+    return f"{masked_name}@{domain}"
 
 async def send_admin_email_code(email: str, code: str, title: str, subtitle: str) -> bool:
     """Helper to dispatch administrative 2FA / Password Reset codes. Returns True if delivered."""
@@ -2154,6 +2218,15 @@ async def admin_setup_verify(request: AdminVerifySetupRequest):
         conn.commit()
         admin_id = cursor.lastrowid
         
+        # Automatically trust the setup device
+        if request.device_id:
+            cursor.execute("""
+                INSERT INTO admin_trusted_devices (admin_id, device_id, device_name, last_login)
+                VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+                ON DUPLICATE KEY UPDATE device_name = VALUES(device_name), last_login = CURRENT_TIMESTAMP
+            """, (admin_id, request.device_id, request.device_name or "Web Browser"))
+            conn.commit()
+            
         del admin_otp_store[setup_key]
         
         token = f"admin_sess_{uuid.uuid4().hex}"
@@ -2385,23 +2458,168 @@ async def admin_login(request: AdminLoginRequest):
         if admin["username"].lower() in admin_login_lockouts: del admin_login_lockouts[admin["username"].lower()]
         if admin["email"].lower() in admin_login_lockouts: del admin_login_lockouts[admin["email"].lower()]
         
-        # If admin has a security PIN configured, require PIN verification step
+        # Check device-based 2FA
+        device_id = (request.device_id or "").strip()
+        trusted_dev = None
+        if device_id:
+            cursor.execute("""
+                SELECT id, device_name FROM admin_trusted_devices 
+                WHERE admin_id = %s AND device_id = %s
+            """, (admin["id"], device_id))
+            trusted_dev = cursor.fetchone()
+
+        if trusted_dev:
+            # Recognized / Trusted device: update last_login
+            cursor.execute("""
+                UPDATE admin_trusted_devices 
+                SET last_login = CURRENT_TIMESTAMP, device_name = %s 
+                WHERE id = %s
+            """, (request.device_name or trusted_dev.get("device_name") or "Web Browser", trusted_dev["id"]))
+            conn.commit()
+            
+            # If admin has a security PIN configured, require PIN verification step
+            if admin.get("pin_hash"):
+                return {
+                    "status": "requires_pin",
+                    "identifier": admin["username"],
+                    "message": "Password verified. Please enter your 4-digit Security PIN."
+                }
+            
+            token = f"admin_sess_{uuid.uuid4().hex}"
+            admin_sessions[token] = {
+                "admin_id": admin["id"],
+                "username": admin["username"],
+                "email": admin["email"],
+                "role": admin.get("role", "SUPERADMIN"),
+                "expires_at": time.time() + 7200  # 2 hours
+            }
+            
+            return {
+                "status": "success",
+                "token": token,
+                "admin": {
+                    "id": admin["id"],
+                    "username": admin["username"],
+                    "email": admin["email"],
+                    "role": admin.get("role", "SUPERADMIN")
+                }
+            }
+        else:
+            # Unrecognized / New device: generate 6-digit email OTP
+            code = str(random.randint(100000, 999999))
+            admin_otp_store[f"device_{admin['email']}"] = {
+                "code": code,
+                "admin_id": admin["id"],
+                "device_id": device_id,
+                "device_name": request.device_name or "Web Browser",
+                "expires_at": time.time() + 600
+            }
+            print(f"\n==========================================")
+            print(f" [ADMIN DEVICE 2FA] OTP for {admin['email']}: {code}")
+            print(f"==========================================\n")
+            
+            masked = mask_email(admin["email"])
+            await send_admin_email_code(
+                email=admin["email"],
+                code=code,
+                title="New Device Login Authorization",
+                subtitle=f"A login attempt was detected from a new or unrecognized browser (<strong>{request.device_name or 'Web Browser'}</strong>). Enter the 6-digit verification code below to authorize this device."
+            )
+            return {
+                "status": "requires_device_2fa",
+                "identifier": admin["username"],
+                "email": admin["email"],
+                "masked_email": masked,
+                "message": f"New device detected. A 6-digit verification code was sent to {masked}."
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/login/verify-device")
+async def admin_verify_device(request: AdminVerifyDeviceRequest):
+    """Verify 6-digit OTP code for a new admin device and trust it."""
+    raw_identifier = request.identifier.strip()
+    code = request.code.strip()
+    device_id = request.device_id.strip()
+    device_name = (request.device_name or "Web Browser").strip()
+    
+    if not raw_identifier or not code or not device_id:
+        raise HTTPException(status_code=400, detail="Identifier, verification code, and device ID are required.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, username, email, pin_hash, role, is_active
+            FROM admins
+            WHERE (email = %s OR username = %s) AND is_active = TRUE
+        """, (raw_identifier, raw_identifier))
+        admin = cursor.fetchone()
+        if not admin:
+            raise HTTPException(status_code=404, detail="Admin account not found.")
+            
+        device_key = f"device_{admin['email']}"
+        otp_data = admin_otp_store.get(device_key)
+        if not otp_data:
+            raise HTTPException(status_code=400, detail="No active device verification request found. Please sign in again.")
+            
+        if time.time() > otp_data["expires_at"]:
+            del admin_otp_store[device_key]
+            raise HTTPException(status_code=400, detail="Verification code has expired. Please sign in again.")
+            
+        if otp_data["code"] != code:
+            raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
+            
+        # Enforce maximum 3 trusted devices (FIFO / Prune oldest inactive if limit reached)
+        MAX_ADMIN_TRUSTED_DEVICES = 3
+        cursor.execute("""
+            SELECT id FROM admin_trusted_devices 
+            WHERE admin_id = %s AND device_id != %s
+            ORDER BY last_login DESC, id DESC
+        """, (admin["id"], device_id))
+        existing_devices = cursor.fetchall()
+        if len(existing_devices) >= MAX_ADMIN_TRUSTED_DEVICES:
+            to_remove = existing_devices[MAX_ADMIN_TRUSTED_DEVICES - 1:]
+            remove_ids = [d["id"] for d in to_remove]
+            if remove_ids:
+                format_strings = ','.join(['%s'] * len(remove_ids))
+                cursor.execute(f"DELETE FROM admin_trusted_devices WHERE id IN ({format_strings})", tuple(remove_ids))
+
+        # Code matches! Trust this device in DB
+        cursor.execute("""
+            INSERT INTO admin_trusted_devices (admin_id, device_id, device_name, last_login)
+            VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+            ON DUPLICATE KEY UPDATE device_name = VALUES(device_name), last_login = CURRENT_TIMESTAMP
+        """, (admin["id"], device_id, device_name))
+        conn.commit()
+        
+        # Clear OTP
+        del admin_otp_store[device_key]
+        
+        # If admin has PIN configured, transition to PIN
         if admin.get("pin_hash"):
             return {
                 "status": "requires_pin",
                 "identifier": admin["username"],
-                "message": "Password verified. Please enter your 4-digit Security PIN."
+                "message": "Device verified successfully. Please enter your 4-digit Security PIN."
             }
-        
+            
+        # No PIN -> issue session token directly
         token = f"admin_sess_{uuid.uuid4().hex}"
         admin_sessions[token] = {
             "admin_id": admin["id"],
             "username": admin["username"],
             "email": admin["email"],
             "role": admin.get("role", "SUPERADMIN"),
-            "expires_at": time.time() + 7200  # 2 hours
+            "expires_at": time.time() + 7200
         }
-        
         return {
             "status": "success",
             "token": token,
@@ -2410,7 +2628,63 @@ async def admin_login(request: AdminLoginRequest):
                 "username": admin["username"],
                 "email": admin["email"],
                 "role": admin.get("role", "SUPERADMIN")
-            }
+            },
+            "message": "Device authorized and logged in successfully."
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/login/resend-device-code")
+async def admin_resend_device_code(request: AdminResendDeviceCodeRequest):
+    """Resend 6-digit device verification code to admin email."""
+    raw_identifier = request.identifier.strip()
+    if not raw_identifier:
+        raise HTTPException(status_code=400, detail="Admin identifier is required.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, username, email, is_active
+            FROM admins
+            WHERE (email = %s OR username = %s) AND is_active = TRUE
+        """, (raw_identifier, raw_identifier))
+        admin = cursor.fetchone()
+        if not admin:
+            raise HTTPException(status_code=404, detail="Admin account not found.")
+            
+        code = str(random.randint(100000, 999999))
+        device_key = f"device_{admin['email']}"
+        prev_data = admin_otp_store.get(device_key, {})
+        admin_otp_store[device_key] = {
+            "code": code,
+            "admin_id": admin["id"],
+            "device_id": prev_data.get("device_id", ""),
+            "device_name": prev_data.get("device_name", "Web Browser"),
+            "expires_at": time.time() + 600
+        }
+        
+        print(f"\n==========================================")
+        print(f" [ADMIN DEVICE 2FA RESEND] OTP for {admin['email']}: {code}")
+        print(f"==========================================\n")
+        
+        masked = mask_email(admin["email"])
+        await send_admin_email_code(
+            email=admin["email"],
+            code=code,
+            title="New Device Login Authorization",
+            subtitle=f"A fresh verification code was requested to authorize your browser (<strong>{prev_data.get('device_name', 'Web Browser')}</strong>). Enter the code below to proceed."
+        )
+        return {
+            "status": "success",
+            "message": f"A new verification code was sent to {masked}."
         }
     except HTTPException:
         raise
@@ -2536,6 +2810,230 @@ async def admin_logout(authorization: str = Header(None)):
 async def admin_me(authorization: str = Header(None)):
     session = verify_admin_token(authorization)
     return {"status": "success", "admin": session}
+
+@app.get("/api/admin/profile")
+async def get_admin_profile(authorization: str = Header(None)):
+    """Fetch current authenticated admin profile details."""
+    session = verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, username, email, role, created_at FROM admins WHERE id = %s", (session["admin_id"],))
+        admin = cursor.fetchone()
+        if not admin:
+            return {
+                "status": "success",
+                "admin": {
+                    "id": session["admin_id"],
+                    "username": session.get("username", "Admin"),
+                    "email": session.get("email", ""),
+                    "role": session.get("role", "SUPERADMIN"),
+                    "created_at": None
+                }
+            }
+        return {
+            "status": "success",
+            "admin": {
+                "id": admin["id"],
+                "username": admin["username"],
+                "email": admin["email"],
+                "role": admin.get("role", "SUPERADMIN"),
+                "created_at": admin["created_at"].isoformat() if admin.get("created_at") else None
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/profile/change-password")
+async def admin_change_password(request: AdminChangePasswordRequest, authorization: str = Header(None)):
+    """Change admin password after verifying current password."""
+    session = verify_admin_token(authorization)
+    current_pw = request.current_password.strip()
+    new_pw = request.new_password.strip()
+    
+    if not current_pw or not new_pw:
+        raise HTTPException(status_code=400, detail="Current password and new password are required.")
+    if len(new_pw) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, password_hash FROM admins WHERE id = %s", (session["admin_id"],))
+        admin = cursor.fetchone()
+        if not admin or not admin.get("password_hash"):
+            raise HTTPException(status_code=404, detail="Admin account not found.")
+            
+        stored_hash = admin["password_hash"]
+        if not bcrypt.checkpw(current_pw.encode("utf-8"), stored_hash.encode("utf-8")):
+            raise HTTPException(status_code=400, detail="Incorrect current password. Please try again.")
+            
+        hashed_new = bcrypt.hashpw(new_pw.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        cursor.execute("UPDATE admins SET password_hash = %s WHERE id = %s", (hashed_new, session["admin_id"]))
+        conn.commit()
+        return {"status": "success", "message": "Password updated successfully."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/profile/request-email-change")
+async def admin_request_email_change(request: AdminRequestEmailChangeRequest, authorization: str = Header(None)):
+    """Send 6-digit OTP to the new email address to verify ownership before updating."""
+    session = verify_admin_token(authorization)
+    new_email = request.new_email.strip().lower()
+    
+    if not new_email or "@" not in new_email or "." not in new_email:
+        raise HTTPException(status_code=400, detail="A valid new email address is required.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, email FROM admins WHERE id = %s", (session["admin_id"],))
+        admin = cursor.fetchone()
+        if not admin:
+            raise HTTPException(status_code=404, detail="Admin account not found.")
+            
+        if admin["email"].lower() == new_email:
+            raise HTTPException(status_code=400, detail="The new email cannot be the same as your current email.")
+            
+        cursor.execute("SELECT id FROM admins WHERE email = %s AND id != %s", (new_email, session["admin_id"]))
+        if cursor.fetchone():
+            raise HTTPException(status_code=400, detail="This email is already in use by another administrator.")
+            
+        code = str(random.randint(100000, 999999))
+        change_key = f"admin_email_change_{session['admin_id']}"
+        admin_otp_store[change_key] = {
+            "code": code,
+            "new_email": new_email,
+            "expires_at": time.time() + 600
+        }
+        
+        print(f"\n==========================================")
+        print(f" [ADMIN EMAIL CHANGE] OTP for {new_email}: {code}")
+        print(f"==========================================\n")
+        
+        await send_admin_email_code(
+            email=new_email,
+            code=code,
+            title="Confirm Admin Email Change",
+            subtitle=f"You requested to update your administrator email to <strong>{new_email}</strong>. Enter the 6-digit verification code below to authorize this change."
+        )
+        return {
+            "status": "success",
+            "message": f"Verification code sent to {new_email}."
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.post("/api/admin/profile/verify-email-change")
+async def admin_verify_email_change(request: AdminVerifyEmailChangeRequest, authorization: str = Header(None)):
+    """Verify OTP and commit the new admin email address."""
+    session = verify_admin_token(authorization)
+    new_email = request.new_email.strip().lower()
+    code = request.code.strip()
+    
+    change_key = f"admin_email_change_{session['admin_id']}"
+    otp_data = admin_otp_store.get(change_key)
+    if not otp_data:
+        raise HTTPException(status_code=400, detail="No active email change request found. Please request a new code.")
+        
+    if time.time() > otp_data["expires_at"]:
+        del admin_otp_store[change_key]
+        raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new code.")
+        
+    if otp_data["new_email"] != new_email or otp_data["code"] != code:
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email.")
+        
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE admins SET email = %s WHERE id = %s", (new_email, session["admin_id"]))
+        conn.commit()
+        
+        del admin_otp_store[change_key]
+        session["email"] = new_email
+        return {
+            "status": "success",
+            "message": "Admin email updated successfully.",
+            "email": new_email
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.get("/api/admin/profile/devices")
+async def get_admin_devices(authorization: str = Header(None)):
+    """List all trusted devices for the logged-in administrator."""
+    session = verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("""
+            SELECT id, device_id, device_name, last_login, created_at
+            FROM admin_trusted_devices
+            WHERE admin_id = %s
+            ORDER BY last_login DESC
+        """, (session["admin_id"],))
+        rows = cursor.fetchall()
+        devices = []
+        for r in rows:
+            devices.append({
+                "id": r["id"],
+                "device_id": r["device_id"],
+                "device_name": r["device_name"] or "Web Browser",
+                "last_login": r["last_login"].isoformat() if r.get("last_login") else None,
+                "created_at": r["created_at"].isoformat() if r.get("created_at") else None
+            })
+        return {"status": "success", "devices": devices}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+@app.delete("/api/admin/profile/devices/{device_id}")
+async def revoke_admin_device(device_id: str, authorization: str = Header(None)):
+    """Revoke a trusted device so future logins require email 2FA again."""
+    session = verify_admin_token(authorization)
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM admin_trusted_devices WHERE admin_id = %s AND device_id = %s", (session["admin_id"], device_id))
+        conn.commit()
+        return {"status": "success", "message": "Device revoked successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
 
 @app.get("/api/admin/users")
 async def get_all_users(authorization: str = Header(None)):

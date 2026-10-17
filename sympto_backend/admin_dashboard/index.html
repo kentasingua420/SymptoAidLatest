@@ -18,10 +18,11 @@
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=9">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
+        .swal2-container { z-index: 9999999 !important; }
         @keyframes aiSpin { to { transform: rotate(360deg); } }
         @keyframes aiPulseGlow {
             0%, 100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.4); }
@@ -61,6 +62,9 @@
                 <li id="nav-account-requests" onclick="showPage('account-requests')">
                     <a href="#"><i class="fa-solid fa-user-xmark"></i> Account Requests <span id="deleteRequestBadge" style="background:#ef4444;color:#fff;font-size:10px;padding:2px 7px;border-radius:10px;margin-left:6px;display:none;"></span></a>
                 </li>
+                <li id="nav-settings" onclick="openAdminSettingsModal()">
+                    <a href="#"><i class="fa-solid fa-gear"></i> Settings</a>
+                </li>
                 <li class="logout" onclick="logout()">
                     <a href="#"><i class="fa-solid fa-arrow-right-from-bracket"></i> Logout</a>
                 </li>
@@ -74,9 +78,10 @@
                     <i class="fa-solid fa-magnifying-glass"></i>
                     <input type="text" id="searchInput" placeholder="Search users by name or email...">
                 </div>
-                <div class="admin-profile">
-                    <div class="admin-avatar">AD</div>
-                    <span>Super Admin</span>
+                <div class="admin-profile" onclick="openAdminSettingsModal()" style="cursor: pointer;" title="Manage Admin Profile & Security">
+                    <div class="admin-avatar" id="topbarAdminAvatar">AD</div>
+                    <span id="topbarAdminName">Super Admin</span>
+                    <i class="fa-solid fa-gear" style="font-size: 13px; color: #94a3b8; margin-left: 6px;"></i>
                 </div>
             </header>
 
@@ -717,6 +722,169 @@
 
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
                         <button type="button" onclick="closeAuditModal()" style="padding:9px 20px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#475569; font-weight:600; cursor:pointer; font-size:13px;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#fff'">
+                            Close
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================== -->
+            <!-- MODAL: ADMIN SECURITY & CREDENTIALS SETTINGS   -->
+            <!-- ============================================== -->
+            <div id="adminSettingsModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.6); backdrop-filter:blur(4px); z-index:99999; align-items:center; justify-content:center;">
+                <div style="background:#ffffff; border-radius:18px; max-width:680px; width:92%; padding:28px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.25); border:1px solid #e2e8f0; position:relative; max-height:90vh; display:flex; flex-direction:column;">
+                    
+                    <!-- Modal Header -->
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid #e2e8f0;">
+                        <div style="display:flex; align-items:center; gap:12px;">
+                            <div style="width:44px; height:44px; border-radius:12px; background:#eff6ff; color:#0284c7; display:flex; align-items:center; justify-content:center; font-size:20px;">
+                                <i class="fa-solid fa-shield-halved"></i>
+                            </div>
+                            <div>
+                                <h2 style="font-size:18px; font-weight:800; color:#0f172a; margin:0;">Admin Security Settings</h2>
+                                <p style="font-size:12.5px; color:#64748b; margin:2px 0 0 0;">Manage credentials, administrative email, and authorized devices</p>
+                            </div>
+                        </div>
+                        <button onclick="closeAdminSettingsModal()" style="border:none; background:transparent; font-size:24px; line-height:1; color:#94a3b8; cursor:pointer; padding:4px 8px; border-radius:8px;" onmouseover="this.style.color='#0f172a'" onmouseout="this.style.color='#94a3b8'">&times;</button>
+                    </div>
+
+                    <!-- Tab Navigation -->
+                    <div style="display:flex; gap:8px; margin-bottom:20px; background:#f1f5f9; padding:4px; border-radius:10px;">
+                        <button type="button" class="admin-tab-btn active" id="tabBtnCredentials" onclick="switchAdminSettingsTab('credentials')" style="flex:1; padding:9px 14px; border:none; background:#ffffff; color:#0f172a; font-weight:700; font-size:13px; border-radius:8px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.08); transition:all 0.2s;">
+                            <i class="fa-solid fa-key" style="margin-right:6px; color:#0284c7;"></i> Password &amp; Email
+                        </button>
+                        <button type="button" class="admin-tab-btn" id="tabBtnDevices" onclick="switchAdminSettingsTab('devices')" style="flex:1; padding:9px 14px; border:none; background:transparent; color:#64748b; font-weight:600; font-size:13px; border-radius:8px; cursor:pointer; transition:all 0.2s;">
+                            <i class="fa-solid fa-laptop" style="margin-right:6px;"></i> Trusted Devices <span id="trustedDeviceCountBadge" style="background:#e2e8f0; color:#334155; font-size:11px; padding:2px 7px; border-radius:10px; margin-left:4px;">0/3</span>
+                        </button>
+                    </div>
+
+                    <!-- Modal Body (Scrollable) -->
+                    <div style="overflow-y:auto; flex:1; padding-right:4px;">
+
+                        <!-- TAB 1: CREDENTIALS (PASSWORD & EMAIL) -->
+                        <div id="tabContentCredentials">
+                            
+                            <!-- Current Admin Info Banner -->
+                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center;">
+                                <div>
+                                    <span style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.5px;">Current Admin Account</span>
+                                    <div style="display:flex; align-items:center; gap:8px; margin-top:3px;">
+                                        <strong id="adminSettingsUsername" style="color:#0f172a; font-size:14px;">Loading...</strong>
+                                        <span style="background:#e0f2fe; color:#0369a1; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px;">SUPERADMIN</span>
+                                    </div>
+                                </div>
+                                <div style="text-align:right;">
+                                    <span style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.5px;">Registered Email</span>
+                                    <div id="adminSettingsEmailDisplay" style="color:#0284c7; font-weight:700; font-size:13px; margin-top:3px;">Loading...</div>
+                                </div>
+                            </div>
+
+                            <!-- Section: Change Password -->
+                            <div style="border:1px solid #e2e8f0; border-radius:14px; padding:18px; margin-bottom:18px; background:#ffffff;">
+                                <h3 style="font-size:14px; font-weight:700; color:#0f172a; margin:0 0 4px 0; display:flex; align-items:center; gap:8px;">
+                                    <i class="fa-solid fa-lock" style="color:#0284c7;"></i> Change Admin Password
+                                </h3>
+                                <p style="font-size:12px; color:#64748b; margin:0 0 14px 0;">Requires verification of your current password before updating.</p>
+
+                                <form id="adminChangePasswordForm">
+                                    <div style="margin-bottom:12px;">
+                                        <label style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:5px;">CURRENT PASSWORD</label>
+                                        <div style="position:relative;">
+                                            <input type="password" id="adminCurrentPassword" required placeholder="Enter current password" style="width:100%; padding:9px 38px 9px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; box-sizing:border-box;">
+                                            <button type="button" class="toggle-pwd-btn" onclick="toggleAdminPassVisibility('adminCurrentPassword', this)" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:none; color:#64748b; cursor:pointer; padding:6px; font-size:14px; display:flex; align-items:center; justify-content:center;" title="Show/Hide Password">
+                                                <i class="fa-regular fa-eye"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:14px;">
+                                        <div>
+                                            <label style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:5px;">NEW PASSWORD</label>
+                                            <div style="position:relative;">
+                                                <input type="password" id="adminNewPassword" required minlength="6" placeholder="Enter new password" style="width:100%; padding:9px 38px 9px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; box-sizing:border-box;">
+                                                <button type="button" class="toggle-pwd-btn" onclick="toggleAdminPassVisibility('adminNewPassword', this)" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:none; color:#64748b; cursor:pointer; padding:6px; font-size:14px; display:flex; align-items:center; justify-content:center;" title="Show/Hide Password">
+                                                    <i class="fa-regular fa-eye"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:5px;">CONFIRM NEW PASSWORD</label>
+                                            <div style="position:relative;">
+                                                <input type="password" id="adminConfirmNewPassword" required minlength="6" placeholder="Re-type new password" style="width:100%; padding:9px 38px 9px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; box-sizing:border-box;">
+                                                <button type="button" class="toggle-pwd-btn" onclick="toggleAdminPassVisibility('adminConfirmNewPassword', this)" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:none; color:#64748b; cursor:pointer; padding:6px; font-size:14px; display:flex; align-items:center; justify-content:center;" title="Show/Hide Password">
+                                                    <i class="fa-regular fa-eye"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button type="submit" id="btnAdminChangePassword" class="btn-primary" style="padding:9px 16px; font-size:13px;">
+                                        <i class="fa-solid fa-check"></i> Update Password
+                                    </button>
+                                </form>
+                            </div>
+
+                            <!-- Section: Change Email Address -->
+                            <div style="border:1px solid #e2e8f0; border-radius:14px; padding:18px; background:#ffffff;">
+                                <h3 style="font-size:14px; font-weight:700; color:#0f172a; margin:0 0 4px 0; display:flex; align-items:center; gap:8px;">
+                                    <i class="fa-solid fa-envelope" style="color:#0284c7;"></i> Change Administrator Email
+                                </h3>
+                                <p style="font-size:12px; color:#64748b; margin:0 0 14px 0;">A 6-digit verification code will be sent to the new email address to confirm ownership.</p>
+
+                                <!-- Step 1: Request Email Change -->
+                                <div id="emailChangeStep1">
+                                    <div style="margin-bottom:12px;">
+                                        <label style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:5px;">NEW EMAIL ADDRESS</label>
+                                        <input type="email" id="adminNewEmailInput" placeholder="newadmin@example.com" style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;">
+                                    </div>
+                                    <button type="button" id="btnRequestEmailChange" onclick="requestAdminEmailChange()" class="btn-primary" style="padding:9px 16px; font-size:13px;">
+                                        <span>Send Verification Code</span> <i class="fa-solid fa-arrow-right"></i>
+                                    </button>
+                                </div>
+
+                                <!-- Step 2: Verify Code (Hidden by default) -->
+                                <div id="emailChangeStep2" style="display:none; background:#f0f9ff; border:1px dashed #38bdf8; border-radius:10px; padding:14px; margin-top:8px;">
+                                    <p style="font-size:12px; color:#0369a1; margin:0 0 10px 0;">
+                                        <i class="fa-solid fa-circle-info"></i> Code sent to <strong id="pendingNewEmailDisplay"></strong>. Enter the 6-digit code below:
+                                    </p>
+                                    <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+                                        <input type="text" id="adminEmailChangeOtp" maxlength="6" placeholder="123456" style="width:160px; padding:9px 12px; border:1px solid #38bdf8; border-radius:8px; font-size:16px; font-weight:800; letter-spacing:4px; text-align:center; font-family:monospace;">
+                                        <button type="button" id="btnVerifyEmailChange" onclick="verifyAdminEmailChange()" class="btn-primary" style="background:#0284c7; padding:9px 16px; font-size:13px;">
+                                            Confirm Email Update
+                                        </button>
+                                        <button type="button" onclick="cancelEmailChangeStep()" style="border:none; background:transparent; color:#64748b; font-size:12px; cursor:pointer; text-decoration:underline;">
+                                            Cancel
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- TAB 2: TRUSTED DEVICES -->
+                        <div id="tabContentDevices" style="display:none;">
+                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:16px;">
+                                <div style="display:flex; align-items:flex-start; gap:10px;">
+                                    <i class="fa-solid fa-shield-check" style="color:#16a34a; font-size:18px; margin-top:2px;"></i>
+                                    <div>
+                                        <h4 style="font-size:13px; font-weight:700; color:#0f172a; margin:0 0 2px 0;">Authorized Trusted Devices (Maximum 3)</h4>
+                                        <p style="font-size:12px; color:#64748b; margin:0; line-height:1.4;">
+                                            A maximum of 3 authorized browsers are remembered for this administrator account. Authorizing a 4th device automatically rotates out the oldest inactive device. Revoking a device forces it to verify via 6-digit email OTP upon its next login.
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Device List Container -->
+                            <div id="adminTrustedDevicesList" style="display:flex; flex-direction:column; gap:10px;">
+                                <div style="text-align:center; padding:24px; color:#94a3b8; font-size:13px;">
+                                    <i class="fa-solid fa-spinner fa-spin"></i> Loading authorized devices...
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- Modal Footer -->
+                    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0;">
+                        <button type="button" onclick="closeAdminSettingsModal()" style="padding:9px 20px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#475569; font-weight:600; cursor:pointer; font-size:13px;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#fff'">
                             Close
                         </button>
                     </div>

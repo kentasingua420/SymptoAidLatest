@@ -2259,3 +2259,422 @@ async function logout() {
     localStorage.removeItem('sympto_admin_user');
     window.location.href = '/admin/login.html';
 }
+
+// =============================================
+// ADMIN SECURITY & PROFILE SETTINGS MODAL
+// =============================================
+
+function openAdminSettingsModal() {
+    const modal = document.getElementById('adminSettingsModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    switchAdminSettingsTab('credentials');
+    loadAdminProfile();
+    loadAdminTrustedDevices();
+}
+
+function closeAdminSettingsModal() {
+    const modal = document.getElementById('adminSettingsModal');
+    if (modal) modal.style.display = 'none';
+    cancelEmailChangeStep();
+    const pwForm = document.getElementById('adminChangePasswordForm');
+    if (pwForm) {
+        pwForm.reset();
+        resetAdminPasswordToggles();
+    }
+}
+
+function resetAdminPasswordToggles() {
+    ['adminCurrentPassword', 'adminNewPassword', 'adminConfirmNewPassword'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.type = 'password';
+    });
+    document.querySelectorAll('#adminChangePasswordForm .toggle-pwd-btn i').forEach(icon => {
+        icon.classList.remove('fa-eye-slash');
+        icon.classList.add('fa-eye');
+    });
+    document.querySelectorAll('#adminChangePasswordForm .toggle-pwd-btn').forEach(btn => {
+        btn.style.color = '#64748b';
+    });
+}
+
+function toggleAdminPassVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isPassword = input.type === 'password';
+    input.type = isPassword ? 'text' : 'password';
+    const icon = btn.querySelector('i');
+    if (icon) {
+        if (isPassword) {
+            icon.classList.remove('fa-eye');
+            icon.classList.add('fa-eye-slash');
+            btn.style.color = '#0284c7';
+        } else {
+            icon.classList.remove('fa-eye-slash');
+            icon.classList.add('fa-eye');
+            btn.style.color = '#64748b';
+        }
+    }
+}
+
+function switchAdminSettingsTab(tab) {
+    const btnCreds = document.getElementById('tabBtnCredentials');
+    const btnDevs = document.getElementById('tabBtnDevices');
+    const contentCreds = document.getElementById('tabContentCredentials');
+    const contentDevs = document.getElementById('tabContentDevices');
+
+    if (tab === 'credentials') {
+        if (btnCreds) {
+            btnCreds.classList.add('active');
+            btnCreds.style.background = '#ffffff';
+            btnCreds.style.color = '#0f172a';
+            btnCreds.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)';
+            btnCreds.style.fontWeight = '700';
+        }
+        if (btnDevs) {
+            btnDevs.classList.remove('active');
+            btnDevs.style.background = 'transparent';
+            btnDevs.style.color = '#64748b';
+            btnDevs.style.boxShadow = 'none';
+            btnDevs.style.fontWeight = '600';
+        }
+        if (contentCreds) contentCreds.style.display = 'block';
+        if (contentDevs) contentDevs.style.display = 'none';
+    } else {
+        if (btnDevs) {
+            btnDevs.classList.add('active');
+            btnDevs.style.background = '#ffffff';
+            btnDevs.style.color = '#0f172a';
+            btnDevs.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)';
+            btnDevs.style.fontWeight = '700';
+        }
+        if (btnCreds) {
+            btnCreds.classList.remove('active');
+            btnCreds.style.background = 'transparent';
+            btnCreds.style.color = '#64748b';
+            btnCreds.style.boxShadow = 'none';
+            btnCreds.style.fontWeight = '600';
+        }
+        if (contentCreds) contentCreds.style.display = 'none';
+        if (contentDevs) contentDevs.style.display = 'block';
+        loadAdminTrustedDevices();
+    }
+}
+
+async function loadAdminProfile() {
+    try {
+        const res = await fetch('/api/admin/profile', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json();
+        if (res.ok && data.admin) {
+            const usernameEl = document.getElementById('adminSettingsUsername');
+            const emailEl = document.getElementById('adminSettingsEmailDisplay');
+            const topbarName = document.getElementById('topbarAdminName');
+            const topbarAvatar = document.getElementById('topbarAdminAvatar');
+
+            if (usernameEl) usernameEl.innerText = data.admin.username || 'Admin';
+            if (emailEl) emailEl.innerText = data.admin.email || '—';
+            if (topbarName) topbarName.innerText = data.admin.username || 'Super Admin';
+            if (topbarAvatar && data.admin.username) {
+                topbarAvatar.innerText = data.admin.username.substring(0, 2).toUpperCase();
+            }
+        }
+    } catch (e) {
+        console.warn('Failed to load admin profile:', e);
+    }
+}
+
+// 1. Password Change Form Submission
+document.addEventListener('DOMContentLoaded', () => {
+    const pwForm = document.getElementById('adminChangePasswordForm');
+    if (pwForm) {
+        pwForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const currentPassword = document.getElementById('adminCurrentPassword').value;
+            const newPassword = document.getElementById('adminNewPassword').value;
+            const confirmPassword = document.getElementById('adminConfirmNewPassword').value;
+
+            if (newPassword.length < 6) {
+                Swal.fire('Weak Password', 'New password must be at least 6 characters.', 'warning');
+                return;
+            }
+
+            if (newPassword !== confirmPassword) {
+                Swal.fire('Password Mismatch', 'New password and confirmation do not match.', 'warning');
+                return;
+            }
+
+            const btn = document.getElementById('btnAdminChangePassword');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Updating Password...';
+
+            try {
+                const res = await fetch('/api/admin/profile/change-password', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${getToken()}`
+                    },
+                    body: JSON.stringify({
+                        current_password: currentPassword,
+                        new_password: newPassword
+                    })
+                });
+
+                if (res.status === 401) { logout(); return; }
+                const data = await res.json();
+
+                if (res.ok) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Password Updated!',
+                        text: 'Your administrator password has been updated securely.',
+                        confirmButtonColor: '#0052CC'
+                    });
+                    pwForm.reset();
+                    resetAdminPasswordToggles();
+                } else {
+                    Swal.fire('Error', data.detail || 'Failed to update password.', 'error');
+                }
+            } catch (err) {
+                Swal.fire('Error', 'Unable to reach backend.', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa-solid fa-check"></i> Update Password';
+            }
+        });
+    }
+});
+
+// 2. Email Change Handlers
+let pendingAdminNewEmail = '';
+
+async function requestAdminEmailChange() {
+    const input = document.getElementById('adminNewEmailInput');
+    const newEmail = input ? input.value.trim().toLowerCase() : '';
+
+    if (!newEmail || !newEmail.includes('@') || !newEmail.includes('.')) {
+        Swal.fire('Invalid Email', 'Please enter a valid email address.', 'warning');
+        return;
+    }
+
+    const btn = document.getElementById('btnRequestEmailChange');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending Code...';
+
+    try {
+        const res = await fetch('/api/admin/profile/request-email-change', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${getToken()}`
+            },
+            body: JSON.stringify({ new_email: newEmail })
+        });
+
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json();
+
+        if (res.ok) {
+            pendingAdminNewEmail = newEmail;
+            const displayEl = document.getElementById('pendingNewEmailDisplay');
+            if (displayEl) displayEl.innerText = newEmail;
+
+            document.getElementById('emailChangeStep1').style.display = 'none';
+            document.getElementById('emailChangeStep2').style.display = 'block';
+            const otpInput = document.getElementById('adminEmailChangeOtp');
+            if (otpInput) {
+                otpInput.value = '';
+                otpInput.focus();
+            }
+
+            Swal.fire({
+                icon: 'info',
+                title: 'Verification Code Sent',
+                text: `A 6-digit verification code has been dispatched to ${newEmail}.`,
+                confirmButtonColor: '#0052CC'
+            });
+        } else {
+            Swal.fire('Request Failed', data.detail || 'Could not send verification code.', 'error');
+        }
+    } catch (e) {
+        Swal.fire('Error', 'Unable to reach backend.', 'error');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Send Verification Code</span> <i class="fa-solid fa-arrow-right"></i>';
+    }
+}
+
+async function verifyAdminEmailChange() {
+    const otpInput = document.getElementById('adminEmailChangeOtp');
+    const code = otpInput ? otpInput.value.trim() : '';
+
+    if (code.length !== 6) {
+        Swal.fire('Incomplete Code', 'Please enter the complete 6-digit verification code.', 'warning');
+        return;
+    }
+
+    const btn = document.getElementById('btnVerifyEmailChange');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Verifying...';
+
+    try {
+        const res = await fetch('/api/admin/profile/verify-email-change', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${getToken()}`
+            },
+            body: JSON.stringify({
+                new_email: pendingAdminNewEmail,
+                code: code
+            })
+        });
+
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json();
+
+        if (res.ok) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Email Updated!',
+                text: `Administrator email has been changed to ${data.email}.`,
+                confirmButtonColor: '#0052CC'
+            });
+
+            // Update UI with new email
+            const emailEl = document.getElementById('adminSettingsEmailDisplay');
+            if (emailEl) emailEl.innerText = data.email;
+
+            cancelEmailChangeStep();
+        } else {
+            Swal.fire('Verification Failed', data.detail || 'Invalid verification code.', 'error');
+        }
+    } catch (e) {
+        Swal.fire('Error', 'Unable to reach backend.', 'error');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = 'Confirm Email Update';
+    }
+}
+
+function cancelEmailChangeStep() {
+    pendingAdminNewEmail = '';
+    const step1 = document.getElementById('emailChangeStep1');
+    const step2 = document.getElementById('emailChangeStep2');
+    const input = document.getElementById('adminNewEmailInput');
+    const otpInput = document.getElementById('adminEmailChangeOtp');
+
+    if (step1) step1.style.display = 'block';
+    if (step2) step2.style.display = 'none';
+    if (input) input.value = '';
+    if (otpInput) otpInput.value = '';
+}
+
+// 3. Trusted Devices Handlers
+async function loadAdminTrustedDevices() {
+    const listEl = document.getElementById('adminTrustedDevicesList');
+    const badgeEl = document.getElementById('trustedDeviceCountBadge');
+    if (!listEl) return;
+
+    try {
+        const res = await fetch('/api/admin/profile/devices', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json();
+
+        if (res.ok && data.devices) {
+            const devices = data.devices;
+            if (badgeEl) badgeEl.innerText = `${devices.length}/3`;
+
+            if (devices.length === 0) {
+                listEl.innerHTML = `
+                    <div style="text-align:center; padding:32px 16px; color:#94a3b8; font-size:13px; background:#f8fafc; border-radius:12px; border:1px dashed #cbd5e1;">
+                        <i class="fa-solid fa-laptop" style="font-size:28px; margin-bottom:8px; display:block; opacity:0.4;"></i>
+                        No trusted devices registered yet. Devices are remembered automatically when you log in with a verification code.
+                    </div>
+                `;
+                return;
+            }
+
+            const currentDevId = localStorage.getItem('sympto_admin_device_id') || '';
+
+            listEl.innerHTML = devices.map(d => {
+                const isCurrent = (d.device_id === currentDevId);
+                const lastLoginStr = d.last_login ? new Date(d.last_login).toLocaleString() : 'Just now';
+                const createdStr = d.created_at ? new Date(d.created_at).toLocaleDateString() : '—';
+                const isMobile = (d.device_name || '').toLowerCase().includes('android') || (d.device_name || '').toLowerCase().includes('ios');
+                const iconClass = isMobile ? 'fa-mobile-screen' : 'fa-laptop';
+
+                return `
+                    <div style="background:#ffffff; border:1px solid ${isCurrent ? '#93c5fd' : '#e2e8f0'}; border-radius:12px; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; box-shadow:0 1px 3px rgba(0,0,0,0.04);">
+                        <div style="display:flex; align-items:center; gap:14px;">
+                            <div style="width:40px; height:40px; border-radius:10px; background:${isCurrent ? '#eff6ff' : '#f1f5f9'}; color:${isCurrent ? '#0284c7' : '#64748b'}; display:flex; align-items:center; justify-content:center; font-size:18px;">
+                                <i class="fa-solid ${iconClass}"></i>
+                            </div>
+                            <div>
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <strong style="color:#0f172a; font-size:13.5px;">${escapeActivityHtml(d.device_name || 'Web Browser')}</strong>
+                                    ${isCurrent ? '<span style="background:#dbeafe; color:#1d4ed8; font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:10px;">THIS DEVICE</span>' : ''}
+                                </div>
+                                <div style="font-size:11.5px; color:#64748b; margin-top:2px;">
+                                    <span>Last Active: ${lastLoginStr}</span> &bull; <span>Authorized: ${createdStr}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div>
+                            <button type="button" onclick="revokeAdminDevice('${d.device_id}', '${escapeActivityHtml(d.device_name || 'Device')}')" style="padding:6px 12px; border:1px solid #fecaca; background:#fff5f5; color:#dc2626; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px; transition:all 0.15s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fff5f5'">
+                                <i class="fa-solid fa-trash-can"></i> Revoke
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (e) {
+        listEl.innerHTML = `<div style="text-align:center; padding:16px; color:#dc2626; font-size:12px;">Failed to load devices: ${e.message}</div>`;
+    }
+}
+
+async function revokeAdminDevice(deviceId, deviceName) {
+    const result = await Swal.fire({
+        title: `Revoke ${deviceName}?`,
+        html: `This device will no longer be trusted.<br><br>The next time someone logs in from this browser, a <b>6-digit verification code</b> will be sent to your admin email.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        confirmButtonText: 'Yes, Revoke Device',
+        cancelButtonText: 'Cancel'
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+        const res = await fetch(`/api/admin/profile/devices/${encodeURIComponent(deviceId)}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json();
+
+        if (res.ok) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Device Revoked',
+                text: `${deviceName} was removed from your trusted devices.`,
+                timer: 1800,
+                showConfirmButton: false
+            });
+            loadAdminTrustedDevices();
+        } else {
+            Swal.fire('Error', data.detail || 'Could not revoke device.', 'error');
+        }
+    } catch (e) {
+        Swal.fire('Error', 'Unable to reach backend.', 'error');
+    }
+}

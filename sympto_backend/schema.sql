@@ -130,6 +130,18 @@ CREATE TABLE admins (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+-- TABLE: admin_trusted_devices (Admin Device-Based 2FA)
+CREATE TABLE admin_trusted_devices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    admin_id INT NOT NULL,
+    device_id VARCHAR(255) NOT NULL,
+    device_name VARCHAR(255) NULL DEFAULT 'Web Browser',
+    last_login DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_admin_device (admin_id, device_id),
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
+);
+
 -- TABLE: ai_token_usage (AI Token & Request Quota Tracking)
 CREATE TABLE ai_token_usage (
     id INT AUTO_INCREMENT PRIMARY KEY,
