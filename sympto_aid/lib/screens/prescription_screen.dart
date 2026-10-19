@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class PrescriptionScreen extends StatefulWidget {
   const PrescriptionScreen({super.key});
@@ -242,14 +243,18 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                             if (res.statusCode == 200 && mounted) {
                               Navigator.pop(context);
                               _fetchPrescriptions();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Prescription saved!'), backgroundColor: Color(0xFF00875A)),
+                              AppToast.showSuccess(
+                                context,
+                                title: 'Prescription Saved',
+                                message: 'Prescription saved successfully!',
                               );
                             }
                           } catch (e) {
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Failed to save: $e')),
+                              AppToast.showError(
+                                context,
+                                title: 'Save Failed',
+                                message: 'Failed to save: $e',
                               );
                             }
                           } finally {
@@ -308,11 +313,19 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
       final res = await http.delete(Uri.parse('$backendUrl/api/prescriptions/$prescriptionId'));
       if (res.statusCode == 200 && mounted) {
         _fetchPrescriptions();
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Prescription deleted.')));
+        AppToast.showInfo(
+          context,
+          title: 'Prescription Removed',
+          message: 'Prescription deleted from records.',
+        );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to delete: $e')));
+        AppToast.showError(
+          context,
+          title: 'Delete Failed',
+          message: 'Failed to delete: $e',
+        );
       }
     }
   }
@@ -526,13 +539,19 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                             if (res.statusCode == 200 && mounted) {
                               Navigator.pop(context);
                               _fetchPrescriptions();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Prescription updated!'), backgroundColor: Color(0xFF00875A)),
+                              AppToast.showSuccess(
+                                context,
+                                title: 'Prescription Updated',
+                                message: 'Prescription updated successfully!',
                               );
                             }
                           } catch (e) {
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to update: $e')));
+                              AppToast.showError(
+                                context,
+                                title: 'Update Failed',
+                                message: 'Failed to update: $e',
+                              );
                             }
                           } finally {
                             setStateDialog(() => isSaving = false);

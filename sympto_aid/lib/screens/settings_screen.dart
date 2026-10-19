@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../constants.dart';
 import '../services/app_update_service.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 import 'login_screen.dart';
 import 'pin_screen.dart';
 import 'onboarding_screen.dart';
@@ -401,14 +402,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               if (!mounted) return;
                               passwordChanged = true;
                               Navigator.pop(context);
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Password changed successfully!',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  backgroundColor: Color(0xFF00875A),
-                                ),
+                              AppToast.showSuccess(
+                                this.context,
+                                title: 'Password Changed',
+                                message: 'Password changed successfully!',
                               );
                             } else {
                               setStateDialog(
@@ -586,13 +583,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                 );
                             if (mounted && pinChanged == true) {
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Your PIN has been changed successfully.',
-                                  ),
-                                  backgroundColor: Color(0xFF0052CC),
-                                ),
+                              AppToast.showSuccess(
+                                this.context,
+                                title: 'PIN Updated',
+                                message: 'Your PIN has been changed successfully.',
                               );
                             }
                           } catch (_) {
@@ -879,8 +873,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             }),
                           );
                         } else if (step == 2) {
+                          final allowedDomains = [
+                            'gmail.com',
+                            'yahoo.com',
+                            'outlook.com',
+                            'hotmail.com',
+                            'icloud.com',
+                          ];
+                          final atParts = newEmail.toLowerCase().split('@');
+                          if (atParts.length != 2 || atParts[0].isEmpty || !allowedDomains.contains(atParts[1])) {
+                            setStateDialog(() {
+                              isLoading = false;
+                              message = 'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.';
+                            });
+                            return;
+                          }
                           response = await http.post(
-                            Uri.parse('$backendUrl/api/send-verification-code'),
+                            Uri.parse('$backendUrl/api/send-verification-code?check_existing=true'),
                             headers: {'Content-Type': 'application/json'},
                             body: jsonEncode({'email': newEmail}),
                           );
@@ -914,13 +923,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         }
                         Navigator.pop(dialogContext);
                         if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Email address changed successfully.',
-                              ),
-                              backgroundColor: Color(0xFF0052CC),
-                            ),
+                          AppToast.showSuccess(
+                            this.context,
+                            title: 'Email Updated',
+                            message: 'Email address changed successfully.',
                           );
                         }
                       } catch (_) {
@@ -1062,14 +1068,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             if (response.statusCode == 200) {
                               if (!mounted) return;
                               Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'PIN removed successfully!',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  backgroundColor: Colors.red,
-                                ),
+                              AppToast.showSuccess(
+                                context,
+                                title: 'Security Updated',
+                                message: 'PIN removed successfully.',
                               );
                             } else {
                               final errorData = jsonDecode(response.body);
@@ -1267,30 +1269,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Navigator.pop(context);
 
                             if (response.statusCode == 200) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Issue reported successfully! Thank you.',
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
+                              AppToast.showSuccess(
+                                context,
+                                title: 'Report Submitted',
+                                message: 'Issue reported successfully! Thank you.',
                               );
                             } else {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Failed to report issue.'),
-                                  backgroundColor: Colors.red,
-                                ),
+                              AppToast.showError(
+                                context,
+                                title: 'Submission Failed',
+                                message: 'Failed to report issue. Please try again.',
                               );
                             }
                           } catch (e) {
                             if (!mounted) return;
                             Navigator.pop(context);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Cannot connect to server.'),
-                                backgroundColor: Colors.red,
-                              ),
+                            AppToast.showError(
+                              context,
+                              title: 'Connection Error',
+                              message: 'Cannot connect to server.',
                             );
                           }
                         },
@@ -1494,23 +1491,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               } else {
                                 if (!mounted) return;
                                 Navigator.of(context).pop();
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Failed to schedule deletion.',
-                                    ),
-                                    backgroundColor: Colors.red,
-                                  ),
+                                AppToast.showError(
+                                  this.context,
+                                  title: 'Deletion Failed',
+                                  message: 'Failed to schedule deletion.',
                                 );
                               }
                             } catch (e) {
                               if (!mounted) return;
                               Navigator.of(context).pop();
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Cannot connect to server.'),
-                                  backgroundColor: Colors.red,
-                                ),
+                              AppToast.showError(
+                                this.context,
+                                title: 'Connection Error',
+                                message: 'Cannot connect to server.',
                               );
                             }
                           },

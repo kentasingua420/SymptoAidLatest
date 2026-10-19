@@ -10,6 +10,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/offline_symptom_service.dart';
 import '../services/notification_service.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -155,11 +156,10 @@ class _ChatScreenState extends State<ChatScreen> {
       await _initSpeech();
       if (!_speechEnabled) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Microphone permission or speech recognition is not available.'),
-              backgroundColor: Color(0xFFDC2626),
-            ),
+          AppToast.showError(
+            context,
+            title: 'Microphone Error',
+            message: 'Microphone permission or speech recognition is not available.',
           );
         }
         return;
@@ -400,18 +400,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (queue.isEmpty) return;
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Row(
-            children: [
-              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
-              SizedBox(width: 12),
-              Text('Syncing offline chats...'),
-            ],
-          ),
-          backgroundColor: Color(0xFF0052CC),
-          duration: Duration(seconds: 3),
-        ),
+      AppToast.showInfo(
+        context,
+        title: 'Syncing',
+        message: 'Syncing offline consultations...',
       );
     }
 
@@ -432,11 +424,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (synced == queue.length) {
       await OfflineSymptomService.clearQueue();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$synced offline chat(s) synced to your history!'),
-            backgroundColor: const Color(0xFF00875A),
-          ),
+        AppToast.showSuccess(
+          context,
+          title: 'Consultations Synced',
+          message: '$synced offline chat(s) synced to your history!',
         );
       }
     }
@@ -554,11 +545,10 @@ class _ChatScreenState extends State<ChatScreen> {
     await prefs.remove('chat_history_$userId'); 
     _resetChat();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Chat screen cleared. Health Track & history preserved.'),
-        backgroundColor: Color(0xFF0052CC),
-      ),
+    AppToast.showInfo(
+      context,
+      title: 'Chat Cleared',
+      message: 'Chat screen cleared. Health Track & history preserved.',
     );
   }
 
@@ -593,17 +583,18 @@ class _ChatScreenState extends State<ChatScreen> {
         _resetChat();
 
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('All consultation records and Health Track data permanently erased.'),
-            backgroundColor: Color(0xFFDC2626),
-          ),
+        AppToast.showSuccess(
+          context,
+          title: 'Records Erased',
+          message: 'All consultation records and Health Track data permanently erased.',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete records: $e')),
+        AppToast.showError(
+          context,
+          title: 'Action Failed',
+          message: 'Failed to delete records: $e',
         );
       }
     }
@@ -1058,61 +1049,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showDailyLimitSnackBar() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        elevation: 8,
-        backgroundColor: const Color(0xFF18181B), // Dark zinc matching gauge
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: Color(0xFF27272A), width: 1.2),
-        ),
-        duration: const Duration(seconds: 4),
-        content: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEF4444).withOpacity(0.18),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.lock_clock_rounded,
-                color: Color(0xFFEF4444),
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "Daily Limit Reached ($_dailyLimit/$_dailyLimit)",
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    "Quota resets at 12:00 AM • Offline library still active",
-                    style: TextStyle(
-                      color: Colors.grey.shade400,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+    AppToast.show(
+      context,
+      title: "Daily Limit Reached ($_dailyLimit/$_dailyLimit)",
+      message: "Quota resets at 12:00 AM • Offline library still active",
+      accentColor: const Color(0xFFEF4444),
+      icon: Icons.lock_clock_rounded,
+      duration: const Duration(seconds: 4),
     );
   }
 
@@ -2134,12 +2077,10 @@ class _ChatScreenState extends State<ChatScreen> {
                         if (answers.isNotEmpty) {
                           _handleSubmitted(answers.join("\n"), isAnswering: true);
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text("Please answer the questions before submitting."),
-                              duration: Duration(seconds: 2),
-                              behavior: SnackBarBehavior.floating,
-                            ),
+                          AppToast.showWarning(
+                            context,
+                            title: 'Notice',
+                            message: 'Please answer the questions before submitting.',
                           );
                         }
                       },
@@ -2241,12 +2182,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   Clipboard.setData(ClipboardData(text: message.text));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Message copied to clipboard'),
-                      duration: Duration(seconds: 2),
-                      behavior: SnackBarBehavior.floating,
-                    ),
+                  AppToast.showSuccess(
+                    context,
+                    title: 'Copied',
+                    message: 'Message copied to clipboard',
                   );
                 },
               ),

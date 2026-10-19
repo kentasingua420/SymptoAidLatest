@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 import 'onboarding_screen.dart';
@@ -211,11 +212,11 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
           await _setPin();
         } else {
           _triggerShake();
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('PINs do not match. Try again.'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ));
+          AppToast.showError(
+            context,
+            title: 'PIN Mismatch',
+            message: 'PINs do not match. Try again.',
+          );
           setState(() {
             _pin = '';
             _confirmPin = '';
@@ -508,11 +509,11 @@ Version: 1.0''';
     if (wasReset == true && mounted) {
       await _completePinAuthentication();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Your PIN was reset successfully.'),
-        backgroundColor: Color(0xFF0052CC),
-        behavior: SnackBarBehavior.floating,
-      ));
+      AppToast.showSuccess(
+        context,
+        title: 'PIN Reset',
+        message: 'Your PIN was reset successfully.',
+      );
       await _proceedAfterAuth();
     }
   }
@@ -559,11 +560,11 @@ Version: 1.0''';
                 return resendSeconds > 0;
               });
               if (resend && mounted) {
-                ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
-                  content: Text('A new verification code was sent.'),
-                  backgroundColor: Color(0xFF0052CC),
-                  behavior: SnackBarBehavior.floating,
-                ));
+                AppToast.showSuccess(
+                  this.context,
+                  title: 'Code Sent',
+                  message: 'A new verification code was sent.',
+                );
               }
             } catch (_) {
               if (dialogContext.mounted) {
@@ -607,11 +608,11 @@ Version: 1.0''';
               }
               Navigator.of(dialogContext).pop();
               if (!mounted) return;
-              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
-                content: Text('Your PIN was reset successfully.'),
-                backgroundColor: Color(0xFF0052CC),
-                behavior: SnackBarBehavior.floating,
-              ));
+              AppToast.showSuccess(
+                this.context,
+                title: 'PIN Reset',
+                message: 'Your PIN was reset successfully.',
+              );
               await _proceedAfterAuth();
             } catch (_) {
               if (dialogContext.mounted) {
@@ -755,11 +756,11 @@ Version: 1.0''';
         setState(() => _pin = '');
         _startLockoutCountdown(lockoutSecs);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(data['detail'] ?? 'Too many attempts. Locked out for ${lockoutSecs ~/ 60} minutes.'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ));
+          AppToast.showError(
+            context,
+            title: 'Account Locked',
+            message: data['detail'] ?? 'Too many attempts. Locked out for ${lockoutSecs ~/ 60} minutes.',
+          );
         }
       } else {
         _wrongAttempts++;
@@ -781,20 +782,20 @@ Version: 1.0''';
           await prefs.setInt('${keyPrefix}_failed_attempts', 0);
           _startLockoutCountdown(lockoutSecs);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('Too many failed attempts. Locked out for ${lockoutSecs ~/ 60} minutes.'),
-              backgroundColor: Colors.red,
-              behavior: SnackBarBehavior.floating,
-            ));
+            AppToast.showError(
+              context,
+              title: 'Account Locked',
+              message: 'Too many failed attempts. Locked out for ${lockoutSecs ~/ 60} minutes.',
+            );
           }
         } else {
           final attemptsLeft = 3 - _wrongAttempts;
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('Incorrect PIN. $attemptsLeft attempt(s) left before lockout.'),
-              backgroundColor: attemptsLeft == 1 ? Colors.orange : Colors.red,
-              behavior: SnackBarBehavior.floating,
-            ));
+            AppToast.showWarning(
+              context,
+              title: 'Incorrect PIN',
+              message: 'Incorrect PIN. $attemptsLeft attempt(s) left before lockout.',
+            );
           }
         }
       }
@@ -1117,11 +1118,11 @@ class _ForgotPinRecoveryScreenState extends State<ForgotPinRecoveryScreen> {
       setState(() => _codeSent = true);
       _startCooldown();
       if (resend) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('A new verification code was sent.'),
-          backgroundColor: Color(0xFF0052CC),
-          behavior: SnackBarBehavior.floating,
-        ));
+        AppToast.showSuccess(
+          context,
+          title: 'Code Sent',
+          message: 'A new verification code was sent.',
+        );
       }
     } catch (_) {
       if (mounted) setState(() => _errorMessage = 'Could not send the code. Please try again.');

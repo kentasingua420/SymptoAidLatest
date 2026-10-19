@@ -82,14 +82,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 36
-APP_LATEST_VERSION_NAME = "1.3.5"
+APP_LATEST_VERSION_CODE = 37
+APP_LATEST_VERSION_NAME = "1.3.6"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Maternal Health & Pregnancy Safety: Personalized intake for pregnancy & breastfeeding with strict NSAID/decongestant restrictions and professional UI.\n"
-    "• Pediatric vs. Adult Dosing: Tailors OTC recommendations based on age (pediatric drops & syrups for <12 yrs vs. adult formulations for 12+ yrs).\n"
-    "• Enhanced Clinical Clarifying Intake: Comprehensive 4-question intake covering temperature, accompanying symptoms, daily triggers, and discomfort sliders.\n"
-    "• Admin Offline Library: Support for dedicated adult and pediatric OTC medication guidance across offline symptoms."
+    "• Modern Floating Notification System: Upgraded all system alerts, validations, and feedback popups to sleek, floating dark cards with themed icon badges.\n"
+    "• Trusted Email Registration: Registration is now secured strictly to major trusted providers (Gmail, Yahoo, Outlook, Hotmail, iCloud) with instant one-tap domain chips.\n"
+    "• Enhanced Input Experience: Integrated clear guidance and dynamic feedback across registration, profile, and settings screens."
 )
 
 @app.get("/api/app-version")
@@ -1066,10 +1065,35 @@ async def deliver_email(to_email: str, subject: str, html_body: str, plain_text:
     return False
 
 
+# --- ALLOWED REGISTRATION EMAIL DOMAINS ---
+ALLOWED_EMAIL_DOMAINS = {
+    "gmail.com",
+    "yahoo.com",
+    "outlook.com",
+    "hotmail.com",
+    "icloud.com"
+}
+
+def validate_allowed_email_domain(email: str, field_name: str = "Email") -> str:
+    """Validate that email belongs strictly to approved major providers."""
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a valid email address.")
+    clean = email.strip().lower()
+    parts = clean.split("@")
+    if len(parts) != 2 or not parts[0]:
+        raise HTTPException(status_code=400, detail=f"{field_name} is malformed.")
+    domain = parts[1]
+    if domain not in ALLOWED_EMAIL_DOMAINS:
+        raise HTTPException(
+            status_code=400,
+            detail="Only Gmail, Yahoo, Outlook, Hotmail, and iCloud email addresses are allowed for registration."
+        )
+    return clean
+
 # --- SECURE AUTHENTICATION ENDPOINTS ---
 @app.post("/api/check-email-availability")
 async def check_email_availability(request: EmailRequest):
-    email = request.email.strip().lower()
+    email = validate_allowed_email_domain(request.email)
     conn = None
     cursor = None
     try:
@@ -1090,8 +1114,9 @@ async def check_email_availability(request: EmailRequest):
 async def send_verification_code(request: EmailRequest, check_existing: bool = False):
     email = request.email.strip().lower()
 
-    # 1. For registration, verify email does not already exist (only when explicitly requested)
+    # 1. For registration, verify email does not already exist and belongs to allowed domains
     if check_existing:
+        email = validate_allowed_email_domain(email)
         conn = None
         cursor = None
         try:
@@ -1377,7 +1402,7 @@ async def check_email_availability(request: CheckEmailRequest):
 
 @app.post("/api/register")
 async def register(request: RegisterRequest):
-    email = request.email.strip().lower()
+    email = validate_allowed_email_domain(request.email)
     raw_pw = request.password.strip() if request.password else ""
     if not raw_pw:
         raise HTTPException(status_code=400, detail="Password cannot be empty.")
@@ -1836,7 +1861,7 @@ async def verify_current_email_for_change(request: VerifyCurrentEmailForChangeRe
 @app.post("/api/change-email")
 async def change_email(request: ChangeEmailRequest):
     """Step 3 of Change Email: verify OTP for new email and update the user's email in the DB."""
-    new_email = request.new_email.strip().lower()
+    new_email = validate_allowed_email_domain(request.new_email, "New email")
     otp_data = otp_store.get(new_email)
     if not otp_data or time.time() > otp_data["expires_at"]:
         raise HTTPException(status_code=400, detail="Verification code expired or not found. Please request a new code.")
@@ -2122,15 +2147,13 @@ async def admin_setup_request(request: AdminSetupRequest):
             raise HTTPException(status_code=403, detail="First-time setup is already complete. Registration is locked.")
         
         username = request.username.strip()
-        email = request.email.strip().lower()
+        email = validate_allowed_email_domain(request.email, "Admin email")
         password = request.password.strip()
         
         if not username or not email or not password:
             raise HTTPException(status_code=400, detail="Username, email, and password are all required.")
         if len(password) < 6:
             raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
-        if "@" not in email or "." not in email:
-            raise HTTPException(status_code=400, detail="Please enter a valid email address.")
             
         code = str(random.randint(100000, 999999))
         admin_otp_store[f"setup_{email}"] = {
@@ -2891,10 +2914,7 @@ async def admin_change_password(request: AdminChangePasswordRequest, authorizati
 async def admin_request_email_change(request: AdminRequestEmailChangeRequest, authorization: str = Header(None)):
     """Send 6-digit OTP to the new email address to verify ownership before updating."""
     session = verify_admin_token(authorization)
-    new_email = request.new_email.strip().lower()
-    
-    if not new_email or "@" not in new_email or "." not in new_email:
-        raise HTTPException(status_code=400, detail="A valid new email address is required.")
+    new_email = validate_allowed_email_domain(request.new_email, "New email")
         
     conn = None
     cursor = None

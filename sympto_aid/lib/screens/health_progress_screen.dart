@@ -11,6 +11,7 @@ import 'chat_screen.dart';
 import 'history_screen.dart';
 import '../widgets/skeleton_loader.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class HealthProgressScreen extends StatefulWidget {
   const HealthProgressScreen({super.key});
@@ -645,12 +646,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
             TextButton(
               onPressed: () {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Safe relief noted. Your $_activeTrackerDrug timer remains active!'),
-                    backgroundColor: const Color(0xFF16A34A),
-                    behavior: SnackBarBehavior.floating,
-                  ),
+                AppToast.showSuccess(
+                  context,
+                  title: 'Timer Active',
+                  message: 'Safe relief noted. Your $_activeTrackerDrug timer remains active!',
                 );
               },
               child: const Text('Keep Active Timer', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold)),
@@ -2173,12 +2172,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     final dateStr = _formatReadableDate(date);
 
     if (!hasCheck) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No symptom checks logged on $dayName, $dateStr.'),
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppToast.showInfo(
+        context,
+        title: 'No Data',
+        message: 'No symptom checks logged on $dayName, $dateStr.',
       );
       return;
     }

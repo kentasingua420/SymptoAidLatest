@@ -9,6 +9,7 @@ import '../services/app_update_service.dart';
 import '../services/saved_profiles_service.dart';
 import '../widgets/user_avatar.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 import 'register_screen.dart';
 import 'pin_screen.dart';
 
@@ -534,12 +535,20 @@ class _LoginScreenState extends State<LoginScreen> {
                               } else {
                                 final errorData = jsonDecode(verifyRes.body);
                                 if (!dialogContext.mounted) return;
-                                ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(errorData['detail'] ?? 'Invalid verification code'), backgroundColor: Colors.red));
+                                AppToast.showError(
+                                  dialogContext,
+                                  title: 'Verification Failed',
+                                  message: errorData['detail'] ?? 'Invalid verification code',
+                                );
                                 setStateDialog(() => isVerifying = false);
                               }
                             } catch (e) {
                               if (!dialogContext.mounted) return;
-                              ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Verification error.'), backgroundColor: Colors.red));
+                              AppToast.showError(
+                                dialogContext,
+                                title: 'Verification Error',
+                                message: 'Could not verify code. Please try again.',
+                              );
                               setStateDialog(() => isVerifying = false);
                             }
                           },
@@ -606,12 +615,20 @@ class _LoginScreenState extends State<LoginScreen> {
                               final data = jsonDecode(response.body);
                               if (!dialogContext.mounted) return;
                               setStateDialog(() => isResending = false);
-                              ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send code'), backgroundColor: Colors.red));
+                              AppToast.showError(
+                                dialogContext,
+                                title: 'Resend Failed',
+                                message: data['detail'] ?? 'Failed to send code',
+                              );
                             }
                           } catch (e) {
                             if (!dialogContext.mounted) return;
                             setStateDialog(() => isResending = false);
-                            ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+                            AppToast.showError(
+                              dialogContext,
+                              title: 'Connection Error',
+                              message: 'Cannot connect to server.',
+                            );
                           }
                         },
                         child: RichText(
@@ -648,7 +665,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: Colors.red));
+    AppToast.showError(context, message: message, title: 'Notice');
   }
 
   void _showForgotPasswordDialog({String? initialEmail}) {
@@ -805,10 +822,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   }
                   Navigator.pop(dialogContext);
                   if (mounted) {
-                    ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
-                      content: Text('Password reset successfully. You can now sign in.'),
-                      backgroundColor: Color(0xFF0052CC),
-                    ));
+                    AppToast.showSuccess(
+                      context,
+                      title: 'Password Reset',
+                      message: 'Password reset successfully. You can now sign in.',
+                    );
                   }
                 } catch (_) {
                   if (dialogContext.mounted) {
@@ -1241,11 +1259,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   }
                                   setSheetState(() {});
                                   if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('Removed $displayName from saved accounts.'),
-                                        duration: const Duration(seconds: 2),
-                                      ),
+                                    AppToast.showInfo(
+                                      context,
+                                      message: 'Removed $displayName from saved accounts.',
                                     );
                                   }
                                 }

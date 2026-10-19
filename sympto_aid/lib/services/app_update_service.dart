@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import '../constants.dart';
+import '../utils/app_toast.dart';
 
 class AppUpdateService {
   static bool _isChecking = false;
@@ -67,36 +68,28 @@ class AppUpdateService {
         } else {
           availableUpdateNotifier.value = null;
           if (!silent && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'You are using the latest version (v$currentAppVersionName)!',
-                ),
-                backgroundColor: const Color(0xFF0052CC),
-                behavior: SnackBarBehavior.floating,
-              ),
+            AppToast.showSuccess(
+              context,
+              title: 'Up to Date',
+              message: 'You are using the latest version (v$currentAppVersionName)!',
             );
           }
         }
       } else {
         if (!silent && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Could not check for updates. Please try again later.'),
-              backgroundColor: Colors.grey,
-              behavior: SnackBarBehavior.floating,
-            ),
+          AppToast.showWarning(
+            context,
+            title: 'Update Check',
+            message: 'Could not check for updates. Please try again later.',
           );
         }
       }
     } catch (e) {
       if (!silent && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Server unreachable. Could not check for updates.'),
-            backgroundColor: Colors.grey,
-            behavior: SnackBarBehavior.floating,
-          ),
+        AppToast.showError(
+          context,
+          title: 'Connection Error',
+          message: 'Server unreachable. Could not check for updates.',
         );
       }
     } finally {
@@ -374,24 +367,20 @@ class AppUpdateService {
 
         if (openResult.type != ResultType.done) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Could not open installer: ${openResult.message}'),
-                backgroundColor: Colors.red,
-                behavior: SnackBarBehavior.floating,
-              ),
+            AppToast.showError(
+              context,
+              title: 'Install Error',
+              message: 'Could not open installer: ${openResult.message}',
             );
           }
         }
       } catch (e) {
         if (context.mounted && !isCancelled) {
           Navigator.pop(context); // Close download dialog
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Download failed: $e'),
-              backgroundColor: Colors.red,
-              behavior: SnackBarBehavior.floating,
-            ),
+          AppToast.showError(
+            context,
+            title: 'Download Failed',
+            message: 'Download failed: $e',
           );
         }
       } finally {

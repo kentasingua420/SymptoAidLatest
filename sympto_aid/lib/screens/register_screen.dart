@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/device_service.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 import 'verification_success_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -23,13 +24,74 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _isPasswordVisible = false;
   bool _isConfirmPasswordVisible = false;
 
+  static const List<String> _allowedDomains = [
+    'gmail.com',
+    'yahoo.com',
+    'outlook.com',
+    'hotmail.com',
+    'icloud.com',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController.addListener(_onEmailChanged);
+  }
+
+  void _onEmailChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _emailController.removeListener(_onEmailChanged);
     _fullNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  bool _isAllowedEmailDomain(String email) {
+    final lower = email.trim().toLowerCase();
+    final parts = lower.split('@');
+    if (parts.length != 2 || parts[0].isEmpty) return false;
+    return _allowedDomains.contains(parts[1]);
+  }
+
+  void _applyDomain(String domain) {
+    final text = _emailController.text.trim();
+    String prefix = text;
+    if (prefix.contains('@')) {
+      prefix = prefix.split('@').first;
+    }
+    if (prefix.isEmpty) {
+      _emailController.text = '@$domain';
+    } else {
+      _emailController.text = '$prefix@$domain';
+    }
+    _emailController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _emailController.text.length),
+    );
+    setState(() {});
+  }
+
+  void _showFloatingFeedback(
+    BuildContext ctx, {
+    required String title,
+    required String message,
+    IconData icon = Icons.info_outline_rounded,
+    Color accentColor = const Color(0xFFEF4444),
+    Duration duration = const Duration(seconds: 4),
+  }) {
+    AppToast.show(
+      ctx,
+      title: title,
+      message: message,
+      icon: icon,
+      accentColor: accentColor,
+      duration: duration,
+    );
   }
 
   Future<void> _register() async {
@@ -39,22 +101,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final confirmPassword = _confirmPasswordController.text;
 
     if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please fill in all fields before registering.'), backgroundColor: Colors.red),
+      _showFloatingFeedback(
+        context,
+        title: 'Missing Information',
+        message: 'Please fill in all fields before registering.',
+        icon: Icons.edit_note_rounded,
+        accentColor: const Color(0xFFF59E0B),
       );
       return;
     }
 
     if (password != confirmPassword) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Passwords do not match. Please verify and try again.'), backgroundColor: Colors.red),
+      _showFloatingFeedback(
+        context,
+        title: 'Password Mismatch',
+        message: 'Passwords do not match. Please verify and try again.',
+        icon: Icons.lock_reset_rounded,
+        accentColor: const Color(0xFFEF4444),
       );
       return;
     }
 
     if (password.length < 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters long.'), backgroundColor: Colors.red),
+      _showFloatingFeedback(
+        context,
+        title: 'Weak Password',
+        message: 'Password must be at least 6 characters long.',
+        icon: Icons.password_rounded,
+        accentColor: const Color(0xFFF59E0B),
+      );
+      return;
+    }
+
+    if (!_isAllowedEmailDomain(email)) {
+      _showFloatingFeedback(
+        context,
+        title: 'Unsupported Email Provider',
+        message: 'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.',
+        icon: Icons.mark_email_unread_rounded,
+        accentColor: const Color(0xFFEF4444),
       );
       return;
     }
@@ -75,7 +160,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       if (response.statusCode == 200) {
         if (!mounted) return;
-        // Clear a connection error from an earlier attempt before showing success.
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         final String? fallbackCode = data['code']?.toString();
         _showOtpDialog(initialCode: fallbackCode);
@@ -84,11 +168,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _showAlreadyRegisteredDialog(_emailController.text.trim());
       } else {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send verification code'), backgroundColor: Colors.red));
+        _showFloatingFeedback(
+          context,
+          title: 'Registration Error',
+          message: data['detail'] ?? 'Failed to send verification code',
+          icon: Icons.error_outline_rounded,
+          accentColor: const Color(0xFFEF4444),
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+      _showFloatingFeedback(
+        context,
+        title: 'Connection Failed',
+        message: 'Cannot connect to server. Please check your network.',
+        icon: Icons.wifi_off_rounded,
+        accentColor: const Color(0xFFEF4444),
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -369,12 +465,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             } else {
                               final errorData = jsonDecode(verifyRes.body);
                               if (!dialogContext.mounted) return;
-                              ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(errorData['detail'] ?? 'Invalid code'), backgroundColor: Colors.red));
+                              _showFloatingFeedback(
+                                dialogContext,
+                                title: 'Invalid Code',
+                                message: errorData['detail'] ?? 'Verification code is invalid or has expired.',
+                                icon: Icons.pin_outlined,
+                                accentColor: const Color(0xFFEF4444),
+                              );
                               setStateDialog(() => isVerifying = false);
                             }
                           } catch (e) {
                             if (!dialogContext.mounted) return;
-                            ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Verification error.'), backgroundColor: Colors.red));
+                            _showFloatingFeedback(
+                              dialogContext,
+                              title: 'Verification Error',
+                              message: 'Failed to verify code. Please try again.',
+                              icon: Icons.error_outline_rounded,
+                              accentColor: const Color(0xFFEF4444),
+                            );
                             setStateDialog(() => isVerifying = false);
                           }
                         },
@@ -447,12 +555,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           } else {
                             if (!dialogContext.mounted) return;
                             setStateDialog(() => isResending = false);
-                            ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Failed to send code'), backgroundColor: Colors.red));
+                            _showFloatingFeedback(
+                              dialogContext,
+                              title: 'Resend Failed',
+                              message: data['detail'] ?? 'Failed to send verification code.',
+                              icon: Icons.error_outline_rounded,
+                              accentColor: const Color(0xFFEF4444),
+                            );
                           }
                         } catch (e) {
                           if (!dialogContext.mounted) return;
                           setStateDialog(() => isResending = false);
-                          ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+                          _showFloatingFeedback(
+                            dialogContext,
+                            title: 'Connection Failed',
+                            message: 'Cannot connect to server.',
+                            icon: Icons.wifi_off_rounded,
+                            accentColor: const Color(0xFFEF4444),
+                          );
                         }
                       },
                       child: RichText(
@@ -557,13 +677,173 @@ class _RegisterScreenState extends State<RegisterScreen> {
       } else {
         if (!mounted) return;
         Navigator.pop(context); 
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(data['detail'] ?? 'Registration failed'), backgroundColor: Colors.red));
+        _showFloatingFeedback(
+          context,
+          title: 'Registration Failed',
+          message: data['detail'] ?? 'Registration failed. Please try again.',
+          icon: Icons.error_outline_rounded,
+          accentColor: const Color(0xFFEF4444),
+        );
       }
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); 
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot connect to server.'), backgroundColor: Colors.red));
+      _showFloatingFeedback(
+        context,
+        title: 'Connection Failed',
+        message: 'Cannot connect to server. Please check your network.',
+        icon: Icons.wifi_off_rounded,
+        accentColor: const Color(0xFFEF4444),
+      );
     }
+  }
+
+  Widget? _buildEmailSuffixIcon() {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) return null;
+
+    if (_isAllowedEmailDomain(email)) {
+      return const Tooltip(
+        message: 'Valid email domain',
+        child: Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 20),
+      );
+    }
+
+    if (email.contains('@')) {
+      final parts = email.split('@');
+      if (parts.length > 1 && parts[1].isNotEmpty && (parts[1].contains('.') || parts[1].length >= 3)) {
+        return const Tooltip(
+          message: 'Unsupported provider',
+          child: Icon(Icons.error_outline_rounded, color: Color(0xFFEF4444), size: 20),
+        );
+      }
+    }
+
+    return IconButton(
+      icon: const Icon(Icons.clear_rounded, size: 18, color: Color(0xFF94A3B8)),
+      onPressed: () {
+        _emailController.clear();
+        setState(() {});
+      },
+    );
+  }
+
+  Widget _buildEmailDomainHelper() {
+    final email = _emailController.text.trim();
+    final hasAt = email.contains('@');
+    final isAllowed = _isAllowedEmailDomain(email);
+
+    if (hasAt) {
+      final parts = email.split('@');
+      if (parts.length > 1 && parts[1].isNotEmpty && !isAllowed && (parts[1].contains('.') || parts[1].length >= 3)) {
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF2F2),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFFCA5A5)),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF991B1B),
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    }
+
+    if (isAllowed) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FDF4),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF86EFAC)),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.check_circle_outline_rounded, size: 15, color: Color(0xFF16A34A)),
+            SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                'Supported email domain recognized.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF166534),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(
+            children: _allowedDomains.map((domain) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InkWell(
+                  onTap: () => _applyDomain(domain),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Text(
+                      '@$domain',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0052CC),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Icon(Icons.verified_user_outlined, size: 13, color: Color(0xFF64748B)),
+            const SizedBox(width: 5),
+            Text(
+              'Allowed: Gmail, Yahoo, Outlook, Hotmail, iCloud',
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -603,7 +883,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 15, offset: const Offset(0, 5))
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 15, offset: const Offset(0, 5))
                   ],
                 ),
                 child: Column(
@@ -613,33 +893,40 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       autofillHints: const [],
                       decoration: InputDecoration(
                         labelText: 'Full Name',
+                        prefixIcon: const Icon(Icons.person_outline_rounded, color: Color(0xFF0052CC), size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
                       ),
                       textCapitalization: TextCapitalization.words,
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     TextField(
                       controller: _emailController,
                       autofillHints: const [],
                       decoration: InputDecoration(
                         labelText: 'Email Address',
+                        hintText: 'e.g. yourname@gmail.com',
+                        prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF0052CC), size: 20),
+                        suffixIcon: _buildEmailSuffixIcon(),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
                       ),
                       keyboardType: TextInputType.emailAddress,
                     ),
-                    const SizedBox(height: 20),
+                    _buildEmailDomainHelper(),
+
+                    const SizedBox(height: 18),
                     TextField(
                       controller: _passwordController,
                       autofillHints: const [],
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline_rounded, color: Color(0xFF0052CC), size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
                         suffixIcon: IconButton(
-                          icon: Icon(_isPasswordVisible ? Icons.visibility : Icons.visibility_off),
+                          icon: Icon(_isPasswordVisible ? Icons.visibility : Icons.visibility_off, color: const Color(0xFF64748B)),
                           onPressed: () {
                             setState(() {
                               _isPasswordVisible = !_isPasswordVisible;
@@ -649,16 +936,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                       obscureText: !_isPasswordVisible,
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     TextField(
                       controller: _confirmPasswordController,
                       autofillHints: const [],
                       decoration: InputDecoration(
                         labelText: 'Confirm Password',
+                        prefixIcon: const Icon(Icons.shield_outlined, color: Color(0xFF0052CC), size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
                         suffixIcon: IconButton(
-                          icon: Icon(_isConfirmPasswordVisible ? Icons.visibility : Icons.visibility_off),
+                          icon: Icon(_isConfirmPasswordVisible ? Icons.visibility : Icons.visibility_off, color: const Color(0xFF64748B)),
                           onPressed: () {
                             setState(() {
                               _isConfirmPasswordVisible = !_isConfirmPasswordVisible;

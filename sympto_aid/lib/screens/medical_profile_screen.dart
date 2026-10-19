@@ -12,6 +12,7 @@ import 'history_screen.dart';
 import 'profile_screen.dart';
 import '../widgets/skeleton_loader.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class MedicalProfileScreen extends StatefulWidget {
   const MedicalProfileScreen({super.key});
@@ -277,7 +278,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       }
     } catch (e) {
       if (mounted && _isLoading) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
+        AppToast.showError(context, message: 'Failed to load profile.');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -290,11 +291,10 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       final parsedAge = int.tryParse(ageText);
       if (parsedAge == null || parsedAge < 1 || parsedAge > 100) {
         setState(() => _ageErrorText = 'Please enter an age between 1 and 100');
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please enter a valid age between 1 and 100 years.'),
-            backgroundColor: Colors.red,
-          ),
+        AppToast.showWarning(
+          context,
+          title: 'Invalid Age',
+          message: 'Please enter a valid age between 1 and 100 years.',
         );
         return;
       }
@@ -351,11 +351,10 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
       final parsedAge = int.tryParse(ageText);
       if (parsedAge == null || parsedAge < 1 || parsedAge > 100) {
         setState(() => _ageErrorText = 'Please enter an age between 1 and 100');
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please enter a valid age between 1 and 100 years.'),
-            backgroundColor: Colors.red,
-          ),
+        AppToast.showWarning(
+          context,
+          title: 'Invalid Age',
+          message: 'Please enter a valid age between 1 and 100 years.',
         );
         return;
       }
@@ -411,22 +410,30 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
         await prefs.setString('user_age', finalAge);
 
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Medical Profile saved securely!'),
-          backgroundColor: Color(0xFF00875A), 
-        ));
+        AppToast.showSuccess(
+          context,
+          title: 'Profile Saved',
+          message: 'Medical Profile saved securely!',
+        );
         Navigator.pop(context); 
       } else {
         final err = jsonDecode(response.body);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(err['detail'] ?? 'Failed to save profile.'),
-            backgroundColor: Colors.red,
-          ));
+          AppToast.showError(
+            context,
+            title: 'Save Failed',
+            message: err['detail'] ?? 'Failed to save profile.',
+          );
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to save profile.'), backgroundColor: Colors.red));
+      if (mounted) {
+        AppToast.showError(
+          context,
+          title: 'Save Failed',
+          message: 'Failed to save profile.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

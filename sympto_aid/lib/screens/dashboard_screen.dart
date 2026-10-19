@@ -16,6 +16,7 @@ import '../services/app_update_service.dart';
 import '../services/session_service.dart';
 import '../services/saved_profiles_service.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -410,10 +411,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     } else {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('No active announcements.'),
-        behavior: SnackBarBehavior.floating,
-      ));
+      AppToast.showInfo(context, message: 'No active announcements.');
     }
   }
 

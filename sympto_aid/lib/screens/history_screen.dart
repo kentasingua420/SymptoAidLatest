@@ -9,6 +9,7 @@ import '../constants.dart';
 import 'chat_screen.dart';
 import '../widgets/skeleton_loader.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -85,7 +86,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
         if (_historyLogs.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load history.')));
+          AppToast.showError(context, message: 'Failed to load history.');
         }
       }
     }
@@ -175,12 +176,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _historyLogs.removeAt(index);
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Consultation removed from Medical History.'),
-          backgroundColor: Color(0xFF0A2540),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppToast.showInfo(
+        context,
+        message: 'Consultation removed from Medical History.',
       );
 
       // Save locally to SharedPreferences & push to backend
@@ -246,15 +244,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
         await OpenFile.open(filePath);
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Failed to download report from server.')),
+          AppToast.showError(
+            context,
+            title: 'Download Failed',
+            message: 'Failed to download report from server.',
           );
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+        AppToast.showError(
+          context,
+          title: 'Download Error',
+          message: 'Error downloading report: $e',
         );
       }
     } finally {

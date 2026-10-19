@@ -12,6 +12,7 @@ import 'history_screen.dart';
 import 'medical_profile_screen.dart';
 import '../widgets/skeleton_loader.dart';
 import '../utils/responsive.dart';
+import '../utils/app_toast.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -121,7 +122,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
       }
     } catch (e) {
-      if (mounted && _isLoading) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to load profile.')));
+      if (mounted && _isLoading) AppToast.showError(context, message: 'Failed to load profile.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -213,14 +214,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
 
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Profile saved securely!'),
-          backgroundColor: Color(0xFF00875A), 
-        ));
+        AppToast.showSuccess(
+          context,
+          title: 'Profile Updated',
+          message: 'Profile saved securely!',
+        );
         Navigator.pop(context); 
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to save profile.'), backgroundColor: Colors.red));
+      if (mounted) {
+        AppToast.showError(
+          context,
+          title: 'Save Failed',
+          message: 'Failed to save profile.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
