@@ -457,6 +457,216 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
       ],
       'clarifyingQuestions': <dynamic>[],
     },
+    'wound': {
+      'symptomName': 'Ordinary Wounds (Sugat / Hiwa)',
+      'keywords': [
+        'wound',
+        'wounds',
+        'cut',
+        'cuts',
+        'scrape',
+        'scrapes',
+        'graze',
+        'laceration',
+        'puncture',
+        'bleeding',
+        'sugat',
+        'hiwa',
+        'gasgas',
+        'nasugatan',
+        'nahiwa',
+      ],
+      'reply': '''**🩹 Ordinary Wounds — Clinical Assessment**
+
+Based on your report, you are managing a **skin cut, scrape, or wound**.
+
+**Immediate First Aid Steps:**
+• Apply firm, direct pressure with clean gauze or cloth for 5–10 minutes to stop bleeding.
+• Wash the wound thoroughly under clean running tap water and mild soap to flush out dirt.
+• Apply an antiseptic solution such as **Povidone-Iodine (Betadine)**.
+• Cover with a sterile adhesive bandage (Band-Aid) or sterile gauze dressing.
+
+**When to Seek Immediate Medical Attention:**
+🚨 Deep gaping edges that won't close (needs stitches within 6–8 hours) • Continuous bleeding after 10 minutes of direct pressure • Numbness or weakness in the limb • Dirty or rusty nail puncture (requires Tetanus shot within 48 hours) • Signs of infection (spreading redness, heat, throbbing, pus, or fever).''',
+      'triageTier': 'GREEN',
+      'severityScore': 4,
+      'otcMeds': [
+        'Povidone-Iodine (Betadine 10% Antiseptic Solution / Ointment) — First-line topical antiseptic to prevent wound infection',
+        'Paracetamol (Biogesic 500mg) — For mild to moderate wound pain (1 tablet every 4–6 hours as needed)',
+        'Mefenamic Acid (Dolfenal 500mg) — For acute inflammatory pain from cuts or scrapes (take with meals, max 7 days)',
+        '⚠️ Note: Choose only ONE oral pain reliever above; do not take both together.',
+      ],
+      'otcMedsKids': [
+        'Povidone-Iodine (Betadine Antiseptic Solution) — Clean and disinfect the wound surface gently',
+        'Paracetamol Pediatric Suspension (Calpol / Tempra) — Dose strictly by child\'s weight for pain relief',
+        'Sterile adhesive bandages (Band-Aid) to keep wound clean',
+      ],
+      'foodsToEat': [
+        'Protein-rich foods (eggs, chicken, fish) to support tissue repair and collagen synthesis',
+        'Vitamin C sources (oranges, calamansi, guava) to boost immune defense and wound healing',
+        'Zinc-rich foods (lean meat, beans, nuts) to accelerate skin regeneration',
+        'Abundant drinking water to keep tissues well-hydrated',
+      ],
+      'foodsToAvoid': [
+        'Sugary snacks and sodas that can trigger systemic inflammation and delay healing',
+        'Alcohol, which can thin blood and impair recovery',
+        'Unhygienic street food with potential contamination risk',
+      ],
+      'lifestyleChanges': [
+        'Keep the dressing clean and dry; change bandages daily or whenever wet or soiled',
+        'Elevate the injured limb above heart level when resting to reduce swelling and throbbing',
+        'Avoid picking or scratching at scabs as they protect new tissue underneath',
+        'Verify your Tetanus immunization status (get a booster if your last shot was >5–10 years ago)',
+      ],
+      'clarifyingQuestions': [
+        {
+          'id': 951,
+          'type': 'multiple_choice',
+          'question_text': 'What caused the wound?',
+          'options': [
+            'Clean cut (knife, tool, or glass)',
+            'Scrape or graze (fall on concrete / asphalt)',
+            'Dirty or rusty object (nail / metal)',
+            'Blunt bump or crush injury',
+          ],
+        },
+        {
+          'id': 952,
+          'type': 'multiple_choice',
+          'question_text': 'Where is it, and does it look shallow or deep?',
+          'options': [
+            'Shallow surface scrape or scratch',
+            'Minor cut on hand, arm, or leg',
+            'Deep gaping cut (flesh/fat visible)',
+            'Puncture wound from sharp object',
+          ],
+        },
+        {
+          'id': 953,
+          'type': 'multiple_choice',
+          'question_text': 'Is it still bleeding, or do you have numbness or difficulty moving the area?',
+          'options': [
+            'Bleeding has stopped with pressure',
+            'Still bleeding after 5-10 mins of firm pressure',
+            'Numbness, tingling, or hard to move joint',
+            'Minor oozing, no numbness',
+          ],
+        },
+        {
+          'id': 954,
+          'type': 'slider',
+          'question_text': 'How severe is your pain from 1-10?',
+          'options': <String>[],
+        },
+      ],
+    },
+    'animal_bite': {
+      'symptomName': 'Animal Bites & Scratches (Kagat ng Aso / Pusa)',
+      'keywords': [
+        'animal',
+        'bite',
+        'bites',
+        'bitten',
+        'scratch',
+        'scratches',
+        'scratched',
+        'dog',
+        'puppy',
+        'cat',
+        'kitten',
+        'aso',
+        'pusa',
+        'kagat ng aso',
+        'kagat ng pusa',
+        'kalmot',
+        'kinalmot',
+        'kinagat',
+        'rabies',
+        'kagat',
+        'hayop',
+      ],
+      'reply': '''**🐕 Animal Bites or Scratches — URGENT CLINICAL EVALUATION**
+
+Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **immediate urgent action** because of the risk of **Rabies and severe bacterial infection**.
+
+**🚨 MANDATORY IMMEDIATE FIRST AID:**
+1. **WASH WITH SOAP AND RUNNING WATER IMMEDIATELY:** Wash the wound vigorously under running tap water using bath soap or laundry soap for **at least 10 to 15 minutes**. This removes a substantial portion of the virus from the wound!
+2. **DISINFECT:** Apply **Povidone-Iodine (Betadine)** or 70% alcohol.
+3. **DO NOT COVER TIGHTLY:** Do not bind or stitch the wound closed, as this traps bacteria and virus.
+4. **GO TO THE NEAREST ANIMAL BITE CENTER (ABTC) OR ER IMMEDIATELY:** Post-Exposure Prophylaxis (Anti-Rabies Vaccine + Rabies Immunoglobulin + Anti-Tetanus) must be started as soon as possible. Rabies is 100% fatal once clinical symptoms begin!
+
+**⚠️ STRICT MEDICAL WARNINGS:**
+• **NEVER** apply garlic (bawang), tandem/tandok, or acid to the wound.
+• **NEVER** squeeze, suck, or cut the wound to bleed.
+• Observe the animal for 14 days if alive and confined, but **NEVER delay starting vaccination** while waiting.''',
+      'triageTier': 'RED',
+      'severityScore': 9,
+      'otcMeds': [
+        'Povidone-Iodine (Betadine 10% Solution) — For immediate topical disinfection of the bite/scratch area',
+        'Paracetamol (Biogesic 500mg) — For pain relief (1 tablet every 4–6 hours as needed)',
+        '⚠️ URGENT: Proceed directly to an Animal Bite Treatment Center (ABTC) or Hospital ER for Rabies Post-Exposure Prophylaxis (PEP) & Tetanus shot!',
+      ],
+      'otcMedsKids': [
+        'Povidone-Iodine (Betadine Solution) — Apply after washing wound thoroughly with soap and water',
+        'Paracetamol Pediatric Suspension (Calpol / Tempra) — For pain relief dosed by weight',
+        '🚨 Take the child to an Emergency Room or Animal Bite Treatment Center immediately!',
+      ],
+      'foodsToEat': [
+        'Warm, nutrient-dense broth or soup to maintain energy while seeking medical care',
+        'Plenty of drinking water and oral fluids to stay well-hydrated',
+      ],
+      'foodsToAvoid': [
+        'Alcohol and caffeinated drinks',
+        'Heavy strenuous activity that raises blood pressure before reaching the clinic',
+      ],
+      'lifestyleChanges': [
+        'WASH WITH SOAP AND RUNNING WATER FOR 10–15 MINUTES IMMEDIATELY',
+        'Go immediately to the nearest Animal Bite Treatment Center (ABTC) or Hospital ER',
+        'Do not apply tandok, garlic, or cut the wound',
+        'Observe the biting animal for 14 days if alive, without delaying medical vaccination',
+      ],
+      'clarifyingQuestions': [
+        {
+          'id': 961,
+          'type': 'multiple_choice',
+          'question_text': 'What animal caused it, and when did it happen?',
+          'options': [
+            'Dog or puppy (within 24 hours)',
+            'Cat or kitten (within 24 hours)',
+            'Stray / wild animal (unvaccinated)',
+            'Happened more than 24 hours ago',
+          ],
+        },
+        {
+          'id': 962,
+          'type': 'multiple_choice',
+          'question_text': 'Did the bite or scratch break your skin?',
+          'options': [
+            'Yes, skin is broken and bleeding',
+            'Yes, scratch with minor bleeding / oozing',
+            'Red mark or bruise, skin intact',
+            'Saliva contact on existing open cut',
+          ],
+        },
+        {
+          'id': 963,
+          'type': 'multiple_choice',
+          'question_text': 'Have you washed the wound with soap and running water?',
+          'options': [
+            'Washed immediately with soap & water for 10-15 mins',
+            'Washed briefly with water only',
+            'Applied alcohol or Betadine only',
+            'Haven\'t washed or cleaned it yet',
+          ],
+        },
+        {
+          'id': 964,
+          'type': 'slider',
+          'question_text': 'How severe is your pain from 1-10?',
+          'options': <String>[],
+        },
+      ],
+    },
   };
 
   // ─── Dynamic In-Memory Cache & OTA Sync ────────────────────────────────────

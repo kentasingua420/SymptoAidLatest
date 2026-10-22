@@ -12,6 +12,7 @@ import time
 import calendar
 from datetime import datetime, timedelta, timezone
 from fpdf import FPDF
+from fpdf.enums import XPos, YPos
 from dotenv import load_dotenv 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
@@ -83,13 +84,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 37
-APP_LATEST_VERSION_NAME = "1.3.6"
+APP_LATEST_VERSION_CODE = 38
+APP_LATEST_VERSION_NAME = "1.3.7"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Modern Floating Notification System: Upgraded all system alerts, validations, and feedback popups to sleek, floating dark cards with themed icon badges.\n"
-    "• Trusted Email Registration: Registration is now secured strictly to major trusted providers (Gmail, Yahoo, Outlook, Hotmail, iCloud) with instant one-tap domain chips.\n"
-    "• Enhanced Input Experience: Integrated clear guidance and dynamic feedback across registration, profile, and settings screens."
+    "• Clinical PDF Medical Record Export: Upgraded downloaded reports to hospital-grade layout with complete patient demographics, color-coded triage indicators, physician evaluation notes, and comprehensive 4-point clinical guidance (OTC medications, diet plan, food triggers to avoid, and lifestyle measures).\n"
+    "• Expanded Clinical AI Diagnostics: Added dedicated clinical intake protocols and clarifying questions for ordinary wounds, cuts, scrapes, and animal bites/scratches with rapid rabies/tetanus risk evaluation."
 )
 
 @app.get("/api/app-version")
@@ -4307,11 +4307,136 @@ async def save_chat_feedback(request: FeedbackRequest):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
+# --- CLINICAL PDF EXPORT ENGINE ---
+class SymptoAidClinicalPDF(FPDF):
+    def header(self):
+        # Hospital / Clinic Top Navy Bar
+        self.set_fill_color(10, 37, 64) # Navy Blue
+        self.rect(0, 0, 210, 3.5, 'F')
+        
+        # Row 1: Hospital Header Title & Confidential Label
+        self.set_xy(14, 8)
+        self.set_font("Helvetica", 'B', 15)
+        self.set_text_color(10, 37, 64)
+        self.cell(115, 7, "SymptoAid Digital Health Record", align='L')
+        
+        self.set_xy(129, 9)
+        self.set_font("Helvetica", 'B', 8)
+        self.set_text_color(100, 116, 139)
+        self.cell(67, 5, "CONFIDENTIAL MEDICAL RECORD", align='R')
+        
+        # Row 2: Subtitle & Generation Timestamp (clean spacing, zero overlap)
+        self.set_xy(14, 16.5)
+        self.set_font("Helvetica", 'I', 8.5)
+        self.set_text_color(0, 135, 90) # Medical Teal
+        self.cell(115, 5, "Clinical Consultation Summary & Home Care Plan", align='L')
+        
+        self.set_xy(129, 16.5)
+        self.set_font("Helvetica", '', 8)
+        self.set_text_color(100, 116, 139)
+        now_str = datetime.now().strftime("%B %d, %Y - %I:%M %p")
+        self.cell(67, 5, f"Generated: {now_str}", align='R')
+        
+        # Subtle Divider Line
+        self.set_draw_color(226, 232, 240)
+        self.set_line_width(0.5)
+        self.line(14, 24, 196, 24)
+        
+        # Safe cursor positioning for subsequent content
+        self.set_y(28)
+
+    def footer(self):
+        self.set_y(-16)
+        self.set_draw_color(226, 232, 240)
+        self.set_line_width(0.4)
+        self.line(14, self.get_y(), 196, self.get_y())
+        
+        self.set_xy(14, -14)
+        self.set_font("Helvetica", '', 7.5)
+        self.set_text_color(148, 163, 184)
+        self.cell(120, 4, "SymptoAid Clinical Summary  *  For Patient & Physician Reference Only", align='L')
+        
+        self.set_xy(134, -14)
+        self.cell(62, 4, f"Page {self.page_no()} of {{nb}}", align='R')
+        
+        self.set_xy(14, -9)
+        self.set_font("Helvetica", 'I', 6.5)
+        self.set_text_color(160, 174, 192)
+        self.cell(182, 3, "Disclaimer: Not a substitute for formal in-person emergency care. Consult a licensed physician for prescription treatments.", align='L')
+
+def clean_pdf_text(text: str) -> str:
+    """Sanitizes text so FPDF doesn't crash on emoji or multi-byte unicode."""
+    if not text:
+        return ""
+    replacements = {
+        "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+        "\u2013": "-", "\u2014": "--", "\u2026": "...", "\u2022": "*",
+        "•": "*", "—": "-", "–": "-", "⚠️": "[!]", "💊": "[Rx]",
+        "🥗": "[Diet]", "🚫": "[Avoid]", "💡": "[Tips]", "🩺": "",
+        "\r": ""
+    }
+    s = str(text)
+    for k, v in replacements.items():
+        s = s.replace(k, v)
+    return s.encode('latin-1', 'replace').decode('latin-1')
+
+def parse_pdf_json_list(val) -> list:
+    """Extracts a clean list from JSON string or list field."""
+    if not val:
+        return []
+    if isinstance(val, list):
+        return [clean_pdf_text(x) for x in val if str(x).strip()]
+    if isinstance(val, str):
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, list):
+                return [clean_pdf_text(x) for x in parsed if str(x).strip()]
+            return [clean_pdf_text(parsed)] if str(parsed).strip() else []
+        except Exception:
+            return [clean_pdf_text(val)] if val.strip() else []
+    return []
+
+def extract_clean_ai_diagnosis(ai_text: str) -> str:
+    """Strips markdown and provides a concise clean clinical explanation for the PDF."""
+    if not ai_text:
+        return "Clinical evaluation recorded."
+    lines = [l.strip() for l in ai_text.split('\n') if l.strip()]
+    cleaned_lines = []
+    for line in lines:
+        if line.startswith("**") and line.endswith("**") and any(w in line.lower() for w in ["assessment", "impression", "offline"]):
+            continue
+        cleaned = re.sub(r'\*\*(.*?)\*\*', r'\1', line)
+        cleaned = re.sub(r'^\*+\s*', '', cleaned)
+        if cleaned:
+            cleaned_lines.append(cleaned)
+    combined = " ".join(cleaned_lines[:3])
+    if not combined:
+        combined = "Clinical consultation completed."
+    return combined[:260] + ("..." if len(combined) > 260 else "")
+
+def format_reported_symptoms_for_pdf(symptoms_text: str) -> str:
+    if not symptoms_text:
+        return "None reported."
+    cleaned = symptoms_text.replace("?:", ":").replace("? :", ":")
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    return cleaned[:260] + ("..." if len(cleaned) > 260 else "")
+
 # --- PDF MEDICAL REPORT EXPORT ENDPOINT ---
 @app.get("/api/export-report/{user_id}")
 async def export_medical_report(user_id: int):
-    # Fixed fallback dictionary to include 'email' key
-    profile = {"full_name": "Unknown", "phone_number": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "email": "Unknown"}
+    profile = {
+        "full_name": "Unknown Patient",
+        "phone_number": "Not specified",
+        "gender": "Not specified",
+        "age": "Not specified",
+        "height": "Not specified",
+        "weight": "Not specified",
+        "bmi": "Not specified",
+        "allergies": "None",
+        "chronic_condition": "None",
+        "current_medications": "None",
+        "email": "Not specified"
+    }
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
@@ -4324,16 +4449,19 @@ async def export_medical_report(user_id: int):
             WHERE usr.id = %s
         """, (user_id,))
         db_profile = cursor.fetchone()
-        if db_profile: profile = db_profile
+        if db_profile:
+            profile.update({k: v for k, v in db_profile.items() if v is not None and str(v).strip()})
         
-        # 2. Fetch All Historical Logs (excluding user-hidden records)
+        # 2. Fetch All Historical Logs with OTC, Diet & Lifestyle
         _ensure_hidden_logs_table(cursor)
         cursor.execute("""
-            SELECT sl.symptoms, sl.triage_tier, sl.created_at 
+            SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.severity_score, 
+                   sl.otc_medications, sl.foods_to_eat, sl.foods_to_avoid, sl.lifestyle_changes, 
+                   sl.created_at 
             FROM symptom_logs sl
             LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
             WHERE sl.user_id = %s AND hsl.log_id IS NULL
-            ORDER BY sl.created_at DESC
+            ORDER BY sl.created_at DESC, sl.id DESC
         """, (user_id,))
         logs = cursor.fetchall()
         
@@ -4343,49 +4471,225 @@ async def export_medical_report(user_id: int):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-    # 3. Draw the PDF Document
-    pdf = FPDF()
+    # 3. Build Hospital-Grade PDF Document
+    pdf = SymptoAidClinicalPDF(orientation='P', unit='mm', format='A4')
+    pdf.alias_nb_pages()
+    pdf.set_auto_page_break(auto=True, margin=20)
+    pdf.set_margins(14, 15, 14)
     pdf.add_page()
     
-    # Report Header
-    pdf.set_font("Helvetica", 'B', 16)
-    pdf.cell(0, 10, "SymptoAid - Clinical Symptom Report", ln=True, align='C')
-    pdf.ln(5)
+    # --- PATIENT PROFILE CARD ---
+    pdf.set_fill_color(248, 250, 252)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_line_width(0.4)
+    card_y = 28
+    pdf.rect(14, card_y, 182, 34, 'DF')
     
-    # Patient Demographics Section
-    pdf.set_font("Helvetica", 'B', 12)
-    pdf.set_fill_color(230, 230, 230)
-    pdf.cell(0, 10, " Patient Profile", ln=True, fill=True)
+    # Card Header Strip
+    pdf.set_fill_color(10, 37, 64)
+    pdf.rect(14, card_y, 182, 7, 'F')
+    pdf.set_xy(17, card_y + 1.2)
+    pdf.set_font("Helvetica", 'B', 8.5)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(0, 5, "PATIENT DEMOGRAPHICS & CLINICAL PROFILE", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     
-    pdf.set_font("Helvetica", '', 11)
-    pdf.cell(0, 8, f"Patient Name: {profile.get('full_name')} | ID: {user_id} | Email: {profile.get('email')} | Phone: {profile.get('phone_number')}", ln=True)
-    pdf.cell(0, 8, f"Age: {profile.get('age')} | Gender: {profile.get('gender')} | Height: {profile.get('height')} | Weight: {profile.get('weight')} | BMI: {profile.get('bmi')}", ln=True)
-    pdf.cell(0, 8, f"Allergies: {profile.get('allergies')}", ln=True)
-    pdf.cell(0, 8, f"Chronic Conditions: {profile.get('chronic_condition')} | Meds: {profile.get('current_medications')}", ln=True)
-    pdf.ln(5)
+    # Profile Grid Content
+    pdf.set_y(card_y + 8.5)
+    pdf.set_text_color(30, 41, 59)
     
-    # Symptom History Section
-    pdf.set_font("Helvetica", 'B', 12)
-    pdf.cell(0, 10, " Historical Symptom Logs", ln=True, fill=True)
+    # Row 1
+    pdf.set_x(17)
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "Full Name:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(46, 4.5, clean_pdf_text(str(profile.get('full_name') or 'Patient')), new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "Patient ID:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(25, 4.5, f"#{user_id}", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(20, 4.5, "Age / Sex:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    age_sex_str = f"{profile.get('age', 'N/A')} yrs / {profile.get('gender', 'N/A')}"
+    pdf.cell(45, 4.5, clean_pdf_text(age_sex_str), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    
+    # Row 2
+    pdf.set_x(17)
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "Height/Wt:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    ht_wt_str = f"{profile.get('height', 'N/A')} / {profile.get('weight', 'N/A')}"
+    pdf.cell(46, 4.5, clean_pdf_text(ht_wt_str), new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "BMI Index:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(25, 4.5, clean_pdf_text(str(profile.get('bmi') or 'N/A')), new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(20, 4.5, "Contact:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(45, 4.5, clean_pdf_text(str(profile.get('email') or 'N/A')), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    
+    # Row 3
+    pdf.set_x(17)
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "Allergies:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    allergies_val = str(profile.get('allergies') or 'None')
+    if allergies_val.lower() not in ["none", "no allergies", "n/a", ""]:
+        pdf.set_font("Helvetica", 'B', 8)
+        pdf.set_text_color(185, 28, 28)
+    else:
+        pdf.set_font("Helvetica", '', 8)
+        pdf.set_text_color(30, 41, 59)
+    pdf.cell(46, 4.5, clean_pdf_text(allergies_val), new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_text_color(30, 41, 59)
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(18, 4.5, "Chronic:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(25, 4.5, clean_pdf_text(str(profile.get('chronic_condition') or 'None')), new_x=XPos.RIGHT, new_y=YPos.TOP)
+    
+    pdf.set_font("Helvetica", 'B', 8)
+    pdf.cell(20, 4.5, "Daily Meds:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.set_font("Helvetica", '', 8)
+    pdf.cell(45, 4.5, clean_pdf_text(str(profile.get('current_medications') or 'None')), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    
+    pdf.set_y(card_y + 38)
+    
+    # --- HISTORICAL CONSULTATION RECORDS ---
+    pdf.set_font("Helvetica", 'B', 10.5)
+    pdf.set_text_color(10, 37, 64)
+    pdf.cell(0, 6, "HISTORICAL CONSULTATION RECORDS & CARE PLANS", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(2)
     
     if not logs:
-        pdf.set_font("Helvetica", 'I', 11)
-        pdf.cell(0, 10, "No previous symptom logs found for this patient.", ln=True)
+        pdf.set_font("Helvetica", 'I', 9)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(0, 8, "No consultation logs recorded yet for this patient profile.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     else:
         for log in logs:
-            date_str = log['created_at'].strftime("%B %d, %Y - %I:%M %p") if log['created_at'] else "Unknown Date"
+            if pdf.get_y() > 235:
+                pdf.add_page()
+                
+            tier = (log.get('triage_tier') or "GREEN").upper()
+            if tier == "RED":
+                badge_bg = (254, 226, 226)
+                badge_txt = (153, 27, 27)
+                tier_label = "RED: URGENT / ER"
+            elif tier == "YELLOW":
+                badge_bg = (254, 243, 199)
+                badge_txt = (146, 64, 14)
+                tier_label = "YELLOW: CLINIC VISIT ADVISED"
+            else:
+                badge_bg = (220, 252, 231)
+                badge_txt = (22, 101, 52)
+                tier_label = "GREEN: STABLE / SELF-CARE"
+                
+            date_str = log['created_at'].strftime("%B %d, %Y - %I:%M %p") if log.get('created_at') else "Recent Consultation"
+            severity = int(log.get('severity_score') or 0)
+            severity_str = f"  (Severity: {severity}/10)" if severity > 0 else ""
             
-            # Print the Date and Triage Tier
-            pdf.set_font("Helvetica", 'B', 11)
-            pdf.cell(0, 8, f"Date: {date_str}  |  Triage Tier: {log['triage_tier']}", ln=True)
+            box_start_y = pdf.get_y()
+            pdf.set_fill_color(241, 245, 249)
+            pdf.set_draw_color(203, 213, 225)
+            pdf.rect(14, box_start_y, 182, 7.5, 'DF')
             
-            # Print the exact symptoms
-            pdf.set_font("Helvetica", '', 11)
-            pdf.multi_cell(0, 6, f"Reported Symptoms: {log['symptoms']}")
-            pdf.ln(4) # Add space between logs
+            pdf.set_xy(17, box_start_y + 1.2)
+            pdf.set_font("Helvetica", 'B', 8.5)
+            pdf.set_text_color(10, 37, 64)
+            pdf.cell(90, 5, f"{clean_pdf_text(date_str)}{severity_str}", new_x=XPos.RIGHT, new_y=YPos.TOP)
+            
+            pdf.set_xy(125, box_start_y + 1)
+            pdf.set_fill_color(*badge_bg)
+            pdf.set_text_color(*badge_txt)
+            pdf.set_font("Helvetica", 'B', 7)
+            pdf.cell(67, 5, tier_label, border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='C', fill=True)
+            
+            pdf.set_y(box_start_y + 9)
+            
+            # Reported Symptoms
+            raw_sym = format_reported_symptoms_for_pdf(log.get('symptoms', ''))
+            pdf.set_x(17)
+            pdf.set_font("Helvetica", 'B', 8)
+            pdf.set_text_color(10, 37, 64)
+            pdf.cell(32, 4.5, "Reported Symptoms:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+            pdf.set_font("Helvetica", '', 8)
+            pdf.set_text_color(51, 65, 85)
+            pdf.multi_cell(145, 4.5, clean_pdf_text(raw_sym))
+            pdf.ln(1)
+            
+            # Clinical Diagnosis
+            clean_diag = extract_clean_ai_diagnosis(log.get('ai_response', ''))
+            pdf.set_x(17)
+            pdf.set_font("Helvetica", 'B', 8)
+            pdf.set_text_color(0, 135, 90) # Teal
+            pdf.cell(32, 4.5, "Clinical Assessment:", new_x=XPos.RIGHT, new_y=YPos.TOP)
+            pdf.set_font("Helvetica", 'I', 8)
+            pdf.set_text_color(30, 41, 59)
+            pdf.multi_cell(145, 4.5, clean_pdf_text(clean_diag))
+            pdf.ln(1.5)
+            
+            # 4 Guidance Sections: OTC, Foods to Eat, Foods to Avoid, Lifestyle
+            otc_list = parse_pdf_json_list(log.get('otc_medications'))
+            eat_list = parse_pdf_json_list(log.get('foods_to_eat'))
+            avoid_list = parse_pdf_json_list(log.get('foods_to_avoid'))
+            lifestyle_list = parse_pdf_json_list(log.get('lifestyle_changes'))
+            
+            guidance_sections = [
+                ("Recommended OTC Medications & Guidance:", otc_list, (67, 56, 202)),
+                ("Recommended Foods & Hydration (Diet Plan):", eat_list, (4, 120, 87)),
+                ("Foods, Beverages & Dietary Triggers to Avoid:", avoid_list, (185, 28, 28)),
+                ("Lifestyle Measures, Home Care & Warning Signs:", lifestyle_list, (180, 83, 9)),
+            ]
+            
+            for g_title, g_items, g_color in guidance_sections:
+                if not g_items:
+                    continue
+                if pdf.get_y() > 255:
+                    pdf.add_page()
+                pdf.set_x(17)
+                pdf.set_font("Helvetica", 'B', 7.5)
+                pdf.set_text_color(*g_color)
+                pdf.cell(0, 4, g_title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                
+                for itm in g_items:
+                    if pdf.get_y() > 260:
+                        pdf.add_page()
+                    pdf.set_x(21)
+                    pdf.set_font("Helvetica", '', 7.5)
+                    pdf.set_text_color(51, 65, 85)
+                    pdf.cell(3.5, 3.8, "-", new_x=XPos.RIGHT, new_y=YPos.TOP)
+                    pdf.multi_cell(153, 3.8, clean_pdf_text(itm))
+                pdf.ln(0.8)
+                
+            pdf.set_draw_color(226, 232, 240)
+            pdf.line(14, pdf.get_y() + 1.5, 196, pdf.get_y() + 1.5)
+            pdf.ln(4)
+            
+    # Doctor / Clinic Sign-off Block
+    if pdf.get_y() > 235:
+        pdf.add_page()
+    pdf.ln(2)
+    sign_y = pdf.get_y()
+    pdf.set_fill_color(248, 250, 252)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.rect(14, sign_y, 182, 25, 'DF')
     
-    # 4. Save to a temporary file and return it as a download
+    pdf.set_xy(17, sign_y + 1.5)
+    pdf.set_font("Helvetica", 'B', 7.5)
+    pdf.set_text_color(10, 37, 64)
+    pdf.cell(0, 4, "ATTENDING PHYSICIAN / CLINIC EVALUATION NOTES:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    
+    pdf.set_xy(17, sign_y + 18)
+    pdf.set_font("Helvetica", '', 7.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(110, 4, "Physician Name & Signature: ____________________________________", new_x=XPos.RIGHT, new_y=YPos.TOP)
+    pdf.cell(65, 4, "Date Examined: _____________", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    # 4. Save to temporary file and serve
     temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(temp_file.name)
     

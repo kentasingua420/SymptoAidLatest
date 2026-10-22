@@ -433,10 +433,101 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
     is_menstrual = bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t))
     is_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b', t))
     is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
+    is_animal_bite = bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|rabies|kagat|hayop)\b', t))
+    is_wound = bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|pako|rusty|turok)\b', t))
+
+    # 0a. Animal bites or scratches
+    if is_animal_bite:
+        return [
+            {
+                "id": 1,
+                "question_text": "What animal caused it, and when did it happen?",
+                "type": "multiple_choice",
+                "options": [
+                    "Dog or puppy (within 24 hours)",
+                    "Cat or kitten (within 24 hours)",
+                    "Stray / wild animal (unvaccinated)",
+                    "Happened more than 24 hours ago"
+                ]
+            },
+            {
+                "id": 2,
+                "question_text": "Did the bite or scratch break your skin?",
+                "type": "multiple_choice",
+                "options": [
+                    "Yes, skin is broken and bleeding",
+                    "Yes, scratch with minor bleeding / oozing",
+                    "Red mark or bruise, skin intact",
+                    "Saliva contact on existing open cut"
+                ]
+            },
+            {
+                "id": 3,
+                "question_text": "Have you washed the wound with soap and running water?",
+                "type": "multiple_choice",
+                "options": [
+                    "Washed immediately with soap & running water for 10-15 mins",
+                    "Washed briefly with water only",
+                    "Applied alcohol or Betadine only",
+                    "Haven't washed or cleaned it yet"
+                ]
+            },
+            {
+                "id": 4,
+                "question_text": "How severe is your pain from 1-10?",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 0b. Ordinary wounds
+    elif is_wound:
+        return [
+            {
+                "id": 1,
+                "question_text": "What caused the wound?",
+                "type": "multiple_choice",
+                "options": [
+                    "Clean cut (knife, tool, or glass)",
+                    "Scrape or graze (fall on concrete / asphalt)",
+                    "Dirty or rusty object (nail / metal)",
+                    "Blunt bump or crush injury"
+                ]
+            },
+            {
+                "id": 2,
+                "question_text": "Where is it, and does it look shallow or deep?",
+                "type": "multiple_choice",
+                "options": [
+                    "Shallow surface scrape or scratch",
+                    "Minor cut on hand, arm, or leg",
+                    "Deep gaping cut (flesh/fat visible)",
+                    "Puncture wound from sharp object"
+                ]
+            },
+            {
+                "id": 3,
+                "question_text": "Is it still bleeding, or do you have numbness or difficulty moving the area?",
+                "type": "multiple_choice",
+                "options": [
+                    "Bleeding has stopped with pressure",
+                    "Still bleeding after 5-10 mins of firm pressure",
+                    "Numbness, tingling, or hard to move joint",
+                    "Minor oozing, no numbness"
+                ]
+            },
+            {
+                "id": 4,
+                "question_text": "How severe is your pain from 1-10?",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
 
     # 1. Digestive / Vomit / LBM / Diarrhea
-    # 1. Digestive / Vomit / LBM / Diarrhea
-    if is_digestive:
+    elif is_digestive:
         return [
             {
                 "id": 1,
@@ -1004,7 +1095,8 @@ def is_answering_clarifying_questions(
         "masakit", "sumasakit", "mayroon akong", "meron akong", "nakakaramdam",
         "naninikip", "sinisikmura", "nahihilo", "hilo ako", "inuubo", "sinisipon",
         "nilalagnat", "my head", "my throat", "my chest", "my stomach", "my tooth",
-        "my feet", "my foot", "my leg", "my ear", "my eye", "my back", "my neck"
+        "my feet", "my foot", "my leg", "my ear", "my eye", "my back", "my neck",
+        "nasugatan", "nahiwa", "kinagat", "kinalmot", "kagat ng", "kalmot ng", "my wound"
     ]
     if any(text_lower.startswith(p) for p in symptom_starter_prefixes):
         return False
@@ -1016,7 +1108,9 @@ def is_answering_clarifying_questions(
         "lbm", "diarrhea", "tatae", "stomach", "tiyan", "sikmura", "foot", "feet",
         "paa", "leg", "binti", "back", "likod", "neck", "leeg", "throat", "lalamunan",
         "chest", "dibdib", "ear", "tenga", "eye", "mata", "rash", "kati",
-        "dizzy", "hilo", "nausea", "hurt", "hurts", "pain", "swollen"
+        "dizzy", "hilo", "nausea", "hurt", "hurts", "pain", "swollen",
+        "wound", "wounds", "sugat", "cut", "cuts", "bite", "bites", "scratch", "scratches",
+        "kagat", "kalmot", "rabies", "hayop"
     ]
     if any(re.search(rf'\b{re.escape(kw)}\b', text_lower) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in text_lower:
         return False
@@ -1390,6 +1484,16 @@ async def call_gemini_analysis(
          * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
          * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
          * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
+         * Ordinary Wounds / Cuts / Scrapes / Sugat / Hiwa: Always ask these exact 4 questions:
+           1. Cause: "What caused the wound?"
+           2. Location and depth: "Where is it, and does it look shallow or deep?"
+           3. Bleeding and warning signs: "Is it still bleeding, or do you have numbness or difficulty moving the area?"
+           4. Pain rating: "How severe is your pain from 1-10?"
+         * Animal Bites or Scratches / Kagat ng Aso o Pusa / Hayop: Always ask these exact 4 questions:
+           1. Animal and timing: "What animal caused it, and when did it happen?"
+           2. Skin broken: "Did the bite or scratch break your skin?"
+           3. Wound cleaning: "Have you washed the wound with soap and running water?"
+           4. Pain rating: "How severe is your pain from 1-10?"
          * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
        - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
@@ -1446,6 +1550,8 @@ async def call_gemini_analysis(
          * Dry Cough: Dextromethorphan (Robitussin DM)
          * Colds / Runny nose / Allergy: Neozep Forte, Bioflu, Cetirizine (Alnix / Virlix), Loratadine (Allerta), Saline spray (Sterimar)
          * Stomach / Acid / Diarrhea: Kremil-S, Gaviscon, Diatabs, Hydrite ORS, Buscopan
+         * Ordinary Wounds / Cuts: Povidone-Iodine (Betadine 10% Solution / Ointment), sterile gauze, Band-Aid, Paracetamol (Biogesic), Mefenamic Acid (Dolfenal)
+         * Animal Bites / Scratches: Immediate 10-15 minute soap & running water flush, Betadine, urgent Animal Bite Treatment Center (ABTC) Rabies Post-Exposure Prophylaxis (PEP) + Anti-Tetanus immunization
     9. MATERNAL HEALTH & PREGNANCY / BREASTFEEDING SAFETY (CRITICAL MEDICAL RULE):
        - If Pregnancy/Maternal Status is "Pregnant" or "Breastfeeding", OR the patient mentions being pregnant / nursing:
          a) STRICT CONTRAINDICATION: NEVER recommend NSAIDs (Ibuprofen, Mefenamic Acid, Aspirin, Alaxan FR, Medicol Advance, Advil, Dolfenal) or oral vasoconstrictor decongestants (Pseudoephedrine, Phenylephrine in Neozep/Bioflu). NSAIDs carry severe risks of premature ductus arteriosus closure, oligohydramnios, and maternal bleeding.
@@ -1785,6 +1891,16 @@ async def stream_gemini_analysis(
          * Urinary / Burning: Ask about sharp burning when peeing, frequency, pelvic pain, or dark/cloudy urine.
          * Menstrual / Dysmenorrhea: Ask about cycle timing, heavy flow, lower back cramping, or nausea.
          * Rash / Skin Allergy / Itch: Ask about new foods (seafood, nuts), soaps/detergents, or insect bites.
+         * Ordinary Wounds / Cuts / Scrapes / Sugat / Hiwa: Always ask these exact 4 questions:
+           1. Cause: "What caused the wound?"
+           2. Location and depth: "Where is it, and does it look shallow or deep?"
+           3. Bleeding and warning signs: "Is it still bleeding, or do you have numbness or difficulty moving the area?"
+           4. Pain rating: "How severe is your pain from 1-10?"
+         * Animal Bites or Scratches / Kagat ng Aso o Pusa / Hayop: Always ask these exact 4 questions:
+           1. Animal and timing: "What animal caused it, and when did it happen?"
+           2. Skin broken: "Did the bite or scratch break your skin?"
+           3. Wound cleaning: "Have you washed the wound with soap and running water?"
+           4. Pain rating: "How severe is your pain from 1-10?"
          * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
        - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
