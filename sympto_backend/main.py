@@ -22,6 +22,7 @@ import secrets
 from typing import Optional, List
 from pydantic import BaseModel
 import mysql.connector
+from collections import Counter
 
 from database import get_db_connection
 from ai_engine import (
@@ -3245,6 +3246,226 @@ async def delete_single_activity_log(activity_id: int, authorization: str = Head
         if cursor: cursor.close()
         if conn: conn.close()
 
+# --- CLINICAL SYMPTOM ONTOLOGY FOR ANALYTICS ---
+ANALYTICS_CANONICAL_SYMPTOMS = [
+    {
+        "name": "Pimples / Acne",
+        "keywords": ["pimple", "pimples", "acne", "bungtod", "breakout", "breakouts", "zit", "zits", "blackheads", "whiteheads"]
+    },
+    {
+        "name": "Fever",
+        "keywords": ["fever", "fiver", "lagnat", "hilanat", "mainit", "init ang lawas", "chills", "ginaw", "taas ang temperatura", "high temp", "feverish"]
+    },
+    {
+        "name": "Cough",
+        "keywords": ["cough", "coughing", "ubo", "ubohon", "plema", "phlegm", "dry cough", "basa nga ubo"]
+    },
+    {
+        "name": "Headache / Migraine",
+        "keywords": ["headache", "head ache", "migraine", "labad", "head pain"],
+        "regex": [r"sakit.*ulo", r"labad.*ulo", r"ulo.*sakit"]
+    },
+    {
+        "name": "Colds / Flu",
+        "keywords": ["cold", "colds", "runny nose", "sipon", "sip-on", "sip un", "stuffy nose", "barado ang ilong", "bahing", "sneezing", "congestion", "sinus"]
+    },
+    {
+        "name": "Stomach Pain",
+        "keywords": ["stomach pain", "stomach ache", "abdominal pain", "tummy ache", "hilab", "sikmura", "cramps sa tiyan"],
+        "regex": [r"sakit.*tiyan", r"tiyan.*sakit", r"hilab.*tiyan"]
+    },
+    {
+        "name": "Diarrhea / LBM",
+        "keywords": ["diarrhea", "diarrhoea", "lbm", "kalibanga", "nagtatae", "pagtatae", "loose stool", "tubig ang tae", "basa ang tae"]
+    },
+    {
+        "name": "Sore Throat",
+        "keywords": ["sore throat", "sorethroat", "tonsil", "tonsils", "tonsillitis"],
+        "regex": [r"sakit.*tutunlan", r"sakit.*lalamunan", r"hapdos.*tutunlan"]
+    },
+    {
+        "name": "Dizziness / Vertigo",
+        "keywords": ["dizzy", "dizziness", "vertigo", "lipong", "nalipong", "hilo", "nahihilo", "lightheaded"]
+    },
+    {
+        "name": "Nausea / Vomiting",
+        "keywords": ["vomit", "vomiting", "nausea", "nauseous", "suka", "pagsuka", "nagsusuka", "kasukaon", "masuka"]
+    },
+    {
+        "name": "Chest Pain / Tightness",
+        "keywords": ["chest pain", "chest tightness", "palpitation", "palpitations"],
+        "regex": [r"sakit.*dughan", r"sakit.*dibdib", r"paninikip.*dibdib"]
+    },
+    {
+        "name": "Skin Rash / Allergy",
+        "keywords": ["rash", "rashes", "itchy", "itchiness", "kati", "makati", "katol", "pantal", "allergy", "allergic", "hives", "eczema"]
+    },
+    {
+        "name": "Back Pain",
+        "keywords": ["back pain", "backache", "lower back pain", "balakang"],
+        "regex": [r"sakit.*likod", r"sakit.*hawak", r"likod.*sakit"]
+    },
+    {
+        "name": "Body / Muscle Ache",
+        "keywords": ["body ache", "muscle pain", "pananakit ng katawan", "pamaol", "ngalay", "body pain", "fatigue", "kapoy", "pagod"]
+    },
+    {
+        "name": "Joint / Knee Pain",
+        "keywords": ["joint pain", "knee pain", "arthritis", "rayuma"],
+        "regex": [r"sakit.*tuhod", r"sakit.*lutahan"]
+    },
+    {
+        "name": "Toothache / Dental",
+        "keywords": ["toothache", "tooth ache", "pangingilo"],
+        "regex": [r"sakit.*ngipon", r"sakit.*ngipin", r"ngipon.*sakit", r"ngipin.*sakit"]
+    },
+    {
+        "name": "Eye Irritation",
+        "keywords": ["sore eyes", "eye pain", "red eyes", "watery eyes", "muta"],
+        "regex": [r"sakit.*mata", r"hapdos.*mata"]
+    },
+    {
+        "name": "Ear Pain / Infection",
+        "keywords": ["ear pain", "earache", "ear infection"],
+        "regex": [r"sakit.*dunggan", r"sakit.*tainga"]
+    },
+    {
+        "name": "Acid Reflux / GERD",
+        "keywords": ["acid reflux", "gerd", "heartburn", "hyperacidity", "asim ng sikmura"]
+    },
+    {
+        "name": "UTI / Urinary Pain",
+        "keywords": ["uti", "painful urination", "hapdos mangihi", "hapdi umihi", "burning pee", "balisawsaw"]
+    },
+    {
+        "name": "Menstrual Cramps",
+        "keywords": ["dysmenorrhea", "menstrual cramp", "period pain", "mens pain", "regla"]
+    },
+    {
+        "name": "Asthma / Breathing Issue",
+        "keywords": ["difficulty breathing", "shortness of breath", "asthma", "hika", "lisod iginhawa"]
+    },
+    {
+        "name": "Constipation",
+        "keywords": ["constipation", "constipated", "di makatae", "lisod kalibang"]
+    },
+    {
+        "name": "Insomnia / Sleep Issue",
+        "keywords": ["insomnia", "cannot sleep", "can't sleep", "di makatulog", "lisod ikatug"]
+    },
+    {
+        "name": "High Blood / Hypertension",
+        "keywords": ["high blood", "hypertension", "taas ang blood pressure", "high bp"]
+    },
+    {
+        "name": "Dengue / Viral Infection",
+        "keywords": ["dengue", "dengue fever"]
+    }
+]
+
+ANALYTICS_QUESTIONNAIRE_PATTERNS = [
+    r"\?:",
+    r"\? :",
+    r"scale of 1 to 10",
+    r"scale of 1-10",
+    r"on a scale",
+    r"rate the severity",
+    r"the severity",
+    r"severity or impact",
+    r"how long have you had",
+    r"more than a week",
+    r"less than a week",
+    r"few days ago",
+    r"is very severe",
+    r"are the .* painful",
+    r"accompanied by",
+    r"any other symptom",
+    r"have you taken any",
+    r"measured body temperature",
+    r"are you feeling",
+    r"quick clarifying questions"
+]
+
+ANALYTICS_SOCIAL_GREETINGS = {
+    "hello", "hi", "hey", "kamusta", "kumusta", "musta", "magandang umaga",
+    "magandang araw", "magandang hapon", "magandang gabi", "good morning",
+    "good afternoon", "good evening", "good day", "greetings", "yo", "yow",
+    "yoo", "sup", "wassup", "whats up", "what's up", "hello po", "hi po",
+    "kamusta po", "kumusta po", "hello doc", "hi doc", "how are you",
+    "thank you", "thanks", "salamat", "salamat po", "thank you po",
+    "maraming salamat", "daghang salamat", "ok", "okay", "yes", "no", "cge", "sige"
+}
+
+def is_analytics_ignorable_text(text: str) -> bool:
+    """Returns True if the text is a social greeting or an intake questionnaire response."""
+    if not text or not text.strip():
+        return True
+    clean = text.strip().lower()
+    
+    # 1. Intake questionnaire answers
+    for pat in ANALYTICS_QUESTIONNAIRE_PATTERNS:
+        if re.search(pat, clean):
+            return True
+
+    # 2. Pure social greetings / short closure
+    if clean in ANALYTICS_SOCIAL_GREETINGS:
+        return True
+    words = clean.split()
+    if len(words) <= 2 and any(w in ANALYTICS_SOCIAL_GREETINGS for w in words):
+        has_symptom_word = any(
+            any(k in clean for k in sym["keywords"])
+            for sym in ANALYTICS_CANONICAL_SYMPTOMS
+        )
+        if not has_symptom_word:
+            return True
+            
+    return False
+
+def extract_canonical_symptoms_for_analytics(text: str, ai_response: str = "") -> list:
+    """Extracts clean clinical symptom categories from consultation text."""
+    if is_analytics_ignorable_text(text):
+        return []
+        
+    clean_text = text.strip().lower()
+    found = set()
+    
+    # Match against canonical dictionary
+    for sym in ANALYTICS_CANONICAL_SYMPTOMS:
+        for kw in sym["keywords"]:
+            pattern = r"(?<!\w)" + re.escape(kw) + r"(?!\w)"
+            if re.search(pattern, clean_text):
+                found.add(sym["name"])
+                break
+        if sym["name"] not in found and "regex" in sym:
+            for reg in sym["regex"]:
+                if re.search(reg, clean_text):
+                    found.add(sym["name"])
+                    break
+                
+    # If not found directly in user text, check if ai_response header mentions the symptom
+    if not found and ai_response:
+        clean_resp = ai_response.lower()
+        for sym in ANALYTICS_CANONICAL_SYMPTOMS:
+            for kw in sym["keywords"]:
+                pattern = r"(?<!\w)" + re.escape(kw) + r"(?!\w)"
+                if re.search(pattern, clean_resp[:180]):
+                    found.add(sym["name"])
+                    break
+            if sym["name"] not in found and "regex" in sym:
+                for reg in sym["regex"]:
+                    if re.search(reg, clean_resp[:180]):
+                        found.add(sym["name"])
+                        break
+        # Also check markdown header title (e.g. **Gastritis - Clinical Assessment**)
+        if not found:
+            match = re.search(r'\*\*(?:[^\w\s]*\s*)?([A-Za-z0-9\s/]+?)\s*-\s*(?:Clinical|Offline)?\s*Assessment\*\*', ai_response, re.IGNORECASE)
+            if match:
+                title = match.group(1).strip()
+                if title and len(title) <= 30 and title.lower() not in ["consultation", "medical", "assessment", "general"]:
+                    found.add(title.title())
+                    
+    return list(found)
+
 @app.get("/api/admin/analytics")
 async def get_admin_analytics(authorization: str = Header(None)):
     verify_admin_token(authorization)
@@ -3272,16 +3493,29 @@ async def get_admin_analytics(authorization: str = Header(None)):
             else:
                 triage_summary["UNKNOWN"] += row['count']
                 
-        # 3. Trending Symptoms
-        cursor.execute("SELECT symptoms, COUNT(*) as count FROM symptom_logs GROUP BY symptoms ORDER BY count DESC LIMIT 5")
-        trending_symptoms = []
-        for row in cursor.fetchall():
-            for symptom in row['symptoms'].split(','):
-                s = symptom.strip()
-                if s: trending_symptoms.append({"symptom": s, "count": row['count']})
+        # 3. Trending Symptoms (Dynamic, Clean Clinical Categorization)
+        cursor.execute("""
+            SELECT symptoms, ai_response, created_at 
+            FROM symptom_logs 
+            ORDER BY created_at DESC 
+            LIMIT 1000
+        """)
+        symptom_rows = cursor.fetchall() or []
+        
+        symptom_counter = Counter()
+        for row in symptom_rows:
+            raw_sym = row.get('symptoms', '')
+            ai_resp = row.get('ai_response', '')
+            detected = extract_canonical_symptoms_for_analytics(raw_sym, ai_resp)
+            for s in detected:
+                symptom_counter[s] += 1
                 
-        # Limit to top 5 after splitting
-        trending_symptoms = sorted(trending_symptoms, key=lambda x: x['count'], reverse=True)[:5]
+        # Sort deterministically: highest count first, then alphabetical tie-break
+        sorted_trending = sorted(
+            [{"symptom": s, "count": c} for s, c in symptom_counter.items()],
+            key=lambda x: (-x['count'], x['symptom'])
+        )
+        trending_symptoms = sorted_trending[:5]
         
         # 4. AI Feedback Summary
         cursor.execute("SELECT SUM(CASE WHEN user_feedback = 1 THEN 1 ELSE 0 END) as good_feedback, SUM(CASE WHEN user_feedback = -1 THEN 1 ELSE 0 END) as bad_feedback FROM symptom_logs")
