@@ -482,6 +482,21 @@ def get_pacific_quota_window():
         "tz_label": tz_label
     }
 
+def to_philippine_datetime(dt):
+    """Converts a UTC datetime (from cloud database) to Philippine Standard Time (PHT, UTC+8)."""
+    if not dt:
+        return None
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    if isinstance(dt, datetime):
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None)
+        return dt + timedelta(hours=8)
+    return None
+
 def ensure_offline_symptoms_table():
     """Create the offline_symptoms table if it doesn't exist and seed defaults."""
     conn = None
@@ -3691,9 +3706,13 @@ async def get_history(user_id: int):
         )
         logs = cursor.fetchall()
         for log in logs:
-            created_at = log.get('created_at')
-            log['created_at_raw'] = created_at.isoformat() if created_at else ""
-            log['created_at'] = created_at.strftime("%b %d, %Y - %I:%M %p") if created_at else ""
+            pht_time = to_philippine_datetime(log.get('created_at'))
+            if pht_time:
+                log['created_at_raw'] = pht_time.isoformat()
+                log['created_at'] = pht_time.strftime("%b %d, %Y - %I:%M %p")
+            else:
+                log['created_at_raw'] = ""
+                log['created_at'] = ""
             for field in ['otc_medications', 'foods_to_eat', 'foods_to_avoid', 'lifestyle_changes']:
                 raw_val = log.get(field)
                 if raw_val:
@@ -4026,7 +4045,8 @@ async def check_symptoms(request: SymptomRequest):
         if recent_logs:
             history_lines = []
             for log in recent_logs:
-                date_str = log['created_at'].strftime("%Y-%m-%d") if log['created_at'] else "Unknown Date"
+                pht_time = to_philippine_datetime(log.get('created_at'))
+                date_str = pht_time.strftime("%Y-%m-%d %I:%M %p") if pht_time else "Unknown Date"
                 history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
             history_text = "\n".join(history_lines)
     except Exception as e:
@@ -4203,7 +4223,8 @@ async def check_symptoms_stream(request: SymptomRequest):
         if recent_logs:
             history_lines = []
             for log in recent_logs:
-                date_str = log['created_at'].strftime("%Y-%m-%d") if log['created_at'] else "Unknown Date"
+                pht_time = to_philippine_datetime(log.get('created_at'))
+                date_str = pht_time.strftime("%Y-%m-%d %I:%M %p") if pht_time else "Unknown Date"
                 history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
             history_text = "\n".join(history_lines)
     except Exception as e:
@@ -4374,7 +4395,8 @@ async def export_medical_report(user_id: int):
         pdf.cell(0, 10, "No previous symptom logs found for this patient.", ln=True)
     else:
         for log in logs:
-            date_str = log['created_at'].strftime("%B %d, %Y - %I:%M %p") if log['created_at'] else "Unknown Date"
+            pht_time = to_philippine_datetime(log.get('created_at'))
+            date_str = pht_time.strftime("%B %d, %Y - %I:%M %p") if pht_time else "Unknown Date"
             
             # Print the Date and Triage Tier
             pdf.set_font("Helvetica", 'B', 11)
@@ -4679,8 +4701,9 @@ async def get_ai_monitoring(authorization: str = Header(None)):
         """)
         logs = cursor.fetchall()
         for log in logs:
-            if log.get('created_at'):
-                log['created_at'] = log['created_at'].isoformat()
+            pht_time = to_philippine_datetime(log.get('created_at'))
+            if pht_time:
+                log['created_at'] = pht_time.isoformat()
         return {"status": "success", "logs": logs}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
