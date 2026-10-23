@@ -84,12 +84,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 38
-APP_LATEST_VERSION_NAME = "1.3.7"
+APP_LATEST_VERSION_CODE = 39
+APP_LATEST_VERSION_NAME = "1.3.8"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Clinical PDF Medical Record Export: Upgraded downloaded reports to hospital-grade layout with complete patient demographics, color-coded triage indicators, physician evaluation notes, and comprehensive 4-point clinical guidance (OTC medications, diet plan, food triggers to avoid, and lifestyle measures).\n"
-    "• Expanded Clinical AI Diagnostics: Added dedicated clinical intake protocols and clarifying questions for ordinary wounds, cuts, scrapes, and animal bites/scratches with rapid rabies/tetanus risk evaluation."
+    "• Emergency Reassurance Banner: Added a calm 'Don't Panic • Stay Calm' guidance banner to RED triage responses in chat to keep users grounded and provide immediate composed safety instructions.\n"
+    "• Clinical PDF Medical Record Export: Upgraded downloaded reports to hospital-grade layout with complete patient demographics, color-coded triage indicators, physician evaluation notes, and comprehensive 4-point clinical guidance."
 )
 
 @app.get("/api/app-version")
