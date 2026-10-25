@@ -84,12 +84,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 40
-APP_LATEST_VERSION_NAME = "1.3.9"
+APP_LATEST_VERSION_CODE = 41
+APP_LATEST_VERSION_NAME = "1.3.10"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Dependent & Family Care Consultation: Caregivers and parents can now consult on behalf of children or family members with persistent dependent sessions, pediatric safety dosing (Calpol/Tempra mg/kg, zero adult tablets/aspirin), and isolated medical history logs.\n"
-    "• Continuous Care Memory: Seamless check-ins remembering past dependent consultations when returning to chat."
+    "• Responsive Modal Inset Fix: Fixed consultation button clipping on devices with 3-button navigation bars and gesture insets using adaptive SafeArea.\n"
+    "• Dependent & Family Care Consultation: Caregivers and parents can consult on behalf of children with persistent dependent sessions, pediatric safety dosing, and isolated logs."
 )
 
 @app.get("/api/app-version")

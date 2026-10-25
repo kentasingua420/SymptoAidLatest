@@ -2074,22 +2074,32 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (sheetContext, setModalState) {
+            final mediaQuery = MediaQuery.of(sheetContext);
+            final double bottomInset = mediaQuery.viewInsets.bottom;
+            final double maxHeight = mediaQuery.size.height * 0.90;
+
             return Container(
-              padding: EdgeInsets.only(
-                top: 16,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
-              ),
+              constraints: BoxConstraints(maxHeight: maxHeight),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
               ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+              child: SafeArea(
+                top: false,
+                bottom: true,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    top: 16,
+                    left: 20,
+                    right: 20,
+                    bottom: bottomInset > 0 ? (bottomInset + 16) : 20,
+                  ),
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                     Center(
                       child: Container(
                         width: 40,
@@ -2521,10 +2531,13 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 12),
                   ],
                 ),
               ),
-            );
+            ),
+          ),
+        );
           },
         );
       },
