@@ -330,7 +330,14 @@ def detect_user_language(text: str) -> str:
 
     return "English"
 
-def check_social_greeting_or_gratitude(text: str, user_name: str = "", recent_symptom: str = "") -> tuple[bool, str, str]:
+def check_social_greeting_or_gratitude(
+    text: str, 
+    user_name: str = "", 
+    recent_symptom: str = "",
+    is_dependent: bool = False,
+    dependent_name: str = "",
+    dependent_rel: str = ""
+) -> tuple[bool, str, str]:
     """
     Returns (is_social, category, response_text).
     category is 'greeting', 'gratitude', or 'closure'.
@@ -376,6 +383,21 @@ def check_social_greeting_or_gratitude(text: str, user_name: str = "", recent_sy
         "how are you", "how are you doing", "hello assistant", "good day po", "hola"
     }
     if clean in greetings or t in greetings or (len(words) <= 3 and any(w in ["hello", "hi", "hey", "kamusta", "kumusta"] for w in words)):
+        if is_dependent and dependent_name:
+            if recent_symptom:
+                reply = (
+                    f"Hello! Kamusta na po ang lagay ni {dependent_name}? "
+                    f"Napansin ko ang inyong huling konsultasyon tungkol sa kanyang **{recent_symptom}** — kamusta na po ang kanyang pakiramdam ngayon? "
+                    f"Bumaba na ba ang kanyang lagnat o karamdaman, o may bago po ba kayong napapansing sintomas sa kanya?"
+                )
+            else:
+                reply = (
+                    f"Hello! Kumusta na po ang lagay ni {dependent_name}? "
+                    f"Nandito ako upang tumulong sa pangangalaga sa kanyang kalusugan. "
+                    f"May mga sintomas po ba siyang nararamdaman o kailangan ninyo ng tulong ngayon?"
+                )
+            return True, "greeting", reply
+
         name_str = f", {user_name}" if user_name and user_name.lower() not in ["unknown", "user"] else ""
         if recent_symptom:
             reply = (
@@ -397,19 +419,35 @@ def check_social_greeting_or_gratitude(text: str, user_name: str = "", recent_sy
         "thanks a lot", "ty", "salamat doc", "thank you doc"
     }
     if clean in gratitude or (len(words) <= 4 and any(w in ["thanks", "thank", "salamat"] for w in words)):
-        reply = (
-            "You're very welcome! Please take good care of yourself, get plenty of rest, "
-            "and stay well hydrated. If your symptoms change or worsen, feel free to reach out anytime or consult a doctor."
-        )
+        if is_dependent and dependent_name:
+            reply = (
+                f"Walang anuman po! Alagaan po nating mabuti si {dependent_name}. "
+                f"Siguruhing nakakapagpahinga siya nang maayos at napapainom ng sapat na tubig o likido. "
+                f"Kung may bago po kayong mapansin sa kanyang kalagayan o hindi bumababa ang lagnat/sintomas, kumonsulta agad sa pediatrician."
+            )
+        else:
+            reply = (
+                "You're very welcome! Please take good care of yourself, get plenty of rest, "
+                "and stay well hydrated. If your symptoms change or worsen, feel free to reach out anytime or consult a doctor."
+            )
         return True, "gratitude", reply
 
     # 3. Closure
-    closure = {"bye", "goodbye", "paalam", "bye bye", "see you", "ingat", "take care"}
-    if clean in closure:
-        reply = (
-            "Take care and stay safe! If you need any more health guidance or symptom checks, "
-            "SymptoAid is always here for you."
-        )
+    closure = {
+        "bye", "goodbye", "paalam", "bye bye", "see you", "ingat", "take care",
+        "bye po", "goodbye po", "paalam po", "see you po", "ingat po", "take care po"
+    }
+    if clean in closure or (len(words) <= 3 and any(w in ["bye", "goodbye", "paalam", "ingat"] for w in words)):
+        if is_dependent and dependent_name:
+            reply = (
+                f"Maraming salamat! Ingatan po ninyo si {dependent_name}. "
+                f"Bantayan po ang kanyang temperatura at ginhawa. Magpagaling sana siya agad!"
+            )
+        else:
+            reply = (
+                "Take care and stay safe! If you need any more health guidance or symptom checks, "
+                "SymptoAid is always here for you."
+            )
         return True, "closure", reply
 
     return False, "", ""
@@ -1136,7 +1174,7 @@ def is_answering_clarifying_questions(
 
     return False
 
-def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_disease: str):
+def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_disease: str, profile: Optional[dict] = None):
     """Guarantees that recommendations object has otc_medications, foods_to_eat, foods_to_avoid, and lifestyle_changes populated."""
     recs = data.setdefault("recommendations", {})
     if not isinstance(recs, dict):
@@ -1145,6 +1183,22 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
 
     t = (symptoms_text + " " + (predicted_disease or "")).lower()
     tier = str(data.get("triage_tier", "GREEN")).upper()
+
+    p = profile or {}
+    age_str = str(p.get("age", "")).lower()
+    is_pediatric = False
+    if p.get("is_dependent") and str(p.get("relationship", "")).lower() in ["child", "baby", "infant", "toddler", "son", "daughter", "kid"]:
+        is_pediatric = True
+    elif "month" in age_str or "mo" in age_str:
+        is_pediatric = True
+    else:
+        num_m = re.search(r'\b(\d+)\b', age_str)
+        if num_m:
+            try:
+                if int(num_m.group(1)) < 12:
+                    is_pediatric = True
+            except Exception:
+                pass
 
     has_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|kalipong|lightheaded|nausea|unsteady)\b', t))
     has_headache = bool(re.search(r'\b(headache|migraine|ulo|labad)\b', t)) or bool(re.search(r'\bhead\s+pain\b|\bhead\s+hurts\b', t))
@@ -1160,7 +1214,39 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
     has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
 
     if not recs.get("otc_medications"):
-        if "RED" in tier:
+        if is_pediatric:
+            if "RED" in tier:
+                recs["otc_medications"] = [
+                    "URGENT: Bring the child immediately to the nearest emergency room or pediatrician for emergency assessment.",
+                    "Paracetamol Infant Drops or Syrup (Calpol / Tempra) at 10-15 mg/kg may be given for comfort while seeking urgent care if advised by doctor."
+                ]
+            elif has_fever or has_headache:
+                recs["otc_medications"] = [
+                    "Paracetamol Oral Suspension (Calpol / Tempra Drops 100mg/mL for infants, or Syrup 120mg/5mL or 250mg/5mL for children) dosed strictly at 10-15 mg/kg per dose every 4-6 hours (use calibrated syringe/dropper provided).",
+                    "Cool water sponge bath on forehead and neck to help bring down temperature naturally.",
+                    "⚠️ Strict Safety Rule: ABSOLUTELY NO Aspirin or adult cold tablets (fatal Reye's syndrome risk)."
+                ]
+            elif has_cough:
+                recs["otc_medications"] = [
+                    "Pediatric Carbocisteine (Solmux Pediatric Syrup 100mg/5mL or Infant Drops) dosed strictly per pediatrician instructions or weight chart.",
+                    "Ensure frequent warm fluid intake (water, warm soup) to thin out mucus naturally."
+                ]
+            elif has_colds:
+                recs["otc_medications"] = [
+                    "Sterile Saline Nasal Drops/Spray (Sterimar Baby / Muconase) to safely soften and loosen nasal mucus.",
+                    "Infant nasal aspirator bulb to gently clear congestion before feeding and sleep."
+                ]
+            elif has_stomach:
+                recs["otc_medications"] = [
+                    "Oral Rehydration Salts (Pedialyte 45 / Hydrite) given in small, frequent sips to prevent dehydration.",
+                    "Continue breastmilk or regular milk feeding; consult pediatrician promptly if vomiting persists."
+                ]
+            else:
+                recs["otc_medications"] = [
+                    "Paracetamol Oral Suspension (Calpol / Tempra) dosed strictly at 10-15 mg/kg per dose if discomfort occurs.",
+                    "Consult pediatrician before starting any new pediatric medication."
+                ]
+        elif "RED" in tier:
             recs["otc_medications"] = [
                 "Prioritize immediate emergency hospital or clinic evaluation before taking unprescribed medication.",
                 "Paracetamol 500mg (Biogesic) may be considered for temporary pain/fever relief while seeking urgent care if safe for you."
@@ -1381,7 +1467,26 @@ async def call_gemini_analysis(
     prof_name = p.get('full_name', '')
 
     # 0. Instant Social Fast-Path: Greetings, Gratitude, Closures (Zero Latency, Zero Rogue Cards, Zero Quota Consumption)
-    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(symptoms_text, prof_name)
+    is_dep = bool(p.get('is_dependent'))
+    dep_rel = p.get('relationship', 'Dependent')
+    recent_sym_found = ""
+    if history_text:
+        m = re.search(r'Symptom:\s*([^|\n]+)', history_text)
+        if m:
+            recent_sym_found = m.group(1).strip()
+        else:
+            m2 = re.search(r'Symptoms Reported:\s*([^|\n]+)', history_text)
+            if m2:
+                recent_sym_found = m2.group(1).strip()
+
+    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(
+        symptoms_text,
+        user_name=prof_name,
+        recent_symptom=recent_sym_found,
+        is_dependent=is_dep,
+        dependent_name=prof_name if is_dep else "",
+        dependent_rel=dep_rel if is_dep else ""
+    )
     if is_social:
         return {
             "triage_tier": "GREEN",
@@ -1502,11 +1607,22 @@ async def call_gemini_analysis(
          Do NOT provide OTC medications, dietary advice, or lifestyle advice cards yet. The patient has not answered your clarifying questions!
         """
 
+    dep_header = ""
+    if p.get('is_dependent'):
+        dep_header = f"""
+    ⚠️ ACTIVE DEPENDENT / PROXY CONSULTATION (PRIMARY PATIENT IS {prof_name.upper()}):
+    - The user sending these messages is the CAREGIVER ({p.get('caregiver_name', 'Caregiver')}) speaking ON BEHALF OF their {p.get('relationship', 'Dependent')} ({prof_name}).
+    - The ACTUAL PATIENT to evaluate is {prof_name} (Age: {prof_age}, Weight: {prof_weight}, Gender: {prof_gender}, Allergies: {prof_allergies}).
+    - STRICT CONTINUOUS DEPENDENT LOCK: As long as this Dependent profile is active (user has NOT pressed '✕' or 'Switch to Me'), EVERY symptom, follow-up, or inquiry (even if phrased in first person like 'masakit ang ulo', 'nilalagnat', 'ano gamot', 'pwede ba maligo') MUST be treated as occurring to {prof_name}. NEVER assume the adult caregiver is the patient!
+    - DRUG SAFETY & DOSING: NEVER recommend adult tablets (e.g. 500mg adult paracetamol) or adult-only medications. Provide strictly pediatric formulations (syrups, drops) with weight-based dosing for {prof_name} ({prof_weight}). ZERO aspirin.
+    - EMPATHETIC ADDRESS: Address the caregiver directly referring to {prof_name} by name or relationship (e.g., 'Para kay {prof_name}...', 'Para sa iyong {p.get('relationship', 'anak')}...', 'Kumusta po si {prof_name}?').
+    """
+
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
 
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
@@ -1523,7 +1639,12 @@ async def call_gemini_analysis(
        - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
        - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
        - Focus strictly on the primary symptom, immediate reassurance, and clear next steps.
-    3. If the patient sends a greeting like "hello", "hi", etc., acknowledge them by name of their last reported condition and ask for a follow-up update.
+    3. GREETINGS & RETURNING CARE CONTINUITY:
+       - If the user sends a greeting like "hello", "hi", "kamusta", etc.:
+         * If this is an active Dependent Consultation for {p.get('relationship', 'Dependent')} ({prof_name}):
+           Acknowledge the caregiver and explicitly ask how {prof_name} is currently doing (referencing any prior symptoms in their history, e.g. "Kumusta na po ang lagay ni {prof_name}? Bumaba na ba ang kanyang lagnat?").
+         * If personal profile: acknowledge the user by name and check in on their prior condition.
+       - STRICT CONTINUOUS DEPENDENT LOCK: As long as this Dependent profile is active (the user has not pressed the '✕' chip button or 'Switch to Me'), the AI MUST ALWAYS treat the entire consultation as strictly for {prof_name}. All questions, symptom evaluations, medication recommendations, and home remedies must be tailored for {prof_name}, NOT the adult caregiver.
     4. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs and their active pill tracker.
     {conversational_diagnosis_rule}
     5. Always assign a triage tier based on the FULL picture (current message + history + active pills combined).
@@ -1559,16 +1680,18 @@ async def call_gemini_analysis(
          c) MANDATORY MATERNAL SAFETY NOTE: In BOTH your "reply" and "recommendations.otc_medications", ALWAYS include the explicit warning note:
             "⚠️ Maternal Safety Note: Because you are pregnant / breastfeeding, always consult your OB-GYN or attending physician before taking any medication, even over-the-counter remedies."
     10. PEDIATRIC (< 12 YEARS) VS. ADULT OTC DOSING (CRITICAL DRUG SAFETY RULE):
-       - Parse patient's Age from PATIENT PROFILE or message:
-         a) PEDIATRIC PATIENTS (< 12 YEARS OLD):
+       - Parse patient's Age and Dependent status from PATIENT PROFILE:
+         a) PEDIATRIC PATIENTS (< 12 YEARS OLD / INFANTS / TODDLERS):
+            * Address the caregiver warmly and clearly (e.g. "Para sa iyong anak / For your child...").
             * ABSOLUTELY ZERO ASPIRIN (fatal Reye's syndrome risk).
             * NEVER recommend adult 500mg tablets or multi-ingredient cold capsules (Alaxan FR, Neozep Forte adult tablets).
             * ONLY recommend pediatric liquid formulations (oral suspensions, drops, syrups) such as:
-              - Calpol / Tempra Paracetamol Drops (infants) or Syrup (120mg/5mL or 250mg/5mL for children) dosed strictly by child's weight/age every 4–6 hours.
+              - Calpol / Tempra Paracetamol Drops (infants) or Syrup (120mg/5mL or 250mg/5mL for children) dosed strictly by child's weight (10–15 mg/kg per dose every 4–6 hours, max 5 doses in 24 hours). If weight is provided (e.g. 14 kg), calculate or state the approximate recommended single dose (e.g. 140 mg – 210 mg, approx 3 to 4.5 mL of 250mg/5mL syrup).
               - Solmux / Mucosolvan Pediatric Syrup for cough.
               - Saline nasal drops/spray (Muconase, Sterimar Baby) for nasal congestion.
               - Pedialyte / Hydrite Oral Rehydration Salts for diarrhea/vomiting.
             * Emphasize: Always dose strictly according to child's weight or pediatrician's advice using the calibrated measuring syringe/cup provided.
+            * INFANT RED FLAG: If the child is an infant under 3 months old with fever (> 38.0°C / 100.4°F), or shows lethargy/difficulty breathing, assign RED tier immediately and instruct immediate hospital/pediatric ER care.
          b) ADULTS & ADOLESCENTS (12+ YEARS OLD):
             * Recommend standard adult tablets/capsules (e.g. Biogesic 500mg tablet, Neozep Forte, Medicol Advance).
 
@@ -1725,7 +1848,7 @@ async def call_gemini_analysis(
         # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
         data["clarifying_questions"] = []
         # 2. Ensure all recommendation cards are fully populated
-        _ensure_clinical_recommendations(data, symptoms_text, predicted_disease)
+        _ensure_clinical_recommendations(data, symptoms_text, predicted_disease, profile)
     else:
         # STEP 1: INITIAL SYMPTOM INTAKE
         # 1. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
@@ -2017,7 +2140,7 @@ async def stream_gemini_analysis(
 
                     if is_turn_2:
                         parsed["clarifying_questions"] = []
-                        _ensure_clinical_recommendations(parsed, symptoms_text, predicted_disease)
+                        _ensure_clinical_recommendations(parsed, symptoms_text, predicted_disease, profile)
                     else:
                         parsed["recommendations"] = {
                             "otc_medications": [],

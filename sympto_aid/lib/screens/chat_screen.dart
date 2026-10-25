@@ -73,6 +73,8 @@ class _ChatScreenState extends State<ChatScreen> {
   String _aiMode = 'fast'; // 'fast' = Fast Mode (2-4s), 'deep' = Deep Clinical Mode (thorough reasoning)
 
   bool _isOffline = false;
+  Map<String, dynamic>? _activeDependent;
+  Map<String, dynamic>? _rememberedDependent;
 
   int _dailyLimit = 20;
   int _usedToday = 0;
@@ -90,6 +92,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _fetchDailyUsage();
     _initSpeech();
     _loadAiModePreference();
+    _loadRememberedDependent();
   }
 
   Future<void> _loadAiModePreference() async {
@@ -663,53 +666,61 @@ class _ChatScreenState extends State<ChatScreen> {
     // ── ACTIVE PILL TRACKER CONTEXT ──────────────────────────────────────────
     String? activeMedicationContext;
     String? activePillDrug;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final prefix = 'med_tracker_${userId}_';
-      final drug = prefs.getString('${prefix}drug');
-      final status = prefs.getString('${prefix}status') ?? 'IDLE';
-      final startTimeStr = prefs.getString('${prefix}start_time');
-      final dose = prefs.getInt('${prefix}dose') ?? 0;
-      if (drug != null && (status == 'COUNTDOWN' || status == 'CHECKIN_DUE')) {
-        activePillDrug = drug;
-        String elapsedStr = 'recently';
-        if (startTimeStr != null) {
-          final start = DateTime.tryParse(startTimeStr);
-          if (start != null) {
-            final diff = DateTime.now().difference(start);
-            final mins = diff.inMinutes;
-            final hrs = mins ~/ 60;
-            final remMins = mins % 60;
-            if (hrs > 0) {
-              elapsedStr = '$hrs hr $remMins min ago';
-            } else {
-              elapsedStr = '$mins min ago';
+    if (_activeDependent == null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final prefix = 'med_tracker_${userId}_';
+        final drug = prefs.getString('${prefix}drug');
+        final status = prefs.getString('${prefix}status') ?? 'IDLE';
+        final startTimeStr = prefs.getString('${prefix}start_time');
+        final dose = prefs.getInt('${prefix}dose') ?? 0;
+        if (drug != null && (status == 'COUNTDOWN' || status == 'CHECKIN_DUE')) {
+          activePillDrug = drug;
+          String elapsedStr = 'recently';
+          if (startTimeStr != null) {
+            final start = DateTime.tryParse(startTimeStr);
+            if (start != null) {
+              final diff = DateTime.now().difference(start);
+              final mins = diff.inMinutes;
+              final hrs = mins ~/ 60;
+              final remMins = mins % 60;
+              if (hrs > 0) {
+                elapsedStr = '$hrs hr $remMins min ago';
+              } else {
+                elapsedStr = '$mins min ago';
+              }
             }
           }
+          final intervalMins = prefs.getInt('${prefix}interval') ?? 240;
+          final intervalStr = intervalMins >= 60 ? '${intervalMins ~/ 60}-hour' : '$intervalMins-minute';
+          activeMedicationContext = 'Currently taking "$drug" (Dose #$dose taken $elapsedStr). Tracker status: $status ($intervalStr safe interval active).';
         }
-        final intervalMins = prefs.getInt('${prefix}interval') ?? 240;
-        final intervalStr = intervalMins >= 60 ? '${intervalMins ~/ 60}-hour' : '$intervalMins-minute';
-        activeMedicationContext = 'Currently taking "$drug" (Dose #$dose taken $elapsedStr). Tracker status: $status ($intervalStr safe interval active).';
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     // ── OFFLINE INTERCEPT ────────────────────────────────────────────────────
     if (_isOffline) {
       int? offlineUserAge;
       String? offlinePregnancyStatus;
-      try {
-        final cachedProfileStr = prefs.getString('cached_medical_profile_$userId');
-        if (cachedProfileStr != null) {
-          final profileMap = jsonDecode(cachedProfileStr);
-          if (profileMap is Map) {
-            final rawAge = profileMap['age']?.toString();
-            if (rawAge != null) offlineUserAge = int.tryParse(rawAge);
-            offlinePregnancyStatus = profileMap['pregnancy_status']?.toString();
+      if (_activeDependent != null) {
+        final rawAge = _activeDependent!['age']?.toString() ?? '';
+        offlineUserAge = int.tryParse(rawAge.replaceAll(RegExp(r'[^0-9]'), ''));
+        offlinePregnancyStatus = 'Not Applicable';
+      } else {
+        try {
+          final cachedProfileStr = prefs.getString('cached_medical_profile_$userId');
+          if (cachedProfileStr != null) {
+            final profileMap = jsonDecode(cachedProfileStr);
+            if (profileMap is Map) {
+              final rawAge = profileMap['age']?.toString();
+              if (rawAge != null) offlineUserAge = int.tryParse(rawAge);
+              offlinePregnancyStatus = profileMap['pregnancy_status']?.toString();
+            }
           }
-        }
-        offlineUserAge ??= int.tryParse(prefs.getString('user_age') ?? '');
-        offlinePregnancyStatus ??= prefs.getString('user_pregnancy_status');
-      } catch (_) {}
+          offlineUserAge ??= int.tryParse(prefs.getString('user_age') ?? '');
+          offlinePregnancyStatus ??= prefs.getString('user_pregnancy_status');
+        } catch (_) {}
+      }
 
       final localResponse = OfflineSymptomService.matchSymptom(
             text,
@@ -718,7 +729,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ) ?? OfflineSymptomService.unknownOfflineResponse();
 
       String replyText = localResponse['reply'] as String? ?? '';
-      if (activePillDrug != null) {
+      if (_activeDependent == null && activePillDrug != null) {
         final drugLower = activePillDrug.toLowerCase();
         final repLower = replyText.toLowerCase();
         if ((drugLower.contains('paracetamol') || drugLower.contains('biogesic') || drugLower.contains('tempra')) &&
@@ -775,11 +786,12 @@ class _ChatScreenState extends State<ChatScreen> {
           'symptoms_text': text,
           'history': pastSymptoms,
           'language_preference': _selectedLanguage,
-          'active_medication': activeMedicationContext,
+          'active_medication': _activeDependent != null ? null : activeMedicationContext,
           'ai_mode': _aiMode,
           'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
           'is_answering_questions': isAnsweringQuestions,
           'skip_questions': skipQuestions,
+          if (_activeDependent != null) 'dependent_profile': _activeDependent,
         }),
       ).timeout(const Duration(seconds: 60));
 
@@ -1534,6 +1546,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (!_isOffline) _buildAiModeSelector(),
+                  if (_isOffline) _buildOfflineTopBar(),
+                  if (_activeDependent != null) _buildActiveDependentBanner(),
                   _buildSuggestionBar(),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
@@ -1754,7 +1768,791 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
             ),
           ),
+          const Spacer(),
+          _buildDependentSelectorChip(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildOfflineTopBar() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFBFD),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.8),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.wifi_off_rounded, size: 12, color: Color(0xFF92400E)),
+                SizedBox(width: 4),
+                Text(
+                  'Offline Mode',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          _buildDependentSelectorChip(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDependentSelectorChip() {
+    final bool hasDep = _activeDependent != null;
+    final String label = hasDep
+        ? (_activeDependent!['name']?.toString().trim().isNotEmpty == true
+            ? _activeDependent!['name'].toString().trim()
+            : (_activeDependent!['relationship'] ?? 'Child'))
+        : 'For Dependent';
+
+    return Tooltip(
+      message: hasDep
+          ? 'Currently consulting for ${_activeDependent!['name']?.toString().trim().isNotEmpty == true ? _activeDependent!['name'] : _activeDependent!['relationship'] ?? 'Dependent'}. Tap to edit or switch back.'
+          : 'For Dependent: Consult on behalf of a child, elderly parent, or family member with custom safety and dosing.',
+      triggerMode: TooltipTriggerMode.longPress,
+      preferBelow: false,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+        onTap: _showDependentProfileSheet,
+        borderRadius: BorderRadius.circular(16),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: hasDep ? const Color(0xFFEFF6FF) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: hasDep ? const Color(0xFF2563EB) : const Color(0xFFCBD5E1),
+              width: hasDep ? 1.2 : 1.0,
+            ),
+            boxShadow: hasDep
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF2563EB).withOpacity(0.12),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    )
+                  ]
+                : [],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                hasDep ? Icons.child_care_rounded : Icons.people_outline_rounded,
+                size: 13,
+                color: hasDep ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
+              ),
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 130),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: hasDep ? FontWeight.w800 : FontWeight.w600,
+                    color: hasDep ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
+                  ),
+                ),
+              ),
+              if (hasDep) ...[
+                const SizedBox(width: 4),
+                GestureDetector(
+                  onTap: () {
+                    _setActiveDependent(null);
+                    AppToast.showInfo(
+                      context,
+                      title: 'Personal Profile',
+                      message: 'Switched back to your personal medical profile.',
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.only(left: 2),
+                    child: Icon(Icons.close_rounded, size: 13, color: Color(0xFF1D4ED8)),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(width: 2),
+                const Icon(Icons.arrow_drop_down, size: 14, color: Color(0xFF64748B)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+
+  Widget _buildActiveDependentBanner() {
+    if (_activeDependent == null) return const SizedBox.shrink();
+    final rel = _activeDependent!['relationship'] ?? 'Child';
+    final name = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
+        ? _activeDependent!['name'].toString().trim()
+        : rel;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: const BoxDecoration(
+        color: Color(0xFFEFF6FF),
+        border: Border(
+          top: BorderSide(color: Color(0xFFDBEAFE), width: 0.8),
+          bottom: BorderSide(color: Color(0xFFBFDBFE), width: 1.0),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDBEAFE),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Icon(Icons.child_care_rounded, size: 14, color: Color(0xFF1D4ED8)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: RichText(
+              overflow: TextOverflow.ellipsis,
+              text: TextSpan(
+                style: const TextStyle(fontSize: 12.0, color: Color(0xFF1E3A8A)),
+                children: [
+                  const TextSpan(text: 'Consulting for: ', style: TextStyle(fontWeight: FontWeight.w500)),
+                  TextSpan(
+                    text: name,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: _showDependentProfileSheet,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Text(
+                'Edit',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF2563EB),
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: () {
+              _setActiveDependent(null);
+              AppToast.showInfo(
+                context,
+                title: 'Personal Profile',
+                message: 'Switched back to your personal medical profile.',
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFF93C5FD)),
+              ),
+              child: const Text(
+                'Switch to Me',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1D4ED8),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setActiveDependent(Map<String, dynamic>? data) async {
+    setState(() {
+      _activeDependent = data;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = prefs.getInt('user_id') ?? 0;
+      final activeKey = 'active_dependent_profile_${userId}_v1';
+      final lastKey = 'last_dependent_profile_${userId}_v1';
+      if (data != null) {
+        final encoded = jsonEncode(data);
+        await prefs.setString(activeKey, encoded);
+        await prefs.setString(lastKey, encoded);
+        await prefs.setString('active_dependent_profile_v1', encoded);
+        await prefs.setString('last_dependent_profile_v1', encoded);
+        _rememberedDependent = data;
+      } else {
+        await prefs.remove(activeKey);
+        await prefs.remove('active_dependent_profile_v1');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadRememberedDependent() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = prefs.getInt('user_id') ?? 0;
+      final activeKey = 'active_dependent_profile_${userId}_v1';
+      final lastKey = 'last_dependent_profile_${userId}_v1';
+
+      // 1. Maintain active dependent session across app restarts until user presses X or Switch to Me
+      final activeRaw = prefs.getString(activeKey) ?? prefs.getString('active_dependent_profile_v1');
+      if (activeRaw != null && activeRaw.isNotEmpty) {
+        final decodedActive = jsonDecode(activeRaw);
+        if (decodedActive is Map) {
+          final map = Map<String, dynamic>.from(decodedActive);
+          if (mounted) {
+            setState(() {
+              _activeDependent = map;
+            });
+          } else {
+            _activeDependent = map;
+          }
+        }
+      }
+
+      // 2. Load last profile for pre-filling the sheet
+      final raw = prefs.getString(lastKey) ?? prefs.getString('last_dependent_profile_v1');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _rememberedDependent = Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _showDependentProfileSheet() {
+    final existing = _activeDependent;
+    final initial = existing ?? _rememberedDependent;
+    String selectedRel = initial?['relationship']?.toString() ?? 'Child';
+    final nameCtrl = TextEditingController(text: initial?['name']?.toString() ?? '');
+    final ageCtrl = TextEditingController(text: initial?['age']?.toString() ?? '');
+    String ageUnit = initial?['age_unit']?.toString() ?? 'years';
+    final weightCtrl = TextEditingController(text: initial?['weight']?.toString() ?? '');
+    String weightUnit = initial?['weight_unit']?.toString() ?? 'kg';
+    String selectedGender = initial?['gender']?.toString() ?? 'Male';
+    final allergyCtrl = TextEditingController(text: initial?['allergies']?.toString() ?? 'None');
+    String? ageErrorText;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (sheetContext, setModalState) {
+            return Container(
+              padding: EdgeInsets.only(
+                top: 16,
+                left: 20,
+                right: 20,
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.family_restroom_rounded, color: Color(0xFF0066FF), size: 22),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Consult for Dependent / Family',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0A2540),
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Dosing & safety adapt specifically for this person',
+                                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 20, color: Color(0xFF64748B)),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('Relationship', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _buildChoiceChip('Child 👶', selectedRel == 'Child', () => setModalState(() => selectedRel = 'Child')),
+                        _buildChoiceChip('Elderly Parent 👴', selectedRel == 'Elderly Parent', () => setModalState(() => selectedRel = 'Elderly Parent')),
+                        _buildChoiceChip('Spouse / Partner 💑', selectedRel == 'Spouse / Partner', () => setModalState(() => selectedRel = 'Spouse / Partner')),
+                        _buildChoiceChip('Other 👤', selectedRel == 'Other', () => setModalState(() => selectedRel = 'Other')),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Name', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. Lucas, Nanay, etc.',
+                        hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Age *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 6),
+                              TextField(
+                                controller: ageCtrl,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                onChanged: (val) {
+                                  final trimmed = val.trim();
+                                  if (trimmed.isEmpty) {
+                                    setModalState(() => ageErrorText = null);
+                                    return;
+                                  }
+                                  final parsed = int.tryParse(trimmed);
+                                  if (parsed == null || parsed <= 0) {
+                                    setModalState(() => ageErrorText = 'Must be greater than 0');
+                                    return;
+                                  }
+                                  if (ageUnit == 'years' && parsed > 100) {
+                                    setModalState(() => ageErrorText = 'Age limit is 100 years');
+                                    return;
+                                  } else if (ageUnit == 'months' && parsed > 120) {
+                                    setModalState(() => ageErrorText = 'Limit is 120 months (switch to Yrs)');
+                                    return;
+                                  }
+                                  setModalState(() => ageErrorText = null);
+                                },
+                                decoration: InputDecoration(
+                                  hintText: 'e.g. 3 or 8',
+                                  hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+                                  errorText: ageErrorText,
+                                  errorStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFE53935)),
+                                  errorMaxLines: 2,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFC),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: ageErrorText != null ? const Color(0xFFE53935) : Colors.grey.shade300,
+                                      width: ageErrorText != null ? 1.5 : 1.0,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: ageErrorText != null ? const Color(0xFFE53935) : const Color(0xFF0066FF),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5)),
+                                  focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Unit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 6),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.grey.shade300),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          setModalState(() {
+                                            ageUnit = 'years';
+                                            final parsed = int.tryParse(ageCtrl.text.trim());
+                                            if (parsed != null && parsed > 100) {
+                                              ageErrorText = 'Age limit is 100 years';
+                                            } else if (parsed != null && parsed <= 0) {
+                                              ageErrorText = 'Must be greater than 0';
+                                            } else {
+                                              ageErrorText = null;
+                                            }
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 9),
+                                          decoration: BoxDecoration(
+                                            color: ageUnit == 'years' ? const Color(0xFF0066FF) : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(9),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            'Yrs',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: ageUnit == 'years' ? Colors.white : const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          setModalState(() {
+                                            ageUnit = 'months';
+                                            final parsed = int.tryParse(ageCtrl.text.trim());
+                                            if (parsed != null && parsed > 120) {
+                                              ageErrorText = 'Limit is 120 months (switch to Yrs)';
+                                            } else if (parsed != null && parsed <= 0) {
+                                              ageErrorText = 'Must be greater than 0';
+                                            } else {
+                                              ageErrorText = null;
+                                            }
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 9),
+                                          decoration: BoxDecoration(
+                                            color: ageUnit == 'months' ? const Color(0xFF0066FF) : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(9),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            'Mos',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: ageUnit == 'months' ? Colors.white : const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Weight (kg / lbs)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 6),
+                              TextField(
+                                controller: weightCtrl,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: InputDecoration(
+                                  hintText: 'e.g. 14 or 30',
+                                  hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFC),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Unit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 6),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.grey.shade300),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () => setModalState(() => weightUnit = 'kg'),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 9),
+                                          decoration: BoxDecoration(
+                                            color: weightUnit == 'kg' ? const Color(0xFF0066FF) : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(9),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            'kg',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: weightUnit == 'kg' ? Colors.white : const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () => setModalState(() => weightUnit = 'lbs'),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 9),
+                                          decoration: BoxDecoration(
+                                            color: weightUnit == 'lbs' ? const Color(0xFF0066FF) : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(9),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            'lbs',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: weightUnit == 'lbs' ? Colors.white : const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Text('💡 Weight is essential for calculating accurate pediatric liquid dosing.', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                    const SizedBox(height: 14),
+                    const Text('Gender', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildChoiceChip('Male 👦', selectedGender == 'Male', () => setModalState(() => selectedGender = 'Male')),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildChoiceChip('Female 👧', selectedGender == 'Female', () => setModalState(() => selectedGender = 'Female')),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Known Allergies', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: allergyCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. None, Penicillin, Seafood',
+                        hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0066FF),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          elevation: 0,
+                        ),
+                        onPressed: () {
+                          final ageText = ageCtrl.text.trim();
+                          final parsedAge = int.tryParse(ageText);
+                          if (ageText.isEmpty) {
+                            setModalState(() => ageErrorText = 'Please enter an age');
+                            return;
+                          }
+                          if (parsedAge == null || parsedAge <= 0) {
+                            setModalState(() => ageErrorText = 'Must be greater than 0');
+                            return;
+                          }
+                          if (ageUnit == 'years' && parsedAge > 100) {
+                            setModalState(() => ageErrorText = 'Age limit is 100 years');
+                            return;
+                          }
+                          if (ageUnit == 'months' && parsedAge > 120) {
+                            setModalState(() => ageErrorText = 'Limit is 120 months (switch to Yrs)');
+                            return;
+                          }
+                          final depData = {
+                            'is_dependent': true,
+                            'relationship': selectedRel,
+                            'name': nameCtrl.text.trim(),
+                            'age': ageText,
+                            'age_unit': ageUnit,
+                            'gender': selectedGender,
+                            'weight': weightCtrl.text.trim(),
+                            'weight_unit': weightUnit,
+                            'allergies': allergyCtrl.text.trim().isEmpty ? 'None' : allergyCtrl.text.trim(),
+                          };
+                          _setActiveDependent(depData);
+                          Navigator.pop(ctx);
+                          final displayName = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : selectedRel;
+                          AppToast.showSuccess(
+                            context,
+                            title: 'Consultation Active',
+                            message: 'Consulting for $displayName',
+                          );
+                        },
+                        child: Text(
+                          existing != null ? 'Update Dependent Profile' : 'Start Consultation for $selectedRel',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                    if (existing != null) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: TextButton(
+                          onPressed: () {
+                            _setActiveDependent(null);
+                            Navigator.pop(ctx);
+                            AppToast.showInfo(
+                              context,
+                              title: 'Personal Profile',
+                              message: 'Switched back to your personal medical profile.',
+                            );
+                          },
+                          child: const Text(
+                            'Switch Back to My Profile',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFE53935)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildChoiceChip(String label, bool isSelected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF0066FF) : const Color(0xFFCBD5E1),
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+            color: isSelected ? const Color(0xFF0066FF) : const Color(0xFF475569),
+          ),
+        ),
       ),
     );
   }

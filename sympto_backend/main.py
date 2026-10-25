@@ -84,12 +84,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 39
-APP_LATEST_VERSION_NAME = "1.3.8"
+APP_LATEST_VERSION_CODE = 40
+APP_LATEST_VERSION_NAME = "1.3.9"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Emergency Reassurance Banner: Added a calm 'Don't Panic • Stay Calm' guidance banner to RED triage responses in chat to keep users grounded and provide immediate composed safety instructions.\n"
-    "• Clinical PDF Medical Record Export: Upgraded downloaded reports to hospital-grade layout with complete patient demographics, color-coded triage indicators, physician evaluation notes, and comprehensive 4-point clinical guidance."
+    "• Dependent & Family Care Consultation: Caregivers and parents can now consult on behalf of children or family members with persistent dependent sessions, pediatric safety dosing (Calpol/Tempra mg/kg, zero adult tablets/aspirin), and isolated medical history logs.\n"
+    "• Continuous Care Memory: Seamless check-ins remembering past dependent consultations when returning to chat."
 )
 
 @app.get("/api/app-version")
@@ -783,6 +783,17 @@ class Verify2FALoginRequest(BaseModel):
     device_id: str
     device_name: Optional[str] = None
 
+class DependentProfile(BaseModel):
+    is_dependent: bool = True
+    relationship: Optional[str] = "Child"
+    name: Optional[str] = None
+    age: Optional[str] = ""
+    age_unit: Optional[str] = "years"
+    gender: Optional[str] = "Not specified"
+    weight: Optional[str] = None
+    weight_unit: Optional[str] = "kg"
+    allergies: Optional[str] = "None"
+
 class SymptomRequest(BaseModel):
     user_id: int
     symptoms_text: str
@@ -793,6 +804,7 @@ class SymptomRequest(BaseModel):
     tz_offset_minutes: Optional[int] = 480
     is_answering_questions: Optional[bool] = None
     skip_questions: Optional[bool] = False
+    dependent_profile: Optional[DependentProfile] = None
 
 class FeedbackRequest(BaseModel):
     log_id: int
@@ -4018,22 +4030,78 @@ async def check_symptoms(request: SymptomRequest):
         conn_hist = get_db_connection()
         cursor_hist = conn_hist.cursor(dictionary=True)
         cursor_hist.execute(
-            "SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5",
+            "SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15",
             (request.user_id,)
         )
-        recent_logs = cursor_hist.fetchall()
-        
-        if recent_logs:
-            history_lines = []
-            for log in recent_logs:
-                date_str = log['created_at'].strftime("%Y-%m-%d") if log['created_at'] else "Unknown Date"
-                history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
-            history_text = "\n".join(history_lines)
+        recent_logs = cursor_hist.fetchall() or []
     except Exception as e:
         print(f"History Query Error: {e}")
+        recent_logs = []
     finally:
         if 'cursor_hist' in locals(): cursor_hist.close()
         if 'conn_hist' in locals(): conn_hist.close()
+
+    # Handle Dependent Consultation Override & Isolated Medical History
+    active_medication_context = request.active_medication
+    dependent_tag = ""
+    if request.dependent_profile and request.dependent_profile.is_dependent:
+        dep = request.dependent_profile
+        rel = (dep.relationship or "Dependent").strip()
+        dep_name = dep.name.strip() if dep.name and dep.name.strip() else f"My {rel}"
+        age_val = (dep.age or "").strip()
+        age_unit = (dep.age_unit or "years").strip()
+        dep_age = f"{age_val} {age_unit}".strip() if age_val else "Not specified"
+        wt_val = (dep.weight or "").strip()
+        wt_unit = (dep.weight_unit or "kg").strip()
+        dep_weight = f"{wt_val} {wt_unit}".strip() if wt_val else "Not specified"
+        caregiver_name = profile.get("full_name") or "Parent/Caregiver"
+
+        profile = {
+            "full_name": dep_name,
+            "gender": dep.gender or "Not specified",
+            "age": dep_age,
+            "height": "Not specified",
+            "weight": dep_weight,
+            "bmi": "Not specified",
+            "allergies": dep.allergies or "None",
+            "chronic_condition": "None",
+            "current_medications": "None",
+            "pregnancy_status": "Not Applicable",
+            "is_dependent": True,
+            "relationship": rel,
+            "caregiver_name": caregiver_name
+        }
+        active_medication_context = None
+
+        # Filter prior logs specifically belonging to this dependent
+        dep_logs = []
+        for log in recent_logs:
+            sym_raw = log.get('symptoms', '') or ''
+            if f"[{rel}: {dep_name}" in sym_raw or (f"[{rel}:" in sym_raw and dep_name.lower() in sym_raw.lower()):
+                dep_logs.append(log)
+
+        if dep_logs:
+            dep_history_lines = []
+            for log in dep_logs[:5]:
+                date_str = log['created_at'].strftime("%Y-%m-%d %I:%M %p") if log.get('created_at') else "Recent"
+                sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
+                dep_history_lines.append(f"- Date: {date_str} | Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
+            history_text = f"PRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
+        else:
+            history_text = f"Consultation initiated by {caregiver_name} on behalf of {rel} ({dep_name}, Age: {dep_age}, Wt: {dep_weight}). This is {dep_name}'s first recorded consultation."
+
+        dependent_tag = f"[{rel}: {dep_name}, {dep_age}, {dep_weight}] "
+    else:
+        # Personal profile: filter out dependent logs starting with [
+        user_logs = [log for log in recent_logs if not (str(log.get('symptoms', '')).startswith('['))]
+        if user_logs:
+            history_lines = []
+            for log in user_logs[:5]:
+                date_str = log['created_at'].strftime("%Y-%m-%d") if log.get('created_at') else "Unknown Date"
+                history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
+            history_text = "\n".join(history_lines)
+        else:
+            history_text = "No prior personal history logged by this patient."
 
     # 4. AI Prediction and Analysis
     try:
@@ -4042,7 +4110,7 @@ async def check_symptoms(request: SymptomRequest):
             profile=profile,
             history_text=history_text,
             language_preference=request.language_preference,
-            active_medication=request.active_medication,
+            active_medication=active_medication_context,
             ai_mode=request.ai_mode or "fast",
             chat_history=request.history,
             is_answering_questions=request.is_answering_questions,
@@ -4088,7 +4156,10 @@ async def check_symptoms(request: SymptomRequest):
         
         # Log the exact query and values
         user_id = request.user_id
-        symptoms = request.symptoms_text
+        if dependent_tag and not request.symptoms_text.startswith("["):
+            symptoms = dependent_tag + request.symptoms_text
+        else:
+            symptoms = request.symptoms_text
         reply = ai_data.get('reply', 'No reply')
         tier = ai_data.get('triage_tier', 'UNKNOWN')
         
@@ -4214,12 +4285,53 @@ async def check_symptoms_stream(request: SymptomRequest):
 
     async def event_generator():
         # Keep sending periodic keepalive pings while Gemini processes so connection never times out
+        stream_active_med = None if (request.dependent_profile and request.dependent_profile.is_dependent) else request.active_medication
+        stream_profile = profile
+        stream_hist = history_text
+        if request.dependent_profile and request.dependent_profile.is_dependent:
+            s_dep = request.dependent_profile
+            s_rel = (s_dep.relationship or "Dependent").strip()
+            s_name = s_dep.name.strip() if s_dep.name and s_dep.name.strip() else f"My {s_rel}"
+            s_age = f"{(s_dep.age or '').strip()} {(s_dep.age_unit or 'years').strip()}".strip()
+            s_wt = f"{(s_dep.weight or '').strip()} {(s_dep.weight_unit or 'kg').strip()}".strip()
+            stream_caregiver = profile.get("full_name") or "Parent/Caregiver"
+            stream_profile = {
+                "full_name": s_name,
+                "gender": s_dep.gender or "Not specified",
+                "age": s_age or "Not specified",
+                "height": "Not specified",
+                "weight": s_wt or "Not specified",
+                "bmi": "Not specified",
+                "allergies": s_dep.allergies or "None",
+                "chronic_condition": "None",
+                "current_medications": "None",
+                "pregnancy_status": "Not Applicable",
+                "is_dependent": True,
+                "relationship": s_rel,
+                "caregiver_name": stream_caregiver
+            }
+            # Filter prior logs specifically belonging to this dependent
+            dep_logs = []
+            for log in (recent_logs or []):
+                sym_raw = log.get('symptoms', '') or ''
+                if f"[{s_rel}: {s_name}" in sym_raw or (f"[{s_rel}:" in sym_raw and s_name.lower() in sym_raw.lower()):
+                    dep_logs.append(log)
+
+            if dep_logs:
+                dep_history_lines = []
+                for log in dep_logs[:5]:
+                    date_str = log['created_at'].strftime("%Y-%m-%d %I:%M %p") if log.get('created_at') else "Recent"
+                    sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
+                    dep_history_lines.append(f"- Date: {date_str} | Prior {s_rel} ({s_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
+                stream_hist = f"PRIOR CONSULTATION HISTORY FOR {s_name.upper()} ({s_rel}):\n" + "\n".join(dep_history_lines)
+            else:
+                stream_hist = f"Consultation initiated by {stream_caregiver} on behalf of {s_rel} ({s_name}, Age: {s_age}, Wt: {s_wt}). This is {s_name}'s first recorded consultation."
         ai_task = asyncio.create_task(call_gemini_analysis(
             symptoms_text=request.symptoms_text,
-            profile=profile,
-            history_text=history_text,
+            profile=stream_profile,
+            history_text=stream_hist,
             language_preference=request.language_preference,
-            active_medication=request.active_medication,
+            active_medication=stream_active_med,
             ai_mode=request.ai_mode or "fast",
             chat_history=request.history,
             is_answering_questions=request.is_answering_questions,
