@@ -84,12 +84,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 41
-APP_LATEST_VERSION_NAME = "1.3.10"
+APP_LATEST_VERSION_CODE = 42
+APP_LATEST_VERSION_NAME = "1.3.11"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Responsive Modal Inset Fix: Fixed consultation button clipping on devices with 3-button navigation bars and gesture insets using adaptive SafeArea.\n"
-    "• Dependent & Family Care Consultation: Caregivers and parents can consult on behalf of children with persistent dependent sessions, pediatric safety dosing, and isolated logs."
+    "• Dynamic AI Greetings: AI responses to hi, hello, yow are dynamically crafted by Gemini and personalized with your name.\n"
+    "• Real-time Limit Tracking: Every conversational check deducts 1 from your daily 20-check limit.\n"
+    "• Responsive Inset Fix: Bottom sheets adapt seamlessly above 3-button Android system navigation bars."
 )
 
 @app.get("/api/app-version")
@@ -3884,83 +3885,7 @@ async def get_user_daily_usage(user_id: int, tz_offset_minutes: int = 480):
 # --- SYMPTOM CHECKER ENDPOINT ---
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
-    # 0. Check for Instant Social Fast-Path: Greetings, Gratitude, Closures
-    # Greetings do NOT consume the patient's daily 20-check assessment quota!
-    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(request.symptoms_text)
-    if is_social:
-        user_name = ""
-        recent_symptom = ""
-        try:
-            conn_u = get_db_connection()
-            cursor_u = conn_u.cursor(dictionary=True)
-            cursor_u.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (request.user_id,))
-            row_u = cursor_u.fetchone()
-            if row_u and row_u.get("full_name"):
-                user_name = row_u["full_name"]
-
-            # Query most recent symptom consultation within the last 48 hours for continuity follow-up
-            cursor_u.execute("""
-                SELECT symptoms, triage_tier, created_at 
-                FROM symptom_logs 
-                WHERE user_id = %s 
-                ORDER BY created_at DESC, id DESC 
-                LIMIT 1
-            """, (request.user_id,))
-            last_log = cursor_u.fetchone()
-            if last_log and last_log.get('created_at'):
-                diff_hours = (datetime.utcnow() - last_log['created_at']).total_seconds() / 3600.0
-                if 0 <= diff_hours <= 48:
-                    raw_s = (last_log.get('symptoms') or "").strip()
-                    clean_s = raw_s.split('\n')[0].strip()
-                    if ":" in clean_s:
-                        clean_s = clean_s.split(":")[-1].strip()
-                    if clean_s and len(clean_s) <= 50 and not clean_s.lower().startswith(("hi", "hello", "hey", "kamusta", "routine")):
-                        recent_symptom = clean_s
-            cursor_u.close()
-            conn_u.close()
-        except Exception:
-            pass
-
-        _, _, personalized_reply = check_social_greeting_or_gratitude(request.symptoms_text, user_name, recent_symptom)
-
-        used_today = 0
-        daily_limit = 20
-        try:
-            offset_min = int(request.tz_offset_minutes) if request.tz_offset_minutes is not None else 480
-            conn_limit = get_db_connection()
-            cursor_limit = conn_limit.cursor(dictionary=True)
-            cursor_limit.execute(f"""
-                SELECT COUNT(*) as count FROM user_activity_logs 
-                WHERE user_id = %s 
-                  AND activity = 'SYMPTOM_CHECK' 
-                  AND DATE(TIMESTAMPADD(MINUTE, {offset_min}, created_at)) = DATE(TIMESTAMPADD(MINUTE, {offset_min}, UTC_TIMESTAMP()))
-            """, (request.user_id,))
-            limit_row = cursor_limit.fetchone()
-            if limit_row:
-                used_today = int(limit_row["count"])
-            cursor_limit.close()
-            conn_limit.close()
-        except Exception:
-            pass
-
-        remaining = max(0, daily_limit - used_today)
-        return {
-            "triage_tier": "GREEN",
-            "severity_score": 0,
-            "reply": personalized_reply,
-            "clarifying_questions": [],
-            "behavioral_insight": "Ready to assist.",
-            "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
-            "is_social": True,
-            "usage": {
-                "daily_limit": daily_limit,
-                "used_today": used_today,
-                "remaining": remaining,
-                "percentage": int((remaining / daily_limit) * 100)
-            }
-        }
-
-    # 1. Check Daily 20-Check Limit Per User for Actual Symptom Consultations
+    # 1. Check Daily 20-Check Limit Per User (deducts on EVERY interaction including greetings)
     daily_limit = 20
     used_today = 0
     try:
