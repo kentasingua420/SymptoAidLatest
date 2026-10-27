@@ -4149,28 +4149,21 @@ async def check_symptoms(request: SymptomRequest):
     except Exception as e:
         print(f"User validation check failed: {e}")
     
-    # Save Transaction (skip saving pure casual greetings so they don't pollute medical history logs)
-    if not ai_data.get('is_social'):
-        try:
-            conn_log = get_db_connection()
-            cursor_log = conn_log.cursor()
-            
-            # Log the exact query and values
-            user_id = request.user_id
-            if dependent_tag and not request.symptoms_text.startswith("["):
-                symptoms = dependent_tag + request.symptoms_text
-            else:
-                symptoms = request.symptoms_text
-            reply = ai_data.get('reply', 'No reply')
-            tier = ai_data.get('triage_tier', 'UNKNOWN')
-            
-            print(f"\n--- ATTEMPTING INSERT ---")
-            print(f"User ID: {user_id}")
-            print(f"Symptoms: {symptoms[:80]}...")
-            print(f"Triage Tier: {tier}")
-            print(f"---\n")
-            
-            # Extract structured recommendations
+    # Save Transaction & Activity Log (deducts 1 from daily limit on EVERY interaction)
+    try:
+        conn_log = get_db_connection()
+        cursor_log = conn_log.cursor()
+        
+        user_id = request.user_id
+        if dependent_tag and not request.symptoms_text.startswith("["):
+            symptoms = dependent_tag + request.symptoms_text
+        else:
+            symptoms = request.symptoms_text
+        reply = ai_data.get('reply', 'No reply')
+        tier = ai_data.get('triage_tier', 'UNKNOWN')
+        
+        # 1. Save to symptom_logs ONLY for real symptom consultations (keeps Medical History clean)
+        if not ai_data.get('is_social'):
             recs = ai_data.get('recommendations') or {}
             otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
             foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
@@ -4187,18 +4180,8 @@ async def check_symptoms(request: SymptomRequest):
             
             log_id = cursor_log.lastrowid
             ai_data['log_id'] = log_id
-            
-            # Record into user_activity_logs for daily usage limit tracking
-            try:
-                cursor_log.execute("""
-                    INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details)
-                    VALUES (%s, %s, %s, 'SYMPTOM_CHECK', %s)
-                """, (user_id, profile.get('email', ''), profile.get('full_name', 'User'), symptoms[:200]))
-            except Exception as act_err:
-                print(f"[ACTIVITY LOG NOTICE] {act_err}")
 
             # --- AUTO CLEANUP (ROLLING 5 LIMIT) ---
-            # Deletes any older messages for this user so only the 5 newest remain in the database.
             cursor_log.execute("""
                 DELETE FROM symptom_logs 
                 WHERE user_id = %s 
@@ -4208,27 +4191,36 @@ async def check_symptoms(request: SymptomRequest):
                     ) tmp
                 )
             """, (user_id, user_id))
-            
-            conn_log.commit()
-            print(f"[OK] Successfully saved symptom log for user_id {user_id} and applied rolling limit of 5\n")
-        except mysql.connector.Error as db_err:
-            print(f"\n--- DATABASE SAVE ERROR (MySQL) ---")
-            print(f"Error Code: {db_err.errno}")
-            print(f"Error Message: {db_err.msg}")
-            print(f"SQL State: {db_err.sqlstate}")
-            print(f"User ID: {request.user_id}")
-            print(f"----------------------------------\n")
-        except Exception as db_err:
-            print(f"\n--- DATABASE SAVE ERROR (General) ---")
-            print(f"Error Type: {type(db_err).__name__}")
-            print(f"Error Details: {db_err}")
-            print(f"User ID: {request.user_id}")
-            print(f"------------------------------------\n")
-        finally:
-            if 'cursor_log' in locals(): cursor_log.close()
-            if 'conn_log' in locals(): conn_log.close()
 
-    new_used = used_today if ai_data.get('is_social') else (used_today + 1)
+        # 2. ALWAYS record into user_activity_logs (every interaction, including 'hi' or 'yow', consumes 1 daily credit)
+        try:
+            cursor_log.execute("""
+                INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details)
+                VALUES (%s, %s, %s, 'SYMPTOM_CHECK', %s)
+            """, (user_id, profile.get('email', ''), profile.get('full_name', 'User'), symptoms[:200]))
+        except Exception as act_err:
+            print(f"[ACTIVITY LOG NOTICE] {act_err}")
+
+        conn_log.commit()
+    except mysql.connector.Error as db_err:
+        print(f"\n--- DATABASE SAVE ERROR (MySQL) ---")
+        print(f"Error Code: {db_err.errno}")
+        print(f"Error Message: {db_err.msg}")
+        print(f"SQL State: {db_err.sqlstate}")
+        print(f"User ID: {request.user_id}")
+        print(f"----------------------------------\n")
+    except Exception as db_err:
+        print(f"\n--- DATABASE SAVE ERROR (General) ---")
+        print(f"Error Type: {type(db_err).__name__}")
+        print(f"Error Details: {db_err}")
+        print(f"User ID: {request.user_id}")
+        print(f"------------------------------------\n")
+    finally:
+        if 'cursor_log' in locals(): cursor_log.close()
+        if 'conn_log' in locals(): conn_log.close()
+
+    # Deduct 1 credit for EVERY response (20 -> 19 -> 18, etc.)
+    new_used = used_today + 1
     new_remaining = max(0, daily_limit - new_used)
     ai_data["usage"] = {
         "daily_limit": daily_limit,
