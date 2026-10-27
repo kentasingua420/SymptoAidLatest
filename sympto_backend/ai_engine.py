@@ -330,6 +330,19 @@ def detect_user_language(text: str) -> str:
 
     return "English"
 
+def sanitize_display_name(raw_name: str) -> str:
+    """Cleans raw usernames and removes email domains so users aren't called by email."""
+    if not raw_name:
+        return ""
+    name = str(raw_name).strip()
+    if "@" in name:
+        prefix = name.split("@")[0].strip()
+        cleaned = re.sub(r'[^a-zA-Z\s]', '', prefix).strip()
+        return cleaned.title() if cleaned else ""
+    if name.lower() in ["unknown", "user", "patient", "none", "n/a", "null"]:
+        return ""
+    return name
+
 def check_social_greeting_or_gratitude(
     text: str, 
     user_name: str = "", 
@@ -398,7 +411,8 @@ def check_social_greeting_or_gratitude(
                 )
             return True, "greeting", reply
 
-        name_str = f", {user_name}" if user_name and user_name.lower() not in ["unknown", "user"] else ""
+        clean_name = sanitize_display_name(user_name)
+        name_str = f", {clean_name}" if clean_name else ""
         if recent_symptom:
             reply = (
                 f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
@@ -1479,37 +1493,17 @@ async def call_gemini_analysis(
             if m2:
                 recent_sym_found = m2.group(1).strip()
 
-    is_social, social_cat, social_reply = check_social_greeting_or_gratitude(
+    clean_display_user_name = sanitize_display_name(prof_name)
+    prof_display_name = prof_name if is_dep else clean_display_user_name
+
+    is_social_chat, social_cat, social_fallback_reply = check_social_greeting_or_gratitude(
         symptoms_text,
-        user_name=prof_name,
+        user_name=clean_display_user_name,
         recent_symptom=recent_sym_found,
         is_dependent=is_dep,
         dependent_name=prof_name if is_dep else "",
         dependent_rel=dep_rel if is_dep else ""
     )
-    if is_social:
-        return {
-            "triage_tier": "GREEN",
-            "severity_score": 0,
-            "reply": social_reply,
-            "clarifying_questions": [],
-            "behavioral_insight": "Ready to assist.",
-            "recommendations": {
-                "otc_medications": [],
-                "foods_to_eat": [],
-                "foods_to_avoid": [],
-                "lifestyle_changes": []
-            },
-            "is_social": True,
-            "_usage": {
-                "key_index": 0,
-                "model_name": "local-social-fastpath",
-                "prompt_tokens": 10,
-                "candidates_tokens": max(1, len(social_reply) // 4),
-                "total_tokens": 10 + max(1, len(social_reply) // 4),
-                "response_ms": 1
-            }
-        }
 
     # ML Prediction
     features = extract_symptom_features(symptoms_text)
@@ -1552,7 +1546,22 @@ async def call_gemini_analysis(
     {formatted_history}
     """
 
-    if is_turn_2:
+    if is_social_chat:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - DYNAMIC CASUAL / SOCIAL INTERACTION:
+       - The user sent a casual greeting, gratitude, or conversational remark (\"{symptoms_text}\").
+       - THIS IS NOT A MEDICAL SYMPTOM INTAKE. DO NOT diagnose any illness, medical disease, or medical emergency.
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking medical clarifying questions! Set \"clarifying_questions\": [].
+       - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
+       - Set \"triage_tier\": \"GREEN\" and \"severity_score\": 0.
+       - In your \"reply\" (1 to 2 sentences maximum):
+         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
+         * NEVER address the user with an email address, email domain, or username (never say \"@gmail.com\").
+         * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
+         * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
+         * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
+        """
+    elif is_turn_2:
         conversational_diagnosis_rule = """
     4. CONVERSATIONAL DIAGNOSIS RULE - FINAL ASSESSMENT & ACTION PHASE (STRICT ZERO MORE QUESTIONS):
        - The user has ALREADY provided their follow-up details, answered clarifying questions, or opted for direct advice!
@@ -1622,7 +1631,7 @@ async def call_gemini_analysis(
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
+    PATIENT PROFILE: Name: {prof_display_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
 
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
@@ -1805,6 +1814,16 @@ async def call_gemini_analysis(
     elapsed_ms = int((time.time() - t0) * 1000)
 
     if not response:
+        if is_social_chat:
+            return {
+                "triage_tier": "GREEN",
+                "severity_score": 0,
+                "reply": social_fallback_reply or "Hello! I'm SymptoAid, your personal health assistant. How are you feeling today?",
+                "clarifying_questions": [],
+                "behavioral_insight": "Ready to assist.",
+                "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
+                "is_social": True
+            }
         raise last_error
 
     raw_text = response.text.strip()
@@ -1843,7 +1862,19 @@ async def call_gemini_analysis(
         data["recommendations"].setdefault("foods_to_avoid", [])
         data["recommendations"].setdefault("lifestyle_changes", [])
 
-    if is_turn_2:
+    if is_social_chat:
+        # Guarantee no rogue medical questions or recommendation cards appear for a casual greeting
+        data["clarifying_questions"] = []
+        data["recommendations"] = {
+            "otc_medications": [],
+            "foods_to_eat": [],
+            "foods_to_avoid": [],
+            "lifestyle_changes": []
+        }
+        data["triage_tier"] = "GREEN"
+        data["severity_score"] = 0
+        data["is_social"] = True
+    elif is_turn_2:
         # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
         # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
         data["clarifying_questions"] = []
@@ -1977,7 +2008,22 @@ async def stream_gemini_analysis(
     {formatted_history}
     """
 
-    if is_turn_2:
+    if is_social_chat:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - DYNAMIC CASUAL / SOCIAL INTERACTION:
+       - The user sent a casual greeting, gratitude, or conversational remark (\"{symptoms_text}\").
+       - THIS IS NOT A MEDICAL SYMPTOM INTAKE. DO NOT diagnose any illness, medical disease, or medical emergency.
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking medical clarifying questions! Set \"clarifying_questions\": [].
+       - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
+       - Set \"triage_tier\": \"GREEN\" and \"severity_score\": 0.
+       - In your \"reply\" (1 to 2 sentences maximum):
+         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
+         * NEVER address the user with an email address, email domain, or username (never say \"@gmail.com\").
+         * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
+         * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
+         * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
+        """
+    elif is_turn_2:
         conversational_diagnosis_rule = """
     4. CONVERSATIONAL DIAGNOSIS RULE - STEP 2 (FINAL ASSESSMENT & ACTION PHASE - ZERO FURTHER QUESTIONS):
        - The user has ALREADY provided their follow-up details, answered clarifying questions, or opted for direct advice!
@@ -2138,7 +2184,18 @@ async def stream_gemini_analysis(
                         except Exception:
                             parsed = {"reply": full_text.strip(), "triage_tier": "UNKNOWN", "severity_score": 0, "clarifying_questions": [], "recommendations": {}}
 
-                    if is_turn_2:
+                    if is_social_chat:
+                        parsed["clarifying_questions"] = []
+                        parsed["recommendations"] = {
+                            "otc_medications": [],
+                            "foods_to_eat": [],
+                            "foods_to_avoid": [],
+                            "lifestyle_changes": []
+                        }
+                        parsed["triage_tier"] = "GREEN"
+                        parsed["severity_score"] = 0
+                        parsed["is_social"] = True
+                    elif is_turn_2:
                         parsed["clarifying_questions"] = []
                         _ensure_clinical_recommendations(parsed, symptoms_text, predicted_disease, profile)
                     else:
