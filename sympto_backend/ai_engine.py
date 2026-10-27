@@ -331,14 +331,15 @@ def detect_user_language(text: str) -> str:
     return "English"
 
 def sanitize_display_name(raw_name: str) -> str:
-    """Cleans raw usernames and removes email domains so users aren't called by email."""
+    """Cleans raw usernames and removes email domains so users are called by their clean display name."""
     if not raw_name:
         return ""
     name = str(raw_name).strip()
     if "@" in name:
         prefix = name.split("@")[0].strip()
-        cleaned = re.sub(r'[^a-zA-Z\s]', '', prefix).strip()
-        return cleaned.title() if cleaned else ""
+        # Replace dots/underscores/hyphens with spaces for email prefixes like john.doe
+        clean_prefix = re.sub(r'[._+\-]+', ' ', prefix).strip()
+        return clean_prefix.title() if clean_prefix else prefix
     if name.lower() in ["unknown", "user", "patient", "none", "n/a", "null"]:
         return ""
     return name
@@ -1555,8 +1556,9 @@ async def call_gemini_analysis(
        - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
        - Set \"triage_tier\": \"GREEN\" and \"severity_score\": 0.
        - In your \"reply\" (1 to 2 sentences maximum):
-         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
-         * NEVER address the user with an email address, email domain, or username (never say \"@gmail.com\").
+         * ALWAYS include and greet the user by their display name (\"{prof_display_name}\")! For example: \"Hello, {prof_display_name}!\", \"Yow, {prof_display_name}!\", or \"Kamusta, {prof_display_name}!\".
+         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
+         * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
          * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
@@ -2017,8 +2019,9 @@ async def stream_gemini_analysis(
        - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
        - Set \"triage_tier\": \"GREEN\" and \"severity_score\": 0.
        - In your \"reply\" (1 to 2 sentences maximum):
-         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
-         * NEVER address the user with an email address, email domain, or username (never say \"@gmail.com\").
+         * ALWAYS include and greet the user by their display name (\"{prof_display_name}\")! For example: \"Hello, {prof_display_name}!\", \"Yow, {prof_display_name}!\", or \"Kamusta, {prof_display_name}!\".
+         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
+         * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
          * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
