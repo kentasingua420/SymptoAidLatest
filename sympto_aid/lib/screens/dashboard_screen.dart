@@ -93,6 +93,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (userId == null) return;
 
+    bool? isProfileCompleted = prefs.getBool('has_completed_medical_profile_$userId');
+    if (isProfileCompleted == null) {
+      try {
+        final profileRes = await http
+            .get(Uri.parse('$backendUrl/api/medical-profile/$userId'))
+            .timeout(const Duration(seconds: 4));
+        if (profileRes.statusCode == 200) {
+          final profileData = jsonDecode(profileRes.body);
+          isProfileCompleted = profileData is Map && profileData['is_completed'] == true;
+          await prefs.setBool('has_completed_medical_profile_$userId', isProfileCompleted);
+        } else {
+          isProfileCompleted = false;
+        }
+      } catch (_) {
+        isProfileCompleted = false;
+      }
+    }
+
+    if (isProfileCompleted != true) {
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MedicalProfileScreen(
+              isMandatorySetup: true,
+              userId: userId,
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     _recordActivity();
     AppUpdateService.checkForUpdate(context, silent: true);
 

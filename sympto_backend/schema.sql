@@ -39,6 +39,10 @@ CREATE TABLE medical_profiles (
     chronic_condition TEXT,
     current_medications TEXT,
     pregnancy_status VARCHAR(50) DEFAULT 'None',
+    religion VARCHAR(100) DEFAULT 'Not specified',
+    civil_status VARCHAR(50) DEFAULT 'Not specified',
+    location VARCHAR(255) DEFAULT 'Not specified',
+    is_completed BOOLEAN DEFAULT FALSE,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/responsive.dart';
 import 'pin_screen.dart';
 
@@ -123,8 +124,14 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen>
     super.dispose();
   }
 
-  void _onContinue() {
+  void _onContinue() async {
     HapticFeedback.lightImpact();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('has_completed_medical_profile_${widget.userId}', false);
+      await prefs.remove('has_completed_medical_profile');
+    } catch (_) {}
+    if (!mounted) return;
     Navigator.pushReplacement(
       context,
       PageRouteBuilder(

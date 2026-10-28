@@ -40,6 +40,7 @@ ACTIVE_MODELS_LIST = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
     "gemini-2.5-flash",
+    "gemini-flash-latest",
 ]
 
 # --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
@@ -1517,14 +1518,33 @@ async def call_gemini_analysis(
     - If the user types in English (or answers survey questions in English), you MUST reply entirely in English. NEVER reply in Tagalog or Bisaya if the user communicated in English.
     - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
     - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
-    - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.
-    - If the user types purely in Cebuano (Bisaya), reply entirely in Cebuano.
+    - If the user types in a mix of Bisaya and English, reply in natural everyday Bisaya-English mix (Everyday Bislish).
+    - If the user types in Cebuano (Bisaya), reply in NATURAL, MODERN EVERYDAY CEBUANO (BISAYA).
     - If the user types purely in Tagalog, reply entirely in Tagalog.
     - If the user types purely in English, reply entirely in English.
+
+    CRITICAL MODERN BISAYA / CEBUANO CONVERSATIONAL CLINICAL RULES:
+    * USE SIMPLE, EVERYDAY CEBUANO commonly spoken in casual conversations in the Philippines (Cebu, Bohol, Davao, Northern Mindanao). Sound like a real, caring, friendly clinic nurse or doctor.
+    * ACCESSIBILITY FOR SENIORS: Make the language exceptionally easy for older adults, elderly patients, and people with limited education to understand. Prefer familiar everyday words and short, clear sentences.
+    * NO INVENTED TRANSLATIONS: NEVER invent or coin strange literal translations from English. If a Cebuano word is uncertain, use familiar clinical loanwords alongside clear Cebuano (e.g. "magpa-checkup", "clinic", "dehydrated").
+    * CLINICAL SAFETY: Preserve medical accuracy and never simplify away critical warnings, medication dosages, or red-flag emergency advice.
+    * BANNED TRANSLATION MISTAKES & HALLUCINATIONS (STRICT):
+      - NEVER say "nasubo ko nga nadungog" or "nasubo ko" for symptoms or illness (e.g. "Nasubo ko nga nadungog nga gihilantan ka"). "Subo" means mourning, deep sorrow, or grief like someone died! NEVER make dramatic customer service apologies. ALWAYS acknowledge naturally like a friendly clinic nurse or doctor: "Sabton nako nga gihilantan ka karon...", "Pasensya kaayo nga gihilantan ka...", or jump directly to the evaluation: "Aron matabangan ka sa hustong paagi, palihug tubaga kining mga pangutana sa ubos...".
+      - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
+      - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
+      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
+      - NEVER use ancient words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), or "pahimangno" (use "pahinumdom" or "bantayi kini").
+      - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
+      - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
+      - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
+      - Freely and naturally use familiar clinical loanwords that all Bisaya speakers use: "hilanat / fever", "ubo", "sipon", "reseta", "doktor", "clinic / RHU", "dehydrated", "bimpo / ice pack", "dose", "checkup", "konsulta".
         """
 
     prof_gender = p.get('gender', 'Not specified')
     prof_pregnancy = p.get('pregnancy_status', 'None')
+    prof_religion = p.get('religion', 'Not specified')
+    prof_civil_status = p.get('civil_status', 'Not specified')
+    prof_location = p.get('location', 'Not specified')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
     prof_weight = p.get('weight', 'Not specified')
@@ -1632,7 +1652,7 @@ async def call_gemini_analysis(
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_display_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
+    PATIENT PROFILE: Name: {prof_display_name}, Gender: {prof_gender}, Civil Status: {prof_civil_status}, Religion: {prof_religion}, Location (PH): {prof_location}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
 
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
@@ -1897,6 +1917,15 @@ async def call_gemini_analysis(
         else:
             data["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
 
+    # Sanitize any accidental clinical or translation artifacts in reply
+    if isinstance(data.get("reply"), str):
+        rep = data["reply"]
+        rep = re.sub(r'\b[Nn]asubo ko nga nadungog nga\b', 'Sabton nako nga', rep)
+        rep = re.sub(r'\b[Nn]asubo ko nga\b', 'Sabton nako nga', rep)
+        rep = re.sub(r'\bmagpatingog ka sa doktor\b', 'magpa-checkup ka sa doktor', rep, flags=re.IGNORECASE)
+        rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
+        data["reply"] = rep
+
     # Extract token usage metadata from Gemini response
     prompt_tokens = 0
     candidates_tokens = 0
@@ -1982,14 +2011,33 @@ async def stream_gemini_analysis(
     - If the user types in English (or answers survey questions in English), you MUST reply entirely in English. NEVER reply in Tagalog or Bisaya if the user communicated in English.
     - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
     - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
-    - If the user types in a mix of Bisaya and English, reply in natural Bisaya-English mix.
-    - If the user types purely in Cebuano (Bisaya), reply entirely in Cebuano.
+    - If the user types in a mix of Bisaya and English, reply in natural everyday Bisaya-English mix (Everyday Bislish).
+    - If the user types in Cebuano (Bisaya), reply in NATURAL, MODERN EVERYDAY CEBUANO (BISAYA).
     - If the user types purely in Tagalog, reply entirely in Tagalog.
     - If the user types purely in English, reply entirely in English.
+
+    CRITICAL MODERN BISAYA / CEBUANO CONVERSATIONAL CLINICAL RULES:
+    * USE SIMPLE, EVERYDAY CEBUANO commonly spoken in casual conversations in the Philippines (Cebu, Bohol, Davao, Northern Mindanao). Sound like a real, caring, friendly clinic nurse or doctor.
+    * ACCESSIBILITY FOR SENIORS: Make the language exceptionally easy for older adults, elderly patients, and people with limited education to understand. Prefer familiar everyday words and short, clear sentences.
+    * NO INVENTED TRANSLATIONS: NEVER invent or coin strange literal translations from English. If a Cebuano word is uncertain, use familiar clinical loanwords alongside clear Cebuano (e.g. "magpa-checkup", "clinic", "dehydrated").
+    * CLINICAL SAFETY: Preserve medical accuracy and never simplify away critical warnings, medication dosages, or red-flag emergency advice.
+    * BANNED TRANSLATION MISTAKES & HALLUCINATIONS (STRICT):
+      - NEVER say "nasubo ko nga nadungog" or "nasubo ko" for symptoms or illness (e.g. "Nasubo ko nga nadungog nga gihilantan ka"). "Subo" means mourning, deep sorrow, or grief like someone died! NEVER make dramatic customer service apologies. ALWAYS acknowledge naturally like a friendly clinic nurse or doctor: "Sabton nako nga gihilantan ka karon...", "Pasensya kaayo nga gihilantan ka...", or jump directly to the evaluation: "Aron matabangan ka sa hustong paagi, palihug tubaga kining mga pangutana sa ubos...".
+      - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
+      - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
+      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
+      - NEVER use ancient words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), or "pahimangno" (use "pahinumdom" or "bantayi kini").
+      - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
+      - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
+      - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
+      - Freely and naturally use familiar clinical loanwords that all Bisaya speakers use: "hilanat / fever", "ubo", "sipon", "reseta", "doktor", "clinic / RHU", "dehydrated", "bimpo / ice pack", "dose", "checkup", "konsulta".
         """
 
     prof_gender = p.get('gender', 'Not specified')
     prof_pregnancy = p.get('pregnancy_status', 'None')
+    prof_religion = p.get('religion', 'Not specified')
+    prof_civil_status = p.get('civil_status', 'Not specified')
+    prof_location = p.get('location', 'Not specified')
     prof_age = p.get('age', 'Not specified')
     prof_height = p.get('height', 'Not specified')
     prof_weight = p.get('weight', 'Not specified')
@@ -2084,7 +2132,7 @@ async def stream_gemini_analysis(
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
 
-    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
+    PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Civil Status: {prof_civil_status}, Religion: {prof_religion}, Location (PH): {prof_location}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
 
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
@@ -2212,6 +2260,15 @@ async def stream_gemini_analysis(
                             parsed["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
                         else:
                             parsed["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
+
+                    # Sanitize any accidental clinical or translation artifacts in reply
+                    if isinstance(parsed.get("reply"), str):
+                        rep = parsed["reply"]
+                        rep = re.sub(r'\b[Nn]asubo ko nga nadungog nga\b', 'Sabton nako nga', rep)
+                        rep = re.sub(r'\b[Nn]asubo ko nga\b', 'Sabton nako nga', rep)
+                        rep = re.sub(r'\bmagpatingog ka sa doktor\b', 'magpa-checkup ka sa doktor', rep, flags=re.IGNORECASE)
+                        rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
+                        parsed["reply"] = rep
 
                     elapsed_ms = int((time.time() - t0) * 1000)
                     prompt_tokens = max(1, len(prompt) // 4)

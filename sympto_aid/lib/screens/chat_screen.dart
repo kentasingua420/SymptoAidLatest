@@ -11,6 +11,7 @@ import '../services/offline_symptom_service.dart';
 import '../services/notification_service.dart';
 import '../utils/responsive.dart';
 import '../utils/app_toast.dart';
+import 'medical_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -93,6 +94,25 @@ class _ChatScreenState extends State<ChatScreen> {
     _initSpeech();
     _loadAiModePreference();
     _loadRememberedDependent();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = prefs.getInt('user_id');
+      if (userId != null) {
+        final isComplete = prefs.getBool('has_completed_medical_profile_$userId') ?? false;
+        if (!isComplete && mounted) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => MedicalProfileScreen(
+                isMandatorySetup: true,
+                userId: userId,
+              ),
+            ),
+          );
+        }
+      }
+    });
   }
 
   Future<void> _loadAiModePreference() async {
@@ -1542,6 +1562,8 @@ class _ChatScreenState extends State<ChatScreen> {
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, -5))]
             ),
             child: SafeArea(
+              top: false,
+              bottom: MediaQuery.of(context).viewInsets.bottom == 0,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1550,7 +1572,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (_activeDependent != null) _buildActiveDependentBanner(),
                   _buildSuggestionBar(),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 16.0,
+                      vertical: MediaQuery.of(context).viewInsets.bottom > 0 ? 6.0 : 12.0,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -1655,10 +1680,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildAiModeSelector() {
+    final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
     final isFast = _aiMode == 'fast';
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: isKeyboardOpen ? 3 : 6),
       decoration: BoxDecoration(
         color: const Color(0xFFFAFBFD),
         border: Border(
@@ -2676,8 +2702,19 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildQuickReplyPanel(List<dynamic> questions) {
+    final mediaQuery = MediaQuery.of(context);
+    final double screenHeight = mediaQuery.size.height;
+    final double keyboardHeight = mediaQuery.viewInsets.bottom;
+    final bool isKeyboardOpen = keyboardHeight > 0;
+    final double availableHeight = (screenHeight - keyboardHeight - mediaQuery.padding.top - kToolbarHeight).clamp(100.0, screenHeight);
+
+    // Dynamic responsive height: scales safely across ALL screen sizes & resolutions
+    final double maxPanelHeight = isKeyboardOpen
+        ? (availableHeight * 0.38).clamp(90.0, 135.0)
+        : (screenHeight * 0.30).clamp(160.0, 240.0);
+
     return Container(
-      constraints: const BoxConstraints(maxHeight: 240),
+      constraints: BoxConstraints(maxHeight: maxPanelHeight),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200)),
@@ -2687,7 +2724,7 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           // Header with dismiss
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            padding: EdgeInsets.fromLTRB(16, isKeyboardOpen ? 4 : 8, 8, 0),
             child: Row(
               children: [
                 const Icon(Icons.quiz_outlined, size: 15, color: Color(0xFF0052CC)),
@@ -2695,9 +2732,9 @@ class _ChatScreenState extends State<ChatScreen> {
                 const Expanded(child: Text("Quick Reply", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A2540), fontSize: 12))),
                 GestureDetector(
                   onTap: () => setState(() => _quickReplyDismissed = true),
-                  child: const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(Icons.close, size: 16, color: Colors.grey),
+                  child: Padding(
+                    padding: EdgeInsets.all(isKeyboardOpen ? 4 : 8),
+                    child: const Icon(Icons.close, size: 16, color: Colors.grey),
                   ),
                 ),
               ],
@@ -2706,7 +2743,7 @@ class _ChatScreenState extends State<ChatScreen> {
           // Scrollable content
           Flexible(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: EdgeInsets.fromLTRB(16, isKeyboardOpen ? 2 : 4, 16, isKeyboardOpen ? 4 : 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

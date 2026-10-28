@@ -31,13 +31,12 @@ class SavedProfile {
   }
 }
 
-/// Service managing saved login profiles on the local device.
-/// Maximum limit: 5 profiles. A user cannot add a 6th profile without deleting an existing one.
+/// Service managing the single last logged-in account on the local device for Quick Login.
 class SavedProfilesService {
-  static const int maxProfiles = 5;
+  static const int maxProfiles = 1;
   static const String _key = 'saved_login_profiles_v1';
 
-  /// Loads all saved profiles sorted by most recent login first.
+  /// Loads the saved profile (only the single last logged-in account).
   static Future<List<SavedProfile>> getProfiles() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -51,34 +50,27 @@ class SavedProfilesService {
             .where((p) => p.email.isNotEmpty)
             .toList();
 
-        // Sort descending by last login timestamp
-        list.sort((a, b) => b.lastLogin.compareTo(a.lastLogin));
-        return list;
+        if (list.isNotEmpty) {
+          list.sort((a, b) => b.lastLogin.compareTo(a.lastLogin));
+          return [list.first]; // Strictly only 1 profile: the last logged-in account
+        }
       }
     } catch (e) {
-      debugPrint('Error loading saved profiles: $e');
+      debugPrint('Error loading saved profile: $e');
     }
     return [];
   }
 
-  /// Checks if a new profile can be added (returns false if 5 profiles already exist).
-  static Future<bool> canAddNewProfile(String email) async {
-    final normalizedEmail = email.trim().toLowerCase();
-    final profiles = await getProfiles();
-    final exists = profiles.any((p) => p.email == normalizedEmail);
-    if (exists) return true; // Updating an existing profile is always allowed
-    return profiles.length < maxProfiles;
-  }
+  /// Always returns true because logging in as another user replaces the remembered account.
+  static Future<bool> canAddNewProfile(String email) async => true;
 
-  /// Returns how many profile slots are still available out of 5.
+  /// Returns 0 if an account is remembered, or 1 if none.
   static Future<int> getRemainingSlots() async {
     final profiles = await getProfiles();
-    return (maxProfiles - profiles.length).clamp(0, maxProfiles);
+    return profiles.isEmpty ? 1 : 0;
   }
 
-  /// Saves or updates a profile.
-  /// Returns `true` if saved successfully.
-  /// Returns `false` if the device already has 5 profiles and this is a new 6th email.
+  /// Saves the last logged-in account (replaces any previous account).
   static Future<bool> saveProfile({
     required String email,
     required String name,
@@ -88,10 +80,6 @@ class SavedProfilesService {
       if (normalizedEmail.isEmpty) return false;
 
       final prefs = await SharedPreferences.getInstance();
-      final profiles = await getProfiles();
-
-      final existingIndex =
-          profiles.indexWhere((p) => p.email == normalizedEmail);
 
       String displayName = name.trim();
       if (displayName.isEmpty || displayName.contains('@')) {
@@ -101,35 +89,13 @@ class SavedProfilesService {
             : 'User';
       }
 
-      if (existingIndex != -1) {
-        // Update existing profile and bring to front
-        profiles.removeAt(existingIndex);
-        profiles.insert(
-          0,
-          SavedProfile(
-            email: normalizedEmail,
-            name: displayName,
-            lastLogin: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
-      } else {
-        // Enforce strict limit of 5 profiles
-        if (profiles.length >= maxProfiles) {
-          debugPrint('Cannot save profile: Maximum limit of $maxProfiles profiles reached.');
-          return false;
-        }
+      final singleProfile = SavedProfile(
+        email: normalizedEmail,
+        name: displayName,
+        lastLogin: DateTime.now().millisecondsSinceEpoch,
+      );
 
-        profiles.insert(
-          0,
-          SavedProfile(
-            email: normalizedEmail,
-            name: displayName,
-            lastLogin: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
-      }
-
-      final encoded = jsonEncode(profiles.map((p) => p.toJson()).toList());
+      final encoded = jsonEncode([singleProfile.toJson()]);
       await prefs.setString(_key, encoded);
       return true;
     } catch (e) {
@@ -138,17 +104,11 @@ class SavedProfilesService {
     }
   }
 
-  /// Deletes a saved profile from this device, freeing up a slot.
+  /// Deletes the saved profile from this device.
   static Future<bool> removeProfile(String email) async {
     try {
-      final normalizedEmail = email.trim().toLowerCase();
       final prefs = await SharedPreferences.getInstance();
-      final profiles = await getProfiles();
-
-      profiles.removeWhere((p) => p.email == normalizedEmail);
-
-      final encoded = jsonEncode(profiles.map((p) => p.toJson()).toList());
-      await prefs.setString(_key, encoded);
+      await prefs.remove(_key);
       return true;
     } catch (e) {
       debugPrint('Error removing profile: $e');
@@ -156,7 +116,7 @@ class SavedProfilesService {
     }
   }
 
-  /// Updates the display name of an existing profile (e.g. when profile is edited in dashboard).
+  /// Updates the display name of the remembered profile.
   static Future<void> updateProfileName(String email, String newName) async {
     if (newName.trim().isEmpty) return;
     try {
@@ -164,15 +124,13 @@ class SavedProfilesService {
       final prefs = await SharedPreferences.getInstance();
       final profiles = await getProfiles();
 
-      final idx = profiles.indexWhere((p) => p.email == normalizedEmail);
-      if (idx != -1) {
-        profiles[idx] = SavedProfile(
+      if (profiles.isNotEmpty && profiles.first.email == normalizedEmail) {
+        final updated = SavedProfile(
           email: normalizedEmail,
           name: newName.trim(),
-          lastLogin: profiles[idx].lastLogin,
+          lastLogin: profiles.first.lastLogin,
         );
-        final encoded = jsonEncode(profiles.map((p) => p.toJson()).toList());
-        await prefs.setString(_key, encoded);
+        await prefs.setString(_key, jsonEncode([updated.toJson()]));
       }
     } catch (e) {
       debugPrint('Error updating profile name: $e');

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/responsive.dart';
 import 'dashboard_screen.dart';
+import 'medical_profile_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final int? userId;
@@ -91,10 +92,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     if (widget.isReplay) {
       Navigator.pop(context);
     } else {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-      );
+      final bool isProfileCompleted = prefs.getBool('has_completed_medical_profile_${widget.userId}') ?? false;
+      if (!isProfileCompleted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MedicalProfileScreen(
+              isMandatorySetup: true,
+              userId: widget.userId,
+            ),
+          ),
+        );
+      } else {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+        );
+      }
     }
   }
 

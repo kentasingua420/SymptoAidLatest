@@ -226,7 +226,7 @@ class _LoginScreenState extends State<LoginScreen> {
               body: jsonEncode({'user_id': userId}),
             );
             if (res.statusCode == 200) {
-              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName);
+              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
             } else {
               _showError('Failed to reactivate account.');
             }
@@ -267,7 +267,7 @@ class _LoginScreenState extends State<LoginScreen> {
               body: jsonEncode({'user_id': userId}),
             );
             if (res.statusCode == 200) {
-              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName);
+              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
             } else {
               _showError('Failed to restore account.');
             }
@@ -275,7 +275,7 @@ class _LoginScreenState extends State<LoginScreen> {
           return;
         }
 
-        await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName);
+        await _completeLogin(userId, data['has_pin'] ?? false, userEmail: targetEmail, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
       } else if (response.statusCode == 429) {
         // Backend active lockout triggered
         final prefs = await SharedPreferences.getInstance();
@@ -328,13 +328,17 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _completeLogin(int userId, bool hasPIN, {String? userEmail, String? fullName}) async {
+  Future<void> _completeLogin(int userId, bool hasPIN, {String? userEmail, String? fullName, bool? hasMedicalProfile}) async {
     final prefs = await SharedPreferences.getInstance();
     // Password verification alone must not create a session. The PIN screen
     // promotes these temporary details to a signed-in session after success.
     await prefs.remove('user_id');
     await prefs.remove('user_name');
     await prefs.remove('pin_verified_session');
+
+    if (hasMedicalProfile != null) {
+      await prefs.setBool('has_completed_medical_profile_$userId', hasMedicalProfile);
+    }
 
     String rawEmail = (userEmail ?? _emailController.text).trim();
     await prefs.setString('user_email', rawEmail);
@@ -531,6 +535,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   resData['has_pin'] ?? hasPin,
                                   userEmail: email,
                                   fullName: resData['full_name'] ?? initialFullName,
+                                  hasMedicalProfile: resData['has_medical_profile'],
                                 );
                               } else {
                                 final errorData = jsonDecode(verifyRes.body);
@@ -941,7 +946,7 @@ class _LoginScreenState extends State<LoginScreen> {
               body: jsonEncode({'user_id': userId}),
             );
             if (res.statusCode == 200) {
-              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName);
+              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
             } else {
               _showError('Failed to reactivate account.');
             }
@@ -982,7 +987,7 @@ class _LoginScreenState extends State<LoginScreen> {
               body: jsonEncode({'user_id': userId}),
             );
             if (res.statusCode == 200) {
-              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName);
+              await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
             } else {
               _showError('Failed to restore account.');
             }
@@ -990,7 +995,7 @@ class _LoginScreenState extends State<LoginScreen> {
           return null;
         }
 
-        await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName);
+        await _completeLogin(userId, data['has_pin'] ?? false, userEmail: email, fullName: userFullName, hasMedicalProfile: data['has_medical_profile']);
         return null;
       } else if (response.statusCode == 429) {
         final prefs = await SharedPreferences.getInstance();
@@ -1036,7 +1041,6 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: Colors.transparent,
       builder: (bctx) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
-          final isMax = _savedProfiles.length >= SavedProfilesService.maxProfiles;
           final bottomInset = MediaQuery.of(bctx).viewInsets.bottom;
           final bottomPadding = MediaQuery.of(bctx).viewPadding.bottom;
 
@@ -1074,7 +1078,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         const Icon(Icons.manage_accounts_outlined, color: Color(0xFF0052CC), size: 24),
                         const SizedBox(width: 10),
                         const Text(
-                          'Saved Profiles',
+                          'Saved Account',
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -1082,69 +1086,26 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: isMax ? const Color(0xFFFEE2E2) : const Color(0xFFE8F0FE),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            '${_savedProfiles.length} / ${SavedProfilesService.maxProfiles}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: isMax ? const Color(0xFFDC2626) : const Color(0xFF1967D2),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
                         IconButton(
                           icon: const Icon(Icons.close, color: Colors.grey),
                           onPressed: () => Navigator.pop(bctx),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    if (isMax)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFFBEB),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFFDE68A)),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.info_outline, color: Color(0xFFD97706), size: 18),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Profile limit reached (5/5). To add another profile, please delete one below.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF92400E),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          '${SavedProfilesService.maxProfiles - _savedProfiles.length} slot(s) remaining for quick login.',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                        ),
+                    const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Text(
+                        'The last account logged in on this device is remembered for quick access.',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600, height: 1.3),
                       ),
+                    ),
                     if (_savedProfiles.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 24),
                         child: Center(
                           child: Text(
-                            'No saved profiles yet.',
+                            'No saved account yet.',
                             style: TextStyle(color: Colors.grey.shade500),
                           ),
                         ),
@@ -1326,7 +1287,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         const Spacer(),
                         IconButton(
                           icon: const Icon(Icons.settings, color: Colors.black87, size: 24),
-                          tooltip: 'Manage saved profiles',
+                          tooltip: 'Manage saved account',
                           onPressed: _showManageProfilesModal,
                         ),
                       ],
@@ -1474,7 +1435,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                                   ),
                                   child: const Text(
-                                    'Use another profile',
+                                    'Use another account',
                                     style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w500,
@@ -1501,7 +1462,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildStandardLoginForm() {
-    final bool isMaxProfiles = _savedProfiles.length >= SavedProfilesService.maxProfiles;
     return Scaffold(
       backgroundColor: const Color(0xFFF5F8FC),
       appBar: AppBar(
@@ -1510,7 +1470,7 @@ class _LoginScreenState extends State<LoginScreen> {
         leading: _savedProfiles.isNotEmpty
             ? IconButton(
                 icon: const Icon(Icons.arrow_back, color: Color(0xFF0A2540)),
-                tooltip: 'Back to saved profile',
+                tooltip: 'Back to saved account',
                 onPressed: () {
                   setState(() => _showStandardLoginForm = false);
                 },
@@ -1519,7 +1479,7 @@ class _LoginScreenState extends State<LoginScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined, color: Color(0xFF0A2540)),
-            tooltip: 'Manage saved profiles',
+            tooltip: 'Manage saved account',
             onPressed: _showManageProfilesModal,
           ),
         ],
@@ -1550,36 +1510,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 const Text('Welcome back! Please sign in.', style: TextStyle(color: Colors.grey, fontSize: 16)),
                 const SizedBox(height: 28),
-
-                // 5/5 Capacity Notice
-                if (isMaxProfiles) ...[
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEB),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.info_outline, color: Color(0xFFD97706), size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'All 5 profile slots are full. You can still log in, but to remember this account, delete an existing one in Settings (⚙️).',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.amber.shade900,
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
 
                 // Floating Form Card
                 Container(

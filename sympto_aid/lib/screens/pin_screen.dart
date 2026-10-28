@@ -10,6 +10,7 @@ import '../utils/app_toast.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 import 'onboarding_screen.dart';
+import 'medical_profile_screen.dart';
 import '../services/saved_profiles_service.dart';
 
 class PinScreen extends StatefulWidget {
@@ -184,14 +185,52 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
 
   Future<void> _proceedAfterAuth() async {
     final prefs = await SharedPreferences.getInstance();
-    final bool hasSeenOnboarding = prefs.getBool('has_seen_onboarding_${widget.userId}') ??
-        prefs.getBool('has_seen_onboarding') ??
-        false;
-    if (!mounted) return;
-    if (!hasSeenOnboarding) {
+    await prefs.remove('has_completed_medical_profile'); // Clean up any leaked global key
+
+    // Fresh PIN setup on signup: immediately direct to mandatory medical profile intake!
+    if (_isSetupMode && !_isChangingPin) {
+      await prefs.setBool('has_completed_medical_profile_${widget.userId}', false);
+      if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => OnboardingScreen(userId: widget.userId)),
+        MaterialPageRoute(
+          builder: (_) => MedicalProfileScreen(
+            isMandatorySetup: true,
+            userId: widget.userId,
+          ),
+        ),
+      );
+      return;
+    }
+
+    bool? isProfileCompleted = prefs.getBool('has_completed_medical_profile_${widget.userId}');
+    if (isProfileCompleted == null) {
+      try {
+        final profileRes = await http
+            .get(Uri.parse('$backendUrl/api/medical-profile/${widget.userId}'))
+            .timeout(const Duration(seconds: 3));
+        if (profileRes.statusCode == 200) {
+          final profileData = jsonDecode(profileRes.body);
+          isProfileCompleted = profileData is Map && profileData['is_completed'] == true;
+          await prefs.setBool('has_completed_medical_profile_${widget.userId}', isProfileCompleted);
+        } else {
+          isProfileCompleted = false;
+        }
+      } catch (_) {
+        isProfileCompleted = false;
+      }
+    }
+
+    if (!mounted) return;
+    if (isProfileCompleted != true) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MedicalProfileScreen(
+            isMandatorySetup: true,
+            userId: widget.userId,
+          ),
+        ),
       );
     } else {
       Navigator.pushReplacement(
@@ -244,6 +283,15 @@ class _PinScreenState extends State<PinScreen> with SingleTickerProviderStateMix
           Navigator.pop(context, true);
           return;
         }
+
+        try {
+          final resData = jsonDecode(response.body);
+          if (resData is Map && resData.containsKey('has_medical_profile')) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool('has_completed_medical_profile_${widget.userId}', resData['has_medical_profile'] == true);
+          }
+        } catch (_) {}
+
         if (widget.requireTermsAcceptance) {
           await _showFullTermsAndConditions();
           if (!mounted) return;
@@ -730,6 +778,13 @@ Version: 1.0''';
         _lockoutLevel = 0;
         _isLocked = false;
         _lockoutTimer?.cancel();
+
+        try {
+          final resData = jsonDecode(response.body);
+          if (resData is Map && resData.containsKey('has_medical_profile')) {
+            await prefs.setBool('has_completed_medical_profile_${widget.userId}', resData['has_medical_profile'] == true);
+          }
+        } catch (_) {}
 
         if (!mounted) return;
         await _completePinAuthentication();

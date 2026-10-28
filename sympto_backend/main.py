@@ -84,13 +84,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 42
-APP_LATEST_VERSION_NAME = "1.3.11"
+APP_LATEST_VERSION_CODE = 43
+APP_LATEST_VERSION_NAME = "1.3.12"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Dynamic AI Greetings: AI responses to hi, hello, yow are dynamically crafted by Gemini and personalized with your name.\n"
-    "• Real-time Limit Tracking: Every conversational check deducts 1 from your daily 20-check limit.\n"
-    "• Responsive Inset Fix: Bottom sheets adapt seamlessly above 3-button Android system navigation bars."
+    "• Single Saved Account: Streamlined login to remember strictly 1 last logged-in user without slot limits.\n"
+    "• Mandatory Medical Profile Intake: Fixed signup bypass, ensuring complete clinical intake before accessing dashboard.\n"
+    "• Conversational Bisaya Enhancements: Natural empathetic phrasing with senior-friendly and casual tone improvements."
 )
 
 @app.get("/api/app-version")
@@ -527,6 +527,18 @@ def ensure_offline_symptoms_table():
         except Exception:
             pass
 
+        for col_sql in [
+            "ALTER TABLE medical_profiles ADD COLUMN religion VARCHAR(100) DEFAULT 'Not specified' AFTER pregnancy_status",
+            "ALTER TABLE medical_profiles ADD COLUMN civil_status VARCHAR(50) DEFAULT 'Not specified' AFTER religion",
+            "ALTER TABLE medical_profiles ADD COLUMN location VARCHAR(255) DEFAULT 'Not specified' AFTER civil_status",
+            "ALTER TABLE medical_profiles ADD COLUMN is_completed BOOLEAN DEFAULT FALSE AFTER location",
+        ]:
+            try:
+                cursor.execute(col_sql)
+                conn.commit()
+            except Exception:
+                pass
+
         # Ensure all standard baseline symptoms are seeded in database
         defaults = [
             {
@@ -920,6 +932,9 @@ class MedicalProfileUpdateRequest(BaseModel):
     chronic_condition: str
     current_medications: str
     pregnancy_status: Optional[str] = "None"
+    religion: Optional[str] = "Not specified"
+    civil_status: Optional[str] = "Not specified"
+    location: Optional[str] = "Not specified"
 
 class PrescriptionRequest(BaseModel):
     user_id: int
@@ -1564,12 +1579,19 @@ async def login(request: LoginRequest):
                             p_row = cursor.fetchone()
                             user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
 
+                            cursor.execute("SELECT gender, age, is_completed FROM medical_profiles WHERE user_id = %s", (user["id"],))
+                            mp_row = cursor.fetchone()
+                            has_med_profile = False
+                            if mp_row:
+                                has_med_profile = bool(mp_row.get("is_completed") or (mp_row.get("gender") not in [None, "", "Not specified"] and mp_row.get("age") not in [None, "", "Not specified"]))
+
                             return {
                                 "status": "success",
                                 "user_id": user["id"],
                                 "session_token": session_token,
                                 "message": "Login successful",
                                 "has_pin": has_pin,
+                                "has_medical_profile": has_med_profile,
                                 "requires_2fa": False,
                                 "full_name": user_full_name
                             }
@@ -1591,7 +1613,14 @@ async def login(request: LoginRequest):
                     cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
                     p_row = cursor.fetchone()
                     user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
-                    return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "requires_2fa": False, "full_name": user_full_name}
+
+                    cursor.execute("SELECT gender, age, is_completed FROM medical_profiles WHERE user_id = %s", (user["id"],))
+                    mp_row = cursor.fetchone()
+                    has_med_profile = False
+                    if mp_row:
+                        has_med_profile = bool(mp_row.get("is_completed") or (mp_row.get("gender") not in [None, "", "Not specified"] and mp_row.get("age") not in [None, "", "Not specified"]))
+
+                    return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "has_medical_profile": has_med_profile, "requires_2fa": False, "full_name": user_full_name}
             except ValueError:
                 pass 
             
@@ -1994,8 +2023,15 @@ async def set_pin(request: PinRequest):
         pin_hash = bcrypt.hashpw(request.pin.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
         cursor.execute("UPDATE users SET pin_hash = %s WHERE id = %s", (pin_hash, request.user_id))
         log_important_user_activity(conn, request.user_id, "Security PIN Setup", "4-digit security PIN configured")
+        cursor.execute("SELECT is_completed FROM medical_profiles WHERE user_id = %s", (request.user_id,))
+        mp_row = cursor.fetchone()
+        has_med_profile = bool(mp_row and mp_row.get("is_completed"))
         conn.commit()
-        return {"status": "success", "message": "PIN set successfully"}
+        return {
+            "status": "success",
+            "message": "PIN set successfully",
+            "has_medical_profile": has_med_profile
+        }
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
@@ -2031,7 +2067,14 @@ async def verify_pin(request: PinRequest):
                 # Success: clear failed attempts and lockout level
                 if user_id in pin_lockouts:
                     del pin_lockouts[user_id]
-                return {"status": "success", "message": "PIN correct"}
+
+                cursor.execute("SELECT gender, age, is_completed FROM medical_profiles WHERE user_id = %s", (user_id,))
+                mp_row = cursor.fetchone()
+                has_med_profile = False
+                if mp_row:
+                    has_med_profile = bool(mp_row.get("is_completed") or (mp_row.get("gender") not in [None, "", "Not specified"] and mp_row.get("age") not in [None, "", "Not specified"]))
+
+                return {"status": "success", "message": "PIN correct", "has_medical_profile": has_med_profile}
         
         # Record failed attempt (3 failures -> 5m, 15m, 30m)
         if user_id not in pin_lockouts:
@@ -3553,21 +3596,28 @@ async def get_admin_analytics(authorization: str = Header(None)):
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
 
-# --- PROFILE ENDPOINTS ---
+# --- PROFILE ENDPOINTS (Medical & Personal) ---
 @app.get("/api/profile/{user_id}")
 async def get_profile(user_id: int):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute("""
-            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status 
+            SELECT usr.email, u.full_name, u.phone_number, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status, m.religion, m.civil_status, m.location, m.is_completed 
             FROM users usr
             LEFT JOIN user_profiles u ON usr.id = u.user_id 
             LEFT JOIN medical_profiles m ON usr.id = m.user_id 
             WHERE usr.id = %s
         """, (user_id,))
         profile = cursor.fetchone()
-        if profile: return {"status": "success", "profile": profile}
+        if profile:
+            raw_is_comp = profile.get('is_completed')
+            has_essentials = (
+                profile.get('gender') not in [None, '', 'Not specified'] and
+                profile.get('age') not in [None, '', 'Not specified']
+            )
+            profile['is_completed'] = bool(raw_is_comp or has_essentials)
+            return {"status": "success", "profile": profile}
         raise HTTPException(status_code=404, detail="Profile not found")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -3624,7 +3674,14 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s, pregnancy_status=%s WHERE user_id=%s", (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, pregnancy_status, request.user_id))
+        religion = (request.religion or "Not specified").strip()
+        civil_status = (request.civil_status or "Not specified").strip()
+        location = (request.location or "Not specified").strip()
+
+        cursor.execute(
+            "UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s, pregnancy_status=%s, religion=%s, civil_status=%s, location=%s, is_completed=TRUE WHERE user_id=%s",
+            (gender, age, request.height, request.weight, request.bmi, request.allergies, request.chronic_condition, request.current_medications, pregnancy_status, religion, civil_status, location, request.user_id)
+        )
 
         # Encrypted audit logging for patient medical privacy (vitals grouped under medical profile)
         medical_changes = {
@@ -3638,7 +3695,10 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
             "allergies": request.allergies,
             "chronic_condition": request.chronic_condition,
             "current_medications": request.current_medications,
-            "pregnancy_status": pregnancy_status
+            "pregnancy_status": pregnancy_status,
+            "religion": religion,
+            "civil_status": civil_status,
+            "location": location
         }
         enc_details = encrypt_audit_details(medical_changes)
         log_important_user_activity(conn, request.user_id, "Medical Profile Updated", enc_details)
@@ -3928,14 +3988,14 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_limit' in locals() and cursor_limit: cursor_limit.close()
         if 'conn_limit' in locals() and conn_limit: conn_limit.close()
 
-    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None"}
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None", "religion": "Not specified", "civil_status": "Not specified", "location": "Not specified"}
     
     # 2. Fetch User Profile
     try:
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status, m.religion, m.civil_status, m.location
             FROM user_profiles u
             JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id
@@ -4159,13 +4219,13 @@ async def check_symptoms(request: SymptomRequest):
 # --- STREAMING SYMPTOM CHECKER ENDPOINT (SSE) ---
 @app.post("/api/check-symptoms/stream")
 async def check_symptoms_stream(request: SymptomRequest):
-    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None"}
+    profile = {"full_name": "Unknown", "gender": "Not specified", "age": "Not specified", "height": "Not specified", "weight": "Not specified", "bmi": "Not specified", "allergies": "None", "chronic_condition": "None", "current_medications": "None", "pregnancy_status": "None", "religion": "Not specified", "civil_status": "Not specified", "location": "Not specified"}
 
     try:
         conn_prof = get_db_connection()
         cursor_prof = conn_prof.cursor(dictionary=True)
         cursor_prof.execute("""
-            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status
+            SELECT u.full_name, usr.email, m.gender, m.age, m.height, m.weight, m.bmi, m.allergies, m.chronic_condition, m.current_medications, m.pregnancy_status, m.religion, m.civil_status, m.location
             FROM user_profiles u
             JOIN users usr ON u.user_id = usr.id
             JOIN medical_profiles m ON u.user_id = m.user_id

@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import 'login_screen.dart';
 import 'dashboard_screen.dart';
+import 'medical_profile_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -120,6 +122,39 @@ class _SplashScreenState extends State<SplashScreen>
         await prefs.remove('chat_history_$userId');
         Navigator.of(context).pushReplacement(PageRouteBuilder(
           pageBuilder: (_, animation, __) => const LoginScreen(),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: animation, child: child),
+          transitionDuration: const Duration(milliseconds: 500),
+        ));
+        return;
+      }
+
+      // Check if user has completed mandatory medical profile!
+      bool? isProfileCompleted = prefs.getBool('has_completed_medical_profile_$userId');
+      if (isProfileCompleted == null) {
+        try {
+          final profileRes = await http
+              .get(Uri.parse('$backendUrl/api/medical-profile/$userId'))
+              .timeout(const Duration(seconds: 3));
+          if (profileRes.statusCode == 200) {
+            final profileData = jsonDecode(profileRes.body);
+            isProfileCompleted = profileData is Map && profileData['is_completed'] == true;
+            await prefs.setBool('has_completed_medical_profile_$userId', isProfileCompleted);
+          } else {
+            isProfileCompleted = false;
+          }
+        } catch (_) {
+          isProfileCompleted = false;
+        }
+      }
+
+      if (isProfileCompleted != true) {
+        // App was closed before completing medical profile! Prevent bypass and redirect to MedicalProfileScreen
+        Navigator.of(context).pushReplacement(PageRouteBuilder(
+          pageBuilder: (_, animation, __) => MedicalProfileScreen(
+            isMandatorySetup: true,
+            userId: userId,
+          ),
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child),
           transitionDuration: const Duration(milliseconds: 500),
