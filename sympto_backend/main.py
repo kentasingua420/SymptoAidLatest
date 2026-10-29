@@ -36,6 +36,22 @@ from ai_engine import (
 # --- LOAD ENVIRONMENT VARIABLES ---
 load_dotenv(override=True)
 
+# Philippine Standard Time (PHT, UTC+8)
+PHT_TIMEZONE = timezone(timedelta(hours=8))
+
+def to_pht(dt: Optional[datetime]) -> Optional[datetime]:
+    """Converts a database UTC datetime to Philippine Standard Time (PHT, UTC+8)."""
+    if not dt:
+        return None
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).astimezone(PHT_TIMEZONE)
+    return dt.astimezone(PHT_TIMEZONE)
+
 app = FastAPI(title="SymptoAid Backend")
 
 # --- CORS MIDDLEWARE (Required for Production Web & API Access) ---
@@ -84,12 +100,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 43
-APP_LATEST_VERSION_NAME = "1.3.12"
+APP_LATEST_VERSION_CODE = 44
+APP_LATEST_VERSION_NAME = "1.3.13"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
+    "• Synchronized Timestamps: Converted server UTC timestamps to Philippine Standard Time across Chat, Health Track, Medical History, and PDF reports.\n"
     "• Single Saved Account: Streamlined login to remember strictly 1 last logged-in user without slot limits.\n"
-    "• Mandatory Medical Profile Intake: Fixed signup bypass, ensuring complete clinical intake before accessing dashboard.\n"
     "• Conversational Bisaya Enhancements: Natural empathetic phrasing with senior-friendly and casual tone improvements."
 )
 
@@ -3765,8 +3781,9 @@ async def get_history(user_id: int):
         logs = cursor.fetchall()
         for log in logs:
             created_at = log.get('created_at')
-            log['created_at_raw'] = created_at.isoformat() if created_at else ""
-            log['created_at'] = created_at.strftime("%b %d, %Y - %I:%M %p") if created_at else ""
+            pht_created = to_pht(created_at)
+            log['created_at_raw'] = pht_created.isoformat() if pht_created else ""
+            log['created_at'] = pht_created.strftime("%b %d, %Y - %I:%M %p") if pht_created else ""
             for field in ['otc_medications', 'foods_to_eat', 'foods_to_avoid', 'lifestyle_changes']:
                 raw_val = log.get(field)
                 if raw_val:
@@ -3840,7 +3857,8 @@ async def get_prescriptions(user_id: int):
             if row['issued_date']:
                 row['issued_date'] = str(row['issued_date'])
             if row['created_at']:
-                row['created_at'] = row['created_at'].strftime("%b %d, %Y")
+                pht_ca = to_pht(row['created_at'])
+                row['created_at'] = pht_ca.strftime("%b %d, %Y") if pht_ca else ""
         return {"status": "success", "prescriptions": rows}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -4068,7 +4086,8 @@ async def check_symptoms(request: SymptomRequest):
         if dep_logs:
             dep_history_lines = []
             for log in dep_logs[:5]:
-                date_str = log['created_at'].strftime("%Y-%m-%d %I:%M %p") if log.get('created_at') else "Recent"
+                pht_ca = to_pht(log.get('created_at'))
+                date_str = pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "Recent"
                 sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
                 dep_history_lines.append(f"- Date: {date_str} | Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
             history_text = f"PRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
@@ -4082,7 +4101,8 @@ async def check_symptoms(request: SymptomRequest):
         if user_logs:
             history_lines = []
             for log in user_logs[:5]:
-                date_str = log['created_at'].strftime("%Y-%m-%d") if log.get('created_at') else "Unknown Date"
+                pht_ca = to_pht(log.get('created_at'))
+                date_str = pht_ca.strftime("%Y-%m-%d") if pht_ca else "Unknown Date"
                 history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
             history_text = "\n".join(history_lines)
         else:
@@ -4298,7 +4318,8 @@ async def check_symptoms_stream(request: SymptomRequest):
             if dep_logs:
                 dep_history_lines = []
                 for log in dep_logs[:5]:
-                    date_str = log['created_at'].strftime("%Y-%m-%d %I:%M %p") if log.get('created_at') else "Recent"
+                    pht_ca = to_pht(log.get('created_at'))
+                    date_str = pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "Recent"
                     sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
                     dep_history_lines.append(f"- Date: {date_str} | Prior {s_rel} ({s_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
                 stream_hist = f"PRIOR CONSULTATION HISTORY FOR {s_name.upper()} ({s_rel}):\n" + "\n".join(dep_history_lines)
@@ -4424,7 +4445,8 @@ class SymptoAidClinicalPDF(FPDF):
         self.set_xy(129, 16.5)
         self.set_font("Helvetica", '', 8)
         self.set_text_color(100, 116, 139)
-        now_str = datetime.now().strftime("%B %d, %Y - %I:%M %p")
+        now_pht = datetime.now(timezone.utc).astimezone(PHT_TIMEZONE)
+        now_str = now_pht.strftime("%B %d, %Y - %I:%M %p")
         self.cell(67, 5, f"Generated: {now_str}", align='R')
         
         # Subtle Divider Line
@@ -4678,7 +4700,8 @@ async def export_medical_report(user_id: int):
                 badge_txt = (22, 101, 52)
                 tier_label = "GREEN: STABLE / SELF-CARE"
                 
-            date_str = log['created_at'].strftime("%B %d, %Y - %I:%M %p") if log.get('created_at') else "Recent Consultation"
+            pht_created = to_pht(log.get('created_at'))
+            date_str = pht_created.strftime("%B %d, %Y - %I:%M %p") if pht_created else "Recent Consultation"
             severity = int(log.get('severity_score') or 0)
             severity_str = f"  (Severity: {severity}/10)" if severity > 0 else ""
             

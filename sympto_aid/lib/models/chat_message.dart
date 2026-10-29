@@ -59,7 +59,7 @@ class ChatMessage {
     userFeedback: (json['userFeedback'] as num?)?.toInt(),
     isOfflineGenerated: json['isOfflineGenerated'] ?? false,
     timestamp: json['timestamp'] != null
-        ? DateTime.tryParse(json['timestamp'] as String) ?? DateTime.now()
+        ? (DateTime.tryParse(json['timestamp'] as String)?.toLocal() ?? DateTime.now())
         : DateTime.now(),
   );
 }

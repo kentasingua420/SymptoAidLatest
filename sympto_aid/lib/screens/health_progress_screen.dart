@@ -1593,7 +1593,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final entry = Map<String, dynamic>.from(raw);
       DateTime? entryDate;
       if (entry['created_at_raw'] != null) {
-        entryDate = DateTime.tryParse(entry['created_at_raw'].toString());
+        entryDate = DateTime.tryParse(entry['created_at_raw'].toString())?.toLocal();
       }
       if (entryDate == null && entry['created_at'] != null) {
         final datePart = entry['created_at'].toString().split(' - ')[0];

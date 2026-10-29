@@ -150,7 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (history.isNotEmpty) {
           final first = history[0];
           if (first['created_at_raw'] != null) {
-            latestLogDate = DateTime.tryParse(first['created_at_raw'].toString());
+            latestLogDate = DateTime.tryParse(first['created_at_raw'].toString())?.toLocal();
           }
           if (latestLogDate == null && first['created_at'] != null) {
             final datePart = first['created_at'].toString().split(' - ')[0];

@@ -983,12 +983,15 @@ class _ChatScreenState extends State<ChatScreen> {
     await _saveMessages();
   }
   String _formatTimestamp(DateTime timestamp) {
-    final month = timestamp.month.toString().padLeft(2, '0');
-    final day = timestamp.day.toString().padLeft(2, '0');
-    final year = timestamp.year;
-    final hour = timestamp.hour.toString().padLeft(2, '0');
-    final minute = timestamp.minute.toString().padLeft(2, '0');
-    return '$month/$day/$year $hour:$minute';
+    final local = timestamp.toLocal();
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    final year = local.year;
+    final hourInt = local.hour;
+    final minute = local.minute.toString().padLeft(2, '0');
+    final period = hourInt >= 12 ? 'PM' : 'AM';
+    final displayHour = (hourInt % 12 == 0 ? 12 : hourInt % 12).toString().padLeft(2, '0');
+    return '$month/$day/$year $displayHour:$minute $period';
   }
 
   void _showErrorBubble() {
