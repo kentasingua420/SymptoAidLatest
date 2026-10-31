@@ -14,7 +14,8 @@ import '../utils/app_toast.dart';
 import 'medical_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  final int initialTab;
+  const ChatScreen({super.key, this.initialTab = 0});
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -29,7 +30,10 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isListening = false;
   bool _speechEnabled = false;
 
-  final List<ChatMessage> _messages = []; 
+  int _selectedChatTab = 0; // 0 = For Myself, 1 = For Dependent / Family
+  final List<ChatMessage> _selfMessages = [];
+  final List<ChatMessage> _dependentMessages = [];
+  List<ChatMessage> get _messages => _selectedChatTab == 0 ? _selfMessages : _dependentMessages; 
   bool _isLoading = false; 
   bool _isCancelled = false;
   http.Client? _activeStreamClient;
@@ -81,11 +85,13 @@ class _ChatScreenState extends State<ChatScreen> {
   int _usedToday = 0;
   int _remainingToday = 20;
   int _usagePercentage = 100;
-  bool _isUsageBannerCollapsed = false;
+  bool _isUsageBannerCollapsed = true;
+  bool _isDependentBannerCollapsed = false;
 
   @override
   void initState() {
     super.initState();
+    _selectedChatTab = widget.initialTab;
     _textController.addListener(_onTextChanged);
     _loadMessages();
     _loadCachedDailyUsage();
@@ -96,6 +102,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadRememberedDependent();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadRememberedDependent();
+      if (_selectedChatTab == 1 && _activeDependent == null && mounted) {
+        _showDependentProfileSheet();
+      }
       final prefs = await SharedPreferences.getInstance();
       final userId = prefs.getInt('user_id');
       if (userId != null) {
@@ -461,7 +471,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final int userId = prefs.getInt('user_id') ?? 0;
     if (mounted) {
       setState(() {
-        _isUsageBannerCollapsed = prefs.getBool('is_usage_banner_collapsed_$userId') ?? false;
+        _isUsageBannerCollapsed = true;
+        _isDependentBannerCollapsed = prefs.getBool('is_dep_banner_collapsed_$userId') ?? false;
       });
     }
 
@@ -495,6 +506,17 @@ class _ChatScreenState extends State<ChatScreen> {
       _isUsageBannerCollapsed = !_isUsageBannerCollapsed;
     });
     await prefs.setBool('is_usage_banner_collapsed_$userId', _isUsageBannerCollapsed);
+  }
+
+  Future<void> _toggleDependentBanner() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int userId = prefs.getInt('user_id') ?? 0;
+    setState(() {
+      _isDependentBannerCollapsed = !_isDependentBannerCollapsed;
+    });
+    try {
+      await prefs.setBool('is_dep_banner_collapsed_$userId', _isDependentBannerCollapsed);
+    } catch (_) {}
   }
 
   Future<void> _fetchDailyUsage() async {
@@ -531,47 +553,129 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _saveMessages() async {
     final prefs = await SharedPreferences.getInstance();
-    final int userId = prefs.getInt('user_id') ?? 0; 
-    final String encodedData = jsonEncode(_messages.map((message) => message.toJson()).toList());
-    await prefs.setString('chat_history_$userId', encodedData); 
+    final int userId = prefs.getInt('user_id') ?? 0;
+    if (_selectedChatTab == 0) {
+      final String encodedData = jsonEncode(_selfMessages.map((message) => message.toJson()).toList());
+      await prefs.setString('chat_history_$userId', encodedData);
+    } else {
+      final String encodedData = jsonEncode(_dependentMessages.map((message) => message.toJson()).toList());
+      await prefs.setString('chat_history_${userId}_dependent', encodedData);
+    }
   }
 
-  void _resetChat() {
-    setState(() {
-      _messages.clear();
-      _messages.add(ChatMessage(
+  void _resetSelfChat({bool notify = true}) {
+    final resetFn = () {
+      _selfMessages.clear();
+      _selfMessages.add(ChatMessage(
         text: "Hello! I'm your SymptoAid AI assistant. How can I help you today? Please describe any symptoms you are experiencing.",
         isUser: false,
         timestamp: DateTime.now(),
       ));
-    });
+    };
+    if (notify && mounted) {
+      setState(resetFn);
+    } else {
+      resetFn();
+    }
+  }
+
+  void _resetDependentChat({bool notify = true}) {
+    final name = (_activeDependent != null && _activeDependent!['name']?.toString().trim().isNotEmpty == true)
+        ? _activeDependent!['name'].toString().trim()
+        : (_activeDependent?['relationship'] ?? 'your family member');
+    final rel = _activeDependent?['relationship'] ?? 'Dependent';
+
+    final resetFn = () {
+      _dependentMessages.clear();
+      _dependentMessages.add(ChatMessage(
+        text: "Hello! I'm ready to evaluate symptoms for $name ($rel). Please describe any symptoms or changes you are noticing so I can provide safe, tailored guidance.",
+        isUser: false,
+        timestamp: DateTime.now(),
+      ));
+    };
+    if (notify && mounted) {
+      setState(resetFn);
+    } else {
+      resetFn();
+    }
+  }
+
+  void _resetChat() {
+    if (_selectedChatTab == 0) {
+      _resetSelfChat();
+    } else {
+      _resetDependentChat();
+    }
   }
 
   Future<void> _loadMessages() async {
     final prefs = await SharedPreferences.getInstance();
-    final int userId = prefs.getInt('user_id') ?? 0; 
-    final String? savedData = prefs.getString('chat_history_$userId'); 
-    
-    if (savedData != null) {
-      final List<dynamic> decodedList = jsonDecode(savedData);
-      setState(() => _messages.addAll(decodedList.map((json) => ChatMessage.fromJson(json)).toList()));
+    final int userId = prefs.getInt('user_id') ?? 0;
+
+    // Load Self messages
+    final String? savedSelf = prefs.getString('chat_history_$userId');
+    _selfMessages.clear();
+    if (savedSelf != null) {
+      try {
+        final List<dynamic> decodedList = jsonDecode(savedSelf);
+        _selfMessages.addAll(decodedList.map((json) => ChatMessage.fromJson(json)).toList());
+      } catch (_) {}
     }
-    
-    if (_messages.isEmpty) {
-      _resetChat();
+    if (_selfMessages.isEmpty) {
+      _resetSelfChat(notify: false);
     }
+
+    // Load Dependent messages
+    final String? savedDep = prefs.getString('chat_history_${userId}_dependent');
+    _dependentMessages.clear();
+    if (savedDep != null) {
+      try {
+        final List<dynamic> decodedList = jsonDecode(savedDep);
+        _dependentMessages.addAll(decodedList.map((json) => ChatMessage.fromJson(json)).toList());
+      } catch (_) {}
+    }
+    if (_dependentMessages.isEmpty) {
+      _resetDependentChat(notify: false);
+    }
+
+    if (mounted) setState(() {});
   }
 
-  Future<void> _clearHistory() async {
+  Future<void> _clearHistory({String target = 'current'}) async {
     final prefs = await SharedPreferences.getInstance();
     final int userId = prefs.getInt('user_id') ?? 0;
-    await prefs.remove('chat_history_$userId'); 
-    _resetChat();
+
+    final effectiveTarget = target == 'current'
+        ? (_selectedChatTab == 0 ? 'self' : 'dependent')
+        : target;
+
+    if (effectiveTarget == 'self') {
+      await prefs.remove('chat_history_$userId');
+      _resetSelfChat();
+    } else if (effectiveTarget == 'dependent') {
+      await prefs.remove('chat_history_${userId}_dependent');
+      _resetDependentChat();
+    } else if (effectiveTarget == 'both') {
+      await prefs.remove('chat_history_$userId');
+      await prefs.remove('chat_history_${userId}_dependent');
+      _resetSelfChat(notify: false);
+      _resetDependentChat(notify: false);
+      if (mounted) setState(() {});
+    }
+
     if (!mounted) return;
+    String toastMsg = 'Chat cleared.';
+    if (effectiveTarget == 'self') {
+      toastMsg = '"For Myself" chat cleared. Dependent chat & history preserved.';
+    } else if (effectiveTarget == 'dependent') {
+      toastMsg = '"For Dependent / Family" chat cleared. Personal chat preserved.';
+    } else if (effectiveTarget == 'both') {
+      toastMsg = 'Both chats cleared. Medical history & Health Track preserved.';
+    }
     AppToast.showInfo(
       context,
       title: 'Chat Cleared',
-      message: 'Chat screen cleared. Health Track & history preserved.',
+      message: toastMsg,
     );
   }
 
@@ -587,6 +691,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (response.statusCode == 200 && mounted) {
         await prefs.remove('chat_history_$userId'); // Wipe local cache
+        await prefs.remove('chat_history_${userId}_dependent'); // Wipe local dependent cache
+        await prefs.remove('cached_history_$userId'); // Wipe cached history
+        await prefs.remove('symptom_tracker_states_$userId'); // Wipe active symptom tracker states
         await prefs.remove('offline_sync_queue');   // Wipe queued offline logs
 
         // Completely reset and wipe active Health Track / Pill Tracker
@@ -603,7 +710,9 @@ class _ChatScreenState extends State<ChatScreen> {
           await NotificationService.cancelAllDoseReminders();
         } catch (_) {}
 
-        _resetChat();
+        _resetSelfChat(notify: false);
+        _resetDependentChat(notify: false);
+        if (mounted) setState(() {});
 
         if (!mounted) return;
         AppToast.showSuccess(
@@ -644,6 +753,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _handleSubmitted(String text, {bool isAnswering = false, bool skipQuestions = false}) async {
     if (text.trim().isEmpty || _isLoading) return;
+
+    if (_selectedChatTab == 1 && _activeDependent == null) {
+      _showDependentProfileSheet();
+      AppToast.showWarning(
+        context,
+        title: 'Profile Required',
+        message: 'Please set up the dependent medical profile before starting the consultation.',
+      );
+      return;
+    }
 
     if (!_isOffline && _remainingToday <= 0) {
       _showDailyLimitSnackBar();
@@ -686,7 +805,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // ── ACTIVE PILL TRACKER CONTEXT ──────────────────────────────────────────
     String? activeMedicationContext;
     String? activePillDrug;
-    if (_activeDependent == null) {
+    if (_selectedChatTab == 0 && _activeDependent == null) {
       try {
         final prefs = await SharedPreferences.getInstance();
         final prefix = 'med_tracker_${userId}_';
@@ -722,7 +841,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_isOffline) {
       int? offlineUserAge;
       String? offlinePregnancyStatus;
-      if (_activeDependent != null) {
+      if (_selectedChatTab == 1 && _activeDependent != null) {
         final rawAge = _activeDependent!['age']?.toString() ?? '';
         offlineUserAge = int.tryParse(rawAge.replaceAll(RegExp(r'[^0-9]'), ''));
         offlinePregnancyStatus = 'Not Applicable';
@@ -749,7 +868,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ) ?? OfflineSymptomService.unknownOfflineResponse();
 
       String replyText = localResponse['reply'] as String? ?? '';
-      if (_activeDependent == null && activePillDrug != null) {
+      if ((_selectedChatTab == 0 || _activeDependent == null) && activePillDrug != null) {
         final drugLower = activePillDrug.toLowerCase();
         final repLower = replyText.toLowerCase();
         if ((drugLower.contains('paracetamol') || drugLower.contains('biogesic') || drugLower.contains('tempra')) &&
@@ -781,9 +900,19 @@ class _ChatScreenState extends State<ChatScreen> {
       _saveMessages();
 
       // Queue for sync when internet returns
+      String offlineSymptomsText = text;
+      if (_selectedChatTab == 1 && _activeDependent != null && !text.startsWith('[')) {
+        final rel = (_activeDependent!['relationship'] ?? 'Dependent').toString().trim();
+        final depName = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
+            ? _activeDependent!['name'].toString().trim()
+            : 'My $rel';
+        final depAge = '${_activeDependent!['age'] ?? ''} years'.trim();
+        final depWt = '${_activeDependent!['weight'] ?? ''} ${_activeDependent!['weight_unit'] ?? 'kg'}'.trim();
+        offlineSymptomsText = '[$rel: $depName, $depAge, $depWt] $text';
+      }
       await OfflineSymptomService.enqueue(
         userId: userId,
-        symptomsText: text,
+        symptomsText: offlineSymptomsText,
         replyText: aiOfflineMsg.text,
         timestamp: aiOfflineMsg.timestamp,
         triageTier: aiOfflineMsg.triageTier,
@@ -806,12 +935,12 @@ class _ChatScreenState extends State<ChatScreen> {
           'symptoms_text': text,
           'history': pastSymptoms,
           'language_preference': _selectedLanguage,
-          'active_medication': _activeDependent != null ? null : activeMedicationContext,
+          'active_medication': (_selectedChatTab == 1 || _activeDependent != null) ? null : activeMedicationContext,
           'ai_mode': _aiMode,
           'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
           'is_answering_questions': isAnsweringQuestions,
           'skip_questions': skipQuestions,
-          if (_activeDependent != null) 'dependent_profile': _activeDependent,
+          if (_selectedChatTab == 1 && _activeDependent != null) 'dependent_profile': _activeDependent,
         }),
       ).timeout(const Duration(seconds: 60));
 
@@ -1105,8 +1234,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildDailyUsageBanner() {
-    // Hide when offline because offline mode uses local library (no Gemini quota used)
-    if (_isOffline) return const SizedBox.shrink();
+    // Only show when online and when the user has pressed the arrow at the bottom to expand it
+    if (_isOffline || _isUsageBannerCollapsed) return const SizedBox.shrink();
 
     final Color ringColor = _usagePercentage > 50
         ? const Color(0xFF22C55E) // Bright Green
@@ -1116,16 +1245,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+      margin: const EdgeInsets.fromLTRB(14, 8, 14, 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF18181B), // Dark zinc background matching screenshot
+        color: const Color(0xFF18181B),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFF27272A), width: 1),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.06),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+            color: Colors.black.withOpacity(0.10),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
           )
         ],
       ),
@@ -1135,125 +1264,88 @@ class _ChatScreenState extends State<ChatScreen> {
           borderRadius: BorderRadius.circular(12),
           onTap: _toggleUsageBanner,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: AnimatedCrossFade(
-              duration: const Duration(milliseconds: 200),
-              crossFadeState: _isUsageBannerCollapsed
-                  ? CrossFadeState.showSecond
-                  : CrossFadeState.showFirst,
-              firstChild: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.auto_awesome, size: 12, color: Color(0xFF94A3B8)),
-                          const SizedBox(width: 5),
-                          Text(
-                            "Gemini Models",
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.grey.shade400,
-                              letterSpacing: 0.2,
-                            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_awesome, size: 12, color: Color(0xFF94A3B8)),
+                        const SizedBox(width: 5),
+                        Text(
+                          "Gemini Models",
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade400,
+                            letterSpacing: 0.2,
                           ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          Text(
-                            "Used: $_usedToday | $_remainingToday/$_dailyLimit left",
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.grey.shade400,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.keyboard_arrow_up_rounded,
-                            size: 18,
-                            color: Color(0xFF94A3B8),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        "Daily Limit Remaining",
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
                         ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            "$_usagePercentage%",
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Text(
+                          "Used: $_usedToday | $_remainingToday/$_dailyLimit left",
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.grey.shade400,
                           ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(
-                              value: _usagePercentage / 100.0,
-                              strokeWidth: 2.5,
-                              backgroundColor: const Color(0xFF3F3F46),
-                              valueColor: AlwaysStoppedAnimation<Color>(ringColor),
-                            ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      "Daily Limit Remaining",
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          "$_remainingToday/$_dailyLimit ($_usagePercentage%)",
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              secondChild: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: ringColor,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        "Gemini Models: $_remainingToday/$_dailyLimit remaining ($_usagePercentage%)",
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            value: _usagePercentage / 100.0,
+                            strokeWidth: 2.5,
+                            backgroundColor: const Color(0xFF3F3F46),
+                            valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: Color(0xFF94A3B8),
-                  ),
-                ],
-              ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
@@ -1296,149 +1388,166 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
+            tooltip: 'Clear or Delete Chat',
             onPressed: () {
               showDialog(
                 context: context,
-                builder: (BuildContext context) {
+                builder: (BuildContext dialogContext) {
                   return AlertDialog(
                     backgroundColor: Colors.white,
                     surfaceTintColor: Colors.transparent,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 6),
+                    contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                     title: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text("Clear Chat", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Color(0xFF0A2540))),
+                        const Row(
+                          children: [
+                            Icon(Icons.delete_sweep_outlined, color: Color(0xFF0A2540), size: 22),
+                            SizedBox(width: 8),
+                            Text("Clear Chat Options", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: Color(0xFF0A2540))),
+                          ],
+                        ),
                         IconButton(
-                          icon: const Icon(Icons.close, color: Colors.grey),
+                          icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 20),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
-                          onPressed: () => Navigator.pop(context),
+                          onPressed: () => Navigator.pop(dialogContext),
                         ),
                       ],
                     ),
-                    content: const Text("How would you like to clear your data?", style: TextStyle(fontSize: 14, color: Colors.black54)),
-                    actionsPadding: const EdgeInsets.only(right: 16, bottom: 16, left: 16),
-                    actions: [
-                      TextButton(
-                        onPressed: () async {
-                          Navigator.pop(context);
-                          // Show confirmation for Clear Screen Only
-                          final confirmed = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              backgroundColor: Colors.white,
-                              surfaceTintColor: Colors.transparent,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                              title: const Text("Clear Screen Only?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
-                              content: const Text(
-                                "Are you sure? Only the conversation on this screen will be cleared. Your medical history, past consultations, and active Health Track remain safely saved in your account.",
-                                style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
-                              ),
-                              actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-                                ),
-                                ElevatedButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0052CC),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                  child: const Text("Yes, Clear Screen", style: TextStyle(fontWeight: FontWeight.bold)),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirmed == true) {
-                            await _clearHistory();
-                          }
-                        },
-                        child: Text("Clear Screen Only", style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold)),
-                      ),
-                      ElevatedButton(
-                        onPressed: () async {
-                          Navigator.pop(context);
-                          // Show confirmation for Full Delete
-                          final confirmed = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              backgroundColor: Colors.white,
-                              surfaceTintColor: Colors.transparent,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                              title: const Text("Permanently Delete Everything?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
-                              content: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    "Are you sure? This will permanently delete all your consultation history and diagnosis records from your account. This action cannot be undone.",
-                                    style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFEF2F2),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: const Color(0xFFFECACA)),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Choose which conversation or records you would like to clear:",
+                          style: TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+                        ),
+                        const SizedBox(height: 14),
+                        _buildDeleteOptionTile(
+                          icon: Icons.person_outline_rounded,
+                          iconColor: const Color(0xFF0052CC),
+                          bgColor: const Color(0xFFEFF6FF),
+                          borderColor: const Color(0xFFBFDBFE),
+                          title: 'Clear "For Myself" Chat Only',
+                          subtitle: 'Clears only your personal chat screen. Dependent chat & history stay safe.',
+                          onTap: () async {
+                            Navigator.pop(dialogContext);
+                            await _clearHistory(target: 'self');
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        _buildDeleteOptionTile(
+                          icon: Icons.family_restroom_rounded,
+                          iconColor: const Color(0xFF00875A),
+                          bgColor: const Color(0xFFF0FDF4),
+                          borderColor: const Color(0xFFBBF7D0),
+                          title: 'Clear "For Dependent / Family" Chat Only',
+                          subtitle: 'Clears only the dependent chat screen. Personal chat stays safe.',
+                          onTap: () async {
+                            Navigator.pop(dialogContext);
+                            await _clearHistory(target: 'dependent');
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        _buildDeleteOptionTile(
+                          icon: Icons.layers_clear_rounded,
+                          iconColor: const Color(0xFF334155),
+                          bgColor: const Color(0xFFF8FAFC),
+                          borderColor: const Color(0xFFCBD5E1),
+                          title: 'Clear Both Chats (Screen Only)',
+                          subtitle: 'Clears both Myself & Dependent chat screens. Medical history & Health Track stay safe.',
+                          onTap: () async {
+                            Navigator.pop(dialogContext);
+                            await _clearHistory(target: 'both');
+                          },
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+                        ),
+                        _buildDeleteOptionTile(
+                          icon: Icons.delete_forever_rounded,
+                          iconColor: const Color(0xFFDC2626),
+                          bgColor: const Color(0xFFFEF2F2),
+                          borderColor: const Color(0xFFFECACA),
+                          title: 'Full Delete (All Chats & Records)',
+                          subtitle: 'Permanently erases both chats, Medical History, and active Health Track.',
+                          isDestructive: true,
+                          onTap: () async {
+                            Navigator.pop(dialogContext);
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                backgroundColor: Colors.white,
+                                surfaceTintColor: Colors.transparent,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                title: const Text("Permanently Delete Everything?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
+                                content: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      "Are you sure? This will permanently delete all your consultation history, diagnosis records, and both chat screens from your account. This action cannot be undone.",
+                                      style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
                                     ),
-                                    child: const Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
-                                        SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            "Note: This will also completely delete and reset your Health Track, active medication dose schedules, and reminder alarms so the AI starts with a fresh, clean slate.",
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF991B1B),
-                                              height: 1.4,
-                                              fontWeight: FontWeight.w600,
+                                    const SizedBox(height: 14),
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFEF2F2),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: const Color(0xFFFECACA)),
+                                      ),
+                                      child: const Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
+                                          SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              "Note: This will also completely delete and reset your Health Track, active medication dose schedules, and reminder alarms so the AI starts with a fresh, clean slate.",
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Color(0xFF991B1B),
+                                                height: 1.4,
+                                                fontWeight: FontWeight.w600,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
+                                  ],
+                                ),
+                                actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.red.shade600,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    child: const Text("Yes, Delete All", style: TextStyle(fontWeight: FontWeight.bold)),
                                   ),
                                 ],
                               ),
-                              actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-                                ),
-                                ElevatedButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.red.shade600,
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                  child: const Text("Yes, Delete All", style: TextStyle(fontWeight: FontWeight.bold)),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirmed == true) {
-                            await _permanentlyDeleteAllHistory();
-                          }
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.red.shade600,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            );
+                            if (confirmed == true) {
+                              await _permanentlyDeleteAllHistory();
+                            }
+                          },
                         ),
-                        child: const Text("Full Delete", style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+                      ],
+                    ),
                   );
                 },
               );
@@ -1450,7 +1559,9 @@ class _ChatScreenState extends State<ChatScreen> {
         maxWidth: 750,
         child: Column(
           children: [
-          _buildDailyUsageBanner(),
+          _buildChatModeTabs(),
+          if (_selectedChatTab == 1 && _activeDependent != null)
+            _buildActiveDependentBanner(),
           // ── Offline Banner ────────────────────────────────────────────────
           if (_isOffline)
             Container(
@@ -1472,12 +1583,14 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           // ─────────────────────────────────────────────────────────────────
           Expanded(
-            child: ListView.builder(
-              reverse: true,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) => _buildMessageBubble(_messages[index]),
-            ),
+            child: (_selectedChatTab == 1 && _activeDependent == null)
+                ? _buildDependentSetupPrompt()
+                : ListView.builder(
+                    reverse: true,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) => _buildMessageBubble(_messages[index]),
+                  ),
           ),
           if (_isLoading) 
             Padding(
@@ -1570,9 +1683,9 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (!_isOffline) _buildDailyUsageBanner(),
                   if (!_isOffline) _buildAiModeSelector(),
                   if (_isOffline) _buildOfflineTopBar(),
-                  if (_activeDependent != null) _buildActiveDependentBanner(),
                   _buildSuggestionBar(),
                   Padding(
                     padding: EdgeInsets.symmetric(
@@ -1798,7 +1911,50 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           const Spacer(),
-          _buildDependentSelectorChip(),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: _toggleUsageBanner,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _usagePercentage > 50
+                            ? const Color(0xFF22C55E)
+                            : (_usagePercentage > 20
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFFEF4444)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Gemini Models',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      _isUsageBannerCollapsed
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: const Color(0xFF64748B),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1839,189 +1995,568 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
             ),
           ),
-          const Spacer(),
-          _buildDependentSelectorChip(),
         ],
       ),
     );
   }
 
-  Widget _buildDependentSelectorChip() {
-    final bool hasDep = _activeDependent != null;
-    final String label = hasDep
-        ? (_activeDependent!['name']?.toString().trim().isNotEmpty == true
-            ? _activeDependent!['name'].toString().trim()
-            : (_activeDependent!['relationship'] ?? 'Child'))
-        : 'For Dependent';
-
-    return Tooltip(
-      message: hasDep
-          ? 'Currently consulting for ${_activeDependent!['name']?.toString().trim().isNotEmpty == true ? _activeDependent!['name'] : _activeDependent!['relationship'] ?? 'Dependent'}. Tap to edit or switch back.'
-          : 'For Dependent: Consult on behalf of a child, elderly parent, or family member with custom safety and dosing.',
-      triggerMode: TooltipTriggerMode.longPress,
-      preferBelow: false,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-        onTap: _showDependentProfileSheet,
+  Widget _buildChatModeTabs() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE2E8F0),
         borderRadius: BorderRadius.circular(16),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-          decoration: BoxDecoration(
-            color: hasDep ? const Color(0xFFEFF6FF) : Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: hasDep ? const Color(0xFF2563EB) : const Color(0xFFCBD5E1),
-              width: hasDep ? 1.2 : 1.0,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                if (_selectedChatTab != 0) {
+                  setState(() {
+                    _selectedChatTab = 0;
+                    _quickReplyAnswers.clear();
+                    _quickReplyDismissed = false;
+                  });
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedChatTab == 0 ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: _selectedChatTab == 0
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.person_rounded,
+                      size: 17,
+                      color: _selectedChatTab == 0 ? const Color(0xFF0052CC) : const Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'For Myself',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: _selectedChatTab == 0 ? FontWeight.w800 : FontWeight.w600,
+                        color: _selectedChatTab == 0 ? const Color(0xFF0052CC) : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            boxShadow: hasDep
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withOpacity(0.12),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    )
-                  ]
-                : [],
           ),
-          child: Row(
+          const SizedBox(width: 4),
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                if (_selectedChatTab != 1) {
+                  setState(() {
+                    _selectedChatTab = 1;
+                    _quickReplyAnswers.clear();
+                    _quickReplyDismissed = false;
+                  });
+                  if (_activeDependent == null) {
+                    _showDependentProfileSheet();
+                  }
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedChatTab == 1 ? const Color(0xFF00875A) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: _selectedChatTab == 1
+                      ? [
+                          BoxShadow(
+                            color: const Color(0xFF00875A).withOpacity(0.25),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.family_restroom_rounded,
+                      size: 17,
+                      color: _selectedChatTab == 1 ? Colors.white : const Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'For Dependent / Family',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: _selectedChatTab == 1 ? FontWeight.w800 : FontWeight.w600,
+                        color: _selectedChatTab == 1 ? Colors.white : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDependentSetupPrompt() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                hasDep ? Icons.child_care_rounded : Icons.people_outline_rounded,
-                size: 13,
-                color: hasDep ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                ),
+                child: const Icon(Icons.family_restroom_rounded, size: 40, color: Color(0xFF00875A)),
               ),
-              const SizedBox(width: 4),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 130),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: hasDep ? FontWeight.w800 : FontWeight.w600,
-                    color: hasDep ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
+              const SizedBox(height: 16),
+              const Text(
+                'Consultation for Dependent / Family',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0A2540),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'This tab is dedicated for consulting on behalf of your child, mother, father, spouse, or other family member.\n\nPlease fill in their medical details so AI dosage calculations and safety guidance are tailored specifically for them.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF64748B),
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _showDependentProfileSheet,
+                  icon: const Icon(Icons.assignment_ind_rounded, size: 20),
+                  label: const Text('Fill Medical Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00875A),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
                   ),
                 ),
               ),
-              if (hasDep) ...[
-                const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () {
-                    _setActiveDependent(null);
-                    AppToast.showInfo(
-                      context,
-                      title: 'Personal Profile',
-                      message: 'Switched back to your personal medical profile.',
-                    );
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.only(left: 2),
-                    child: Icon(Icons.close_rounded, size: 13, color: Color(0xFF1D4ED8)),
-                  ),
-                ),
-              ] else ...[
-                const SizedBox(width: 2),
-                const Icon(Icons.arrow_drop_down, size: 14, color: Color(0xFF64748B)),
-              ],
             ],
           ),
         ),
-      ),
       ),
     );
   }
 
   Widget _buildActiveDependentBanner() {
     if (_activeDependent == null) return const SizedBox.shrink();
-    final rel = _activeDependent!['relationship'] ?? 'Child';
+    final rel = _activeDependent!['relationship'] ?? 'Family Member';
     final name = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
         ? _activeDependent!['name'].toString().trim()
         : rel;
+    final age = _activeDependent!['age'] ?? '';
+    final weight = _activeDependent!['weight'] ?? '';
+    final weightUnit = _activeDependent!['weight_unit'] ?? 'kg';
+    final allergies = _activeDependent!['allergies']?.toString() ?? 'None';
+    final chronic = _activeDependent!['chronic_condition']?.toString() ?? 'None';
+    final meds = _activeDependent!['current_medications']?.toString() ?? 'None';
+
+    final ageDisplay = age.toString().isNotEmpty ? '$age yrs' : '';
+    final weightDisplay = weight.toString().isNotEmpty ? '$weight $weightUnit' : '';
+    final detailsList = [ageDisplay, weightDisplay].where((s) => s.isNotEmpty).join(' • ');
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-      decoration: const BoxDecoration(
-        color: Color(0xFFEFF6FF),
-        border: Border(
-          top: BorderSide(color: Color(0xFFDBEAFE), width: 0.8),
-          bottom: BorderSide(color: Color(0xFFBFDBFE), width: 1.0),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFDBEAFE),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: const Icon(Icons.child_care_rounded, size: 14, color: Color(0xFF1D4ED8)),
+      margin: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF86EFAC), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF16A34A).withOpacity(0.06),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: RichText(
-              overflow: TextOverflow.ellipsis,
-              text: TextSpan(
-                style: const TextStyle(fontSize: 12.0, color: Color(0xFF1E3A8A)),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: _toggleDependentBanner,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: AnimatedCrossFade(
+              duration: const Duration(milliseconds: 200),
+              crossFadeState: _isDependentBannerCollapsed
+                  ? CrossFadeState.showSecond
+                  : CrossFadeState.showFirst,
+              firstChild: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const TextSpan(text: 'Consulting for: ', style: TextStyle(fontWeight: FontWeight.w500)),
-                  TextSpan(
-                    text: name,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDCFCE7),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(Icons.family_restroom_rounded, size: 16, color: Color(0xFF166534)),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: RichText(
+                          overflow: TextOverflow.ellipsis,
+                          text: TextSpan(
+                            style: const TextStyle(fontSize: 13.0, color: Color(0xFF14532D)),
+                            children: [
+                              const TextSpan(text: 'Consulting for: ', style: TextStyle(fontWeight: FontWeight.w500)),
+                              TextSpan(
+                                text: '$name ($rel)',
+                                style: const TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              if (detailsList.isNotEmpty)
+                                TextSpan(
+                                  text: '  [$detailsList]',
+                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF166534), fontWeight: FontWeight.w600),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(
+                        Icons.keyboard_arrow_up_rounded,
+                        size: 20,
+                        color: Color(0xFF166534),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      InkWell(
+                        onTap: _showDependentProfileSheet,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF86EFAC)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.edit_outlined, size: 12, color: Color(0xFF166534)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Edit Profile',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF166534),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: Colors.white,
+                              surfaceTintColor: Colors.transparent,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              title: const Text('Switch Person?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0A2540))),
+                              content: const Text(
+                                'This will switch the active consultation to another family member or child.',
+                                style: TextStyle(fontSize: 13.5, color: Color(0xFF475569)),
+                              ),
+                              actionsPadding: const EdgeInsets.only(right: 14, bottom: 12),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF00875A),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  child: const Text('Switch Person', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            await _setActiveDependent(null);
+                            _resetDependentChat();
+                            _showDependentProfileSheet();
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.swap_horiz_rounded, size: 13, color: Color(0xFF475569)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Switch Person',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF475569),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if ((allergies != 'None' && allergies.trim().isNotEmpty) ||
+                      (chronic != 'None' && chronic.trim().isNotEmpty) ||
+                      (meds != 'None' && meds.trim().isNotEmpty)) ...[
+                    const SizedBox(height: 7),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 5,
+                      children: [
+                        if (allergies != 'None' && allergies.trim().isNotEmpty)
+                          _buildBannerBadge(
+                            icon: Icons.warning_amber_rounded,
+                            label: 'Allergies: $allergies',
+                            color: const Color(0xFFB45309),
+                            bgColor: const Color(0xFFFEF3C7),
+                          ),
+                        if (chronic != 'None' && chronic.trim().isNotEmpty)
+                          _buildBannerBadge(
+                            icon: Icons.monitor_heart_outlined,
+                            label: 'Chronic: $chronic',
+                            color: const Color(0xFF166534),
+                            bgColor: const Color(0xFFDCFCE7),
+                          ),
+                        if (meds != 'None' && meds.trim().isNotEmpty)
+                          _buildBannerBadge(
+                            icon: Icons.medication_outlined,
+                            label: 'Meds: $meds',
+                            color: const Color(0xFF166534),
+                            bgColor: const Color(0xFFDCFCE7),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+              secondChild: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Icon(Icons.family_restroom_rounded, size: 14, color: Color(0xFF166534)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: RichText(
+                      overflow: TextOverflow.ellipsis,
+                      text: TextSpan(
+                        style: const TextStyle(fontSize: 12.0, color: Color(0xFF14532D)),
+                        children: [
+                          const TextSpan(text: 'Consulting for: ', style: TextStyle(fontWeight: FontWeight.w500)),
+                          TextSpan(
+                            text: '$name ($rel)',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          if (detailsList.isNotEmpty)
+                            TextSpan(
+                              text: ' • $detailsList',
+                              style: const TextStyle(fontSize: 11, color: Color(0xFF166534), fontWeight: FontWeight.w600),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: Color(0xFF166534),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          InkWell(
-            onTap: _showDependentProfileSheet,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                'Edit',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF2563EB),
-                  decoration: TextDecoration.underline,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
-            onTap: () {
-              _setActiveDependent(null);
-              AppToast.showInfo(
-                context,
-                title: 'Personal Profile',
-                message: 'Switched back to your personal medical profile.',
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF93C5FD)),
-              ),
-              child: const Text(
-                'Switch to Me',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1D4ED8),
-                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBannerBadge({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required Color bgColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: color,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDeleteOptionTile({
+    required IconData icon,
+    required Color iconColor,
+    required Color bgColor,
+    required Color borderColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool isDestructive = false,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor, width: 1.2),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Icon(icon, size: 18, color: iconColor),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: isDestructive ? const Color(0xFF991B1B) : const Color(0xFF0A2540),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDestructive ? const Color(0xFFB91C1C) : const Color(0xFF475569),
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: isDestructive ? const Color(0xFFDC2626) : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2089,12 +2624,60 @@ class _ChatScreenState extends State<ChatScreen> {
     String selectedRel = initial?['relationship']?.toString() ?? 'Child';
     final nameCtrl = TextEditingController(text: initial?['name']?.toString() ?? '');
     final ageCtrl = TextEditingController(text: initial?['age']?.toString() ?? '');
-    String ageUnit = initial?['age_unit']?.toString() ?? 'years';
     final weightCtrl = TextEditingController(text: initial?['weight']?.toString() ?? '');
     String weightUnit = initial?['weight_unit']?.toString() ?? 'kg';
     String selectedGender = initial?['gender']?.toString() ?? 'Male';
     final allergyCtrl = TextEditingController(text: initial?['allergies']?.toString() ?? 'None');
+    final chronicCtrl = TextEditingController(text: initial?['chronic_condition']?.toString() ?? 'None');
+    final medsCtrl = TextEditingController(text: initial?['current_medications']?.toString() ?? 'None');
     String? ageErrorText;
+
+    InputDecoration buildSheetInputDecoration({
+      required String hintText,
+      required IconData prefixIcon,
+      String? suffixText,
+      String? errorText,
+    }) {
+      return InputDecoration(
+        hintText: hintText,
+        hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+        prefixIcon: Icon(prefixIcon, size: 18, color: const Color(0xFF64748B)),
+        suffixText: suffixText,
+        suffixStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+        errorText: errorText,
+        errorStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFE53935)),
+        errorMaxLines: 2,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(
+            color: errorText != null ? const Color(0xFFE53935) : const Color(0xFFE2E8F0),
+            width: errorText != null ? 1.5 : 1.0,
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(
+            color: errorText != null ? const Color(0xFFE53935) : const Color(0xFF00875A),
+            width: 1.5,
+          ),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5),
+        ),
+      );
+    }
 
     showModalBottomSheet(
       context: context,
@@ -2129,471 +2712,396 @@ class _ChatScreenState extends State<ChatScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.family_restroom_rounded, color: Color(0xFF0066FF), size: 22),
-                        ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Consult for Dependent / Family',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0A2540),
-                                ),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Dosing & safety adapt specifically for this person',
-                                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                              ),
-                            ],
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            margin: const EdgeInsets.only(bottom: 14),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade300,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 20, color: Color(0xFF64748B)),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    const Text('Relationship', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _buildChoiceChip('Child 👶', selectedRel == 'Child', () => setModalState(() => selectedRel = 'Child')),
-                        _buildChoiceChip('Elderly Parent 👴', selectedRel == 'Elderly Parent', () => setModalState(() => selectedRel = 'Elderly Parent')),
-                        _buildChoiceChip('Spouse / Partner 💑', selectedRel == 'Spouse / Partner', () => setModalState(() => selectedRel = 'Spouse / Partner')),
-                        _buildChoiceChip('Other 👤', selectedRel == 'Other', () => setModalState(() => selectedRel = 'Other')),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('Name', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: nameCtrl,
-                      decoration: InputDecoration(
-                        hintText: 'e.g. Lucas, Nanay, etc.',
-                        hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Age *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: ageCtrl,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                onChanged: (val) {
-                                  final trimmed = val.trim();
-                                  if (trimmed.isEmpty) {
-                                    setModalState(() => ageErrorText = null);
-                                    return;
-                                  }
-                                  final parsed = int.tryParse(trimmed);
-                                  if (parsed == null || parsed <= 0) {
-                                    setModalState(() => ageErrorText = 'Must be greater than 0');
-                                    return;
-                                  }
-                                  if (ageUnit == 'years' && parsed > 100) {
-                                    setModalState(() => ageErrorText = 'Age limit is 100 years');
-                                    return;
-                                  } else if (ageUnit == 'months' && parsed > 120) {
-                                    setModalState(() => ageErrorText = 'Limit is 120 months (switch to Yrs)');
-                                    return;
-                                  }
-                                  setModalState(() => ageErrorText = null);
-                                },
-                                decoration: InputDecoration(
-                                  hintText: 'e.g. 3 or 8',
-                                  hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-                                  errorText: ageErrorText,
-                                  errorStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFE53935)),
-                                  errorMaxLines: 2,
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                  filled: true,
-                                  fillColor: const Color(0xFFF8FAFC),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(
-                                      color: ageErrorText != null ? const Color(0xFFE53935) : Colors.grey.shade300,
-                                      width: ageErrorText != null ? 1.5 : 1.0,
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFBBF7D0)),
+                              ),
+                              child: const Icon(Icons.family_restroom_rounded, color: Color(0xFF00875A), size: 22),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Consult for Dependent / Family',
+                                    style: TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0A2540),
                                     ),
                                   ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(
-                                      color: ageErrorText != null ? const Color(0xFFE53935) : const Color(0xFF0066FF),
-                                      width: 1.5,
-                                    ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Dosing & safety adapt specifically for this person',
+                                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                                   ),
-                                  errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5)),
-                                  focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5)),
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 20, color: Color(0xFF64748B)),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        const Text('Relationship', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            _buildChoiceChip('Child', selectedRel == 'Child', () => setModalState(() => selectedRel = 'Child'), icon: Icons.child_care_rounded),
+                            _buildChoiceChip('Mother', selectedRel == 'Mother', () => setModalState(() => selectedRel = 'Mother'), icon: Icons.woman_rounded),
+                            _buildChoiceChip('Father', selectedRel == 'Father', () => setModalState(() => selectedRel = 'Father'), icon: Icons.man_rounded),
+                            _buildChoiceChip('Elderly Parent', selectedRel == 'Elderly Parent', () => setModalState(() => selectedRel = 'Elderly Parent'), icon: Icons.elderly_rounded),
+                            _buildChoiceChip('Spouse / Partner', selectedRel == 'Spouse / Partner', () => setModalState(() => selectedRel = 'Spouse / Partner'), icon: Icons.favorite_border_rounded),
+                            _buildChoiceChip('Sibling', selectedRel == 'Sibling', () => setModalState(() => selectedRel = 'Sibling'), icon: Icons.people_outline_rounded),
+                            _buildChoiceChip('Other', selectedRel == 'Other', () => setModalState(() => selectedRel = 'Other'), icon: Icons.person_outline_rounded),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Text('Name', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: nameCtrl,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                          decoration: buildSheetInputDecoration(
+                            hintText: 'e.g. Lucas, Nanay, Tatay, etc.',
+                            prefixIcon: Icons.badge_outlined,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 2,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Unit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 6),
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: Colors.grey.shade300),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: () {
-                                          setModalState(() {
-                                            ageUnit = 'years';
-                                            final parsed = int.tryParse(ageCtrl.text.trim());
-                                            if (parsed != null && parsed > 100) {
-                                              ageErrorText = 'Age limit is 100 years';
-                                            } else if (parsed != null && parsed <= 0) {
-                                              ageErrorText = 'Must be greater than 0';
-                                            } else {
-                                              ageErrorText = null;
-                                            }
-                                          });
-                                        },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(vertical: 9),
-                                          decoration: BoxDecoration(
-                                            color: ageUnit == 'years' ? const Color(0xFF0066FF) : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            'Yrs',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: ageUnit == 'years' ? Colors.white : const Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: () {
-                                          setModalState(() {
-                                            ageUnit = 'months';
-                                            final parsed = int.tryParse(ageCtrl.text.trim());
-                                            if (parsed != null && parsed > 120) {
-                                              ageErrorText = 'Limit is 120 months (switch to Yrs)';
-                                            } else if (parsed != null && parsed <= 0) {
-                                              ageErrorText = 'Must be greater than 0';
-                                            } else {
-                                              ageErrorText = null;
-                                            }
-                                          });
-                                        },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(vertical: 9),
-                                          decoration: BoxDecoration(
-                                            color: ageUnit == 'months' ? const Color(0xFF0066FF) : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            'Mos',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: ageUnit == 'months' ? Colors.white : const Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Weight (kg / lbs)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: weightCtrl,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: InputDecoration(
-                                  hintText: 'e.g. 14 or 30',
-                                  hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                  filled: true,
-                                  fillColor: const Color(0xFFF8FAFC),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 2,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Unit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 6),
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: Colors.grey.shade300),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: () => setModalState(() => weightUnit = 'kg'),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(vertical: 9),
-                                          decoration: BoxDecoration(
-                                            color: weightUnit == 'kg' ? const Color(0xFF0066FF) : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            'kg',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: weightUnit == 'kg' ? Colors.white : const Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: () => setModalState(() => weightUnit = 'lbs'),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(vertical: 9),
-                                          decoration: BoxDecoration(
-                                            color: weightUnit == 'lbs' ? const Color(0xFF0066FF) : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            'lbs',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: weightUnit == 'lbs' ? Colors.white : const Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Text('💡 Weight is essential for calculating accurate pediatric liquid dosing.', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
-                    const SizedBox(height: 14),
-                    const Text('Gender', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildChoiceChip('Male 👦', selectedGender == 'Male', () => setModalState(() => selectedGender = 'Male')),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _buildChoiceChip('Female 👧', selectedGender == 'Female', () => setModalState(() => selectedGender = 'Female')),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('Known Allergies', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: allergyCtrl,
-                      decoration: InputDecoration(
-                        hintText: 'e.g. None, Penicillin, Seafood',
-                        hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade400),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: Colors.grey.shade300)),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0066FF),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          elevation: 0,
-                        ),
-                        onPressed: () {
-                          final ageText = ageCtrl.text.trim();
-                          final parsedAge = int.tryParse(ageText);
-                          if (ageText.isEmpty) {
-                            setModalState(() => ageErrorText = 'Please enter an age');
-                            return;
-                          }
-                          if (parsedAge == null || parsedAge <= 0) {
-                            setModalState(() => ageErrorText = 'Must be greater than 0');
-                            return;
-                          }
-                          if (ageUnit == 'years' && parsedAge > 100) {
-                            setModalState(() => ageErrorText = 'Age limit is 100 years');
-                            return;
-                          }
-                          if (ageUnit == 'months' && parsedAge > 120) {
-                            setModalState(() => ageErrorText = 'Limit is 120 months (switch to Yrs)');
-                            return;
-                          }
-                          final depData = {
-                            'is_dependent': true,
-                            'relationship': selectedRel,
-                            'name': nameCtrl.text.trim(),
-                            'age': ageText,
-                            'age_unit': ageUnit,
-                            'gender': selectedGender,
-                            'weight': weightCtrl.text.trim(),
-                            'weight_unit': weightUnit,
-                            'allergies': allergyCtrl.text.trim().isEmpty ? 'None' : allergyCtrl.text.trim(),
-                          };
-                          _setActiveDependent(depData);
-                          Navigator.pop(ctx);
-                          final displayName = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : selectedRel;
-                          AppToast.showSuccess(
-                            context,
-                            title: 'Consultation Active',
-                            message: 'Consulting for $displayName',
-                          );
-                        },
-                        child: Text(
-                          existing != null ? 'Update Dependent Profile' : 'Start Consultation for $selectedRel',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                    if (existing != null) ...[
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: TextButton(
-                          onPressed: () {
-                            _setActiveDependent(null);
-                            Navigator.pop(ctx);
-                            AppToast.showInfo(
-                              context,
-                              title: 'Personal Profile',
-                              message: 'Switched back to your personal medical profile.',
-                            );
+                        const SizedBox(height: 14),
+                        const Text('Age (Years) *', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: ageCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                          onChanged: (val) {
+                            final trimmed = val.trim();
+                            if (trimmed.isEmpty) {
+                              setModalState(() => ageErrorText = null);
+                              return;
+                            }
+                            final parsed = int.tryParse(trimmed);
+                            if (parsed == null || parsed <= 0) {
+                              setModalState(() => ageErrorText = 'Must be greater than 0');
+                              return;
+                            }
+                            if (parsed > 100) {
+                              setModalState(() => ageErrorText = 'Age limit is 100 years');
+                              return;
+                            }
+                            setModalState(() => ageErrorText = null);
                           },
-                          child: const Text(
-                            'Switch Back to My Profile',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFE53935)),
+                          decoration: buildSheetInputDecoration(
+                            hintText: 'e.g. 5, 12, 65',
+                            prefixIcon: Icons.cake_outlined,
+                            suffixText: 'years',
+                            errorText: ageErrorText,
                           ),
                         ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                  ],
+                        const SizedBox(height: 14),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Weight (kg / lbs)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                  const SizedBox(height: 6),
+                                  TextField(
+                                    controller: weightCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                                    decoration: buildSheetInputDecoration(
+                                      hintText: 'e.g. 18 or 50',
+                                      prefixIcon: Icons.monitor_weight_outlined,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Unit', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    height: 46,
+                                    padding: const EdgeInsets.all(3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: GestureDetector(
+                                            onTap: () => setModalState(() => weightUnit = 'kg'),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: weightUnit == 'kg' ? const Color(0xFF00875A) : Colors.transparent,
+                                                borderRadius: BorderRadius.circular(9),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                'kg',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: weightUnit == 'kg' ? Colors.white : const Color(0xFF475569),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: GestureDetector(
+                                            onTap: () => setModalState(() => weightUnit = 'lbs'),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: weightUnit == 'lbs' ? const Color(0xFF00875A) : Colors.transparent,
+                                                borderRadius: BorderRadius.circular(9),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                'lbs',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: weightUnit == 'lbs' ? Colors.white : const Color(0xFF475569),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFF00875A)),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                'Weight helps calculate accurate pediatric and weight-based medication dosing.',
+                                style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Text('Gender', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _buildChoiceChip('Male', selectedGender == 'Male', () => setModalState(() => selectedGender = 'Male'), icon: Icons.male_rounded),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _buildChoiceChip('Female', selectedGender == 'Female', () => setModalState(() => selectedGender = 'Female'), icon: Icons.female_rounded),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Text('Known Allergies', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: allergyCtrl,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                          decoration: buildSheetInputDecoration(
+                            hintText: 'e.g. None, Penicillin, Seafood',
+                            prefixIcon: Icons.warning_amber_rounded,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text('Chronic Conditions', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: chronicCtrl,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                          decoration: buildSheetInputDecoration(
+                            hintText: 'e.g. None, Asthma, Diabetes, Hypertension',
+                            prefixIcon: Icons.monitor_heart_outlined,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text('Current Medications', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: medsCtrl,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0A2540)),
+                          decoration: buildSheetInputDecoration(
+                            hintText: 'e.g. None, Inhaler, Maintenance medicines',
+                            prefixIcon: Icons.medication_outlined,
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF00875A),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              elevation: 0,
+                            ),
+                            icon: Icon(existing != null ? Icons.check_circle_outline_rounded : Icons.chat_bubble_outline_rounded, size: 18),
+                            onPressed: () {
+                              final ageText = ageCtrl.text.trim();
+                              final parsedAge = int.tryParse(ageText);
+                              if (ageText.isEmpty) {
+                                setModalState(() => ageErrorText = 'Please enter an age');
+                                return;
+                              }
+                              if (parsedAge == null || parsedAge <= 0) {
+                                setModalState(() => ageErrorText = 'Must be greater than 0');
+                                return;
+                              }
+                              if (parsedAge > 100) {
+                                setModalState(() => ageErrorText = 'Age limit is 100 years');
+                                return;
+                              }
+                              final depData = {
+                                'is_dependent': true,
+                                'relationship': selectedRel,
+                                'name': nameCtrl.text.trim(),
+                                'age': ageText,
+                                'age_unit': 'years',
+                                'gender': selectedGender,
+                                'weight': weightCtrl.text.trim(),
+                                'weight_unit': weightUnit,
+                                'allergies': allergyCtrl.text.trim().isEmpty ? 'None' : allergyCtrl.text.trim(),
+                                'chronic_condition': chronicCtrl.text.trim().isEmpty ? 'None' : chronicCtrl.text.trim(),
+                                'current_medications': medsCtrl.text.trim().isEmpty ? 'None' : medsCtrl.text.trim(),
+                              };
+                              _setActiveDependent(depData);
+                              setState(() {
+                                _selectedChatTab = 1;
+                              });
+                              if (_dependentMessages.length <= 1) {
+                                _resetDependentChat();
+                              }
+                              Navigator.pop(ctx);
+                              final displayName = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : selectedRel;
+                              AppToast.showSuccess(
+                                context,
+                                title: 'Consultation Active',
+                                message: 'Now consulting for $displayName ($selectedRel)',
+                              );
+                            },
+                            label: Text(
+                              existing != null ? 'Update Dependent Profile' : 'Start Consultation for $selectedRel',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                        if (existing != null) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: TextButton.icon(
+                              onPressed: () async {
+                                await _setActiveDependent(null);
+                                _resetDependentChat();
+                                Navigator.pop(ctx);
+                                AppToast.showInfo(
+                                  context,
+                                  title: 'Dependent Cleared',
+                                  message: 'Cleared dependent profile. You can set up another family member anytime.',
+                                );
+                              },
+                              icon: const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF64748B)),
+                              label: const Text(
+                                'Clear & Start Fresh for Another Person',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        );
+            );
           },
         );
       },
     );
   }
 
-  Widget _buildChoiceChip(String label, bool isSelected, VoidCallback onTap) {
+  Widget _buildChoiceChip(String label, bool isSelected, VoidCallback onTap, {IconData? icon}) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.5),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+          color: isSelected ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? const Color(0xFF0066FF) : const Color(0xFFCBD5E1),
+            color: isSelected ? const Color(0xFF00875A) : const Color(0xFFCBD5E1),
             width: isSelected ? 1.5 : 1.0,
           ),
         ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-            color: isSelected ? const Color(0xFF0066FF) : const Color(0xFF475569),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 16,
+                color: isSelected ? const Color(0xFF00875A) : const Color(0xFF64748B),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? const Color(0xFF00875A) : const Color(0xFF475569),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3245,6 +3753,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
                 if (message.lifestyleChanges.isNotEmpty)
                   _buildRecommendationCard(title: "Lifestyle Advice", icon: Icons.self_improvement, items: message.lifestyleChanges, color: Colors.amber.shade700),
+                const SizedBox(height: 8),
+                _buildAiMedicalReminderBanner(),
               ],
             ],
           ),
@@ -3348,6 +3858,64 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Text(item, style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.3)),
             );
           }),
+        ],
+      ),
+    );
+  }
+
+  /// Professional, concise AI medical reminder banner placed at the bottom of AI recommendations.
+  Widget _buildAiMedicalReminderBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(top: 1),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
+            child: const Icon(
+              Icons.medical_services_outlined,
+              size: 15,
+              color: Color(0xFF0052CC),
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'AI Health Assistant Reminder',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0A2540),
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'I am an AI assistant providing general triage and home-care guidance. It is still best to consult a licensed doctor or healthcare professional for a proper checkup.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF334155),
+                    fontWeight: FontWeight.w500,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

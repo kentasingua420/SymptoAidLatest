@@ -40,7 +40,7 @@ load_dotenv(override=True)
 PHT_TIMEZONE = timezone(timedelta(hours=8))
 
 def to_pht(dt: Optional[datetime]) -> Optional[datetime]:
-    """Converts a database UTC datetime to Philippine Standard Time (PHT, UTC+8)."""
+    """Converts a database datetime to Philippine Standard Time (PHT, UTC+8) without double-shifting local DB timestamps."""
     if not dt:
         return None
     if isinstance(dt, str):
@@ -49,7 +49,14 @@ def to_pht(dt: Optional[datetime]) -> Optional[datetime]:
         except Exception:
             return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc).astimezone(PHT_TIMEZONE)
+        db_host = os.getenv("DB_HOST", os.getenv("MYSQLHOST", "127.0.0.1")).strip().lower()
+        now_pht = datetime.now(PHT_TIMEZONE)
+        as_utc_shifted = dt.replace(tzinfo=timezone.utc).astimezone(PHT_TIMEZONE)
+        # Local MySQL on Windows stores CURRENT_TIMESTAMP in local PHT (+08:00), whereas cloud DBs store UTC.
+        # If DB is local OR adding +8h pushes the timestamp into the future, it is already in PHT.
+        if db_host in ("127.0.0.1", "localhost") or as_utc_shifted > (now_pht + timedelta(minutes=2)):
+            return dt.replace(tzinfo=PHT_TIMEZONE)
+        return as_utc_shifted
     return dt.astimezone(PHT_TIMEZONE)
 
 app = FastAPI(title="SymptoAid Backend")
@@ -100,13 +107,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 44
-APP_LATEST_VERSION_NAME = "1.3.13"
+APP_LATEST_VERSION_CODE = 45
+APP_LATEST_VERSION_NAME = "1.3.14"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Synchronized Timestamps: Converted server UTC timestamps to Philippine Standard Time across Chat, Health Track, Medical History, and PDF reports.\n"
-    "• Single Saved Account: Streamlined login to remember strictly 1 last logged-in user without slot limits.\n"
-    "• Conversational Bisaya Enhancements: Natural empathetic phrasing with senior-friendly and casual tone improvements."
+    "• Dedicated Symptom Details Page: Tap any tracked symptom in My Health Track to open a full-screen recovery & severity chart view.\n"
+    "• Smart Check-In Timer & Undo: Live countdown timer after check-in, unselected choices by default, Undo support, and hold-to-delete symptom cards.\n"
+    "• Accurate Triage & Local Timestamps: Strictly aligned Health Track colors/counts with Chat Triage and fixed +8h timestamp offset."
 )
 
 @app.get("/api/app-version")
@@ -822,6 +829,8 @@ class DependentProfile(BaseModel):
     weight: Optional[str] = None
     weight_unit: Optional[str] = "kg"
     allergies: Optional[str] = "None"
+    chronic_condition: Optional[str] = "None"
+    current_medications: Optional[str] = "None"
 
 class SymptomRequest(BaseModel):
     user_id: int
@@ -4067,8 +4076,8 @@ async def check_symptoms(request: SymptomRequest):
             "weight": dep_weight,
             "bmi": "Not specified",
             "allergies": dep.allergies or "None",
-            "chronic_condition": "None",
-            "current_medications": "None",
+            "chronic_condition": dep.chronic_condition or "None",
+            "current_medications": dep.current_medications or "None",
             "pregnancy_status": "Not Applicable",
             "is_dependent": True,
             "relationship": rel,
@@ -4186,13 +4195,13 @@ async def check_symptoms(request: SymptomRequest):
             log_id = cursor_log.lastrowid
             ai_data['log_id'] = log_id
 
-            # --- AUTO CLEANUP (ROLLING 5 LIMIT) ---
+            # --- AUTO CLEANUP (ROLLING 15 LIMIT) ---
             cursor_log.execute("""
                 DELETE FROM symptom_logs 
                 WHERE user_id = %s 
                 AND id NOT IN (
                     SELECT id FROM (
-                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5
+                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15
                     ) tmp
                 )
             """, (user_id, user_id))
@@ -4301,8 +4310,8 @@ async def check_symptoms_stream(request: SymptomRequest):
                 "weight": s_wt or "Not specified",
                 "bmi": "Not specified",
                 "allergies": s_dep.allergies or "None",
-                "chronic_condition": "None",
-                "current_medications": "None",
+                "chronic_condition": s_dep.chronic_condition or "None",
+                "current_medications": s_dep.current_medications or "None",
                 "pregnancy_status": "Not Applicable",
                 "is_dependent": True,
                 "relationship": s_rel,
@@ -4383,7 +4392,7 @@ async def check_symptoms_stream(request: SymptomRequest):
                 WHERE user_id = %s
                 AND id NOT IN (
                     SELECT id FROM (
-                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 5
+                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15
                     ) tmp
                 )
             """, (request.user_id, request.user_id))

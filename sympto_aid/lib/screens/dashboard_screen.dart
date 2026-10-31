@@ -855,69 +855,103 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 24),
 
               // --- DYNAMIC DATA CARDS ---
-              Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.access_time_filled, color: Colors.blue.shade600, size: 28),
-                          const SizedBox(height: 16),
-                          const Text('Last Check', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
-                          const SizedBox(height: 4),
-                          // Now shows the actual date!
-                          Text(_lastCheckDate, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
-                        ],
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Icon(Icons.access_time_filled, color: Colors.blue.shade600, size: 28),
+                            const SizedBox(height: 16),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Last Check', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+                                const SizedBox(height: 4),
+                                Text(_lastCheckDate, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0A2540))),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Material(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InkWell(
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Material(
+                        color: Colors.white,
                         borderRadius: BorderRadius.circular(16),
-                        onTap: () {
-                          Navigator.push(context, MaterialPageRoute(builder: (context) => const HealthProgressScreen())).then((_) => _loadDashboardData());
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: _healthScoreColor.withOpacity(0.35), width: 1.5),
-                            boxShadow: [BoxShadow(color: _healthScoreColor.withOpacity(0.08), blurRadius: 12, offset: const Offset(0, 6))],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Icon(_healthScoreIcon, color: _healthScoreColor, size: 28),
-                                  Icon(Icons.arrow_forward_ios, color: _healthScoreColor.withOpacity(0.7), size: 16),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (context) => const HealthProgressScreen())).then((_) => _loadDashboardData());
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Color(0xFFF0F7FF),
+                                  Colors.white,
                                 ],
                               ),
-                              const SizedBox(height: 16),
-                              const Text('Health Track', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
-                              const SizedBox(height: 4),
-                              // Now shows the actual Triage Tier!
-                              Text(_healthScore, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _healthScoreColor)),
-                            ],
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFF93C5FD), width: 1.5),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF0052CC).withOpacity(0.08),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Icon(Icons.monitor_heart_rounded, color: Color(0xFF0052CC), size: 28),
+                                    Container(
+                                      padding: const EdgeInsets.all(5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDBEAFE),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF0052CC), size: 13),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                const Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Recovery & Logs', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+                                    SizedBox(height: 4),
+                                    Text('Health Track', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0052CC))),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               const SizedBox(height: 20), 
             ],

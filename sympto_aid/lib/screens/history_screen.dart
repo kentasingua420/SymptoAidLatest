@@ -294,6 +294,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
+  String _formatHistoryTimestamp(Map<String, dynamic> log) {
+    final now = DateTime.now();
+    DateTime? dt;
+    if (log['created_at_raw'] != null) {
+      dt = DateTime.tryParse(log['created_at_raw'].toString())?.toLocal();
+    }
+    if (dt != null) {
+      if (dt.isAfter(now.add(const Duration(minutes: 10)))) {
+        dt = dt.subtract(const Duration(hours: 8));
+      }
+      final y = dt.year.toString().padLeft(4, '0');
+      final m = dt.month.toString().padLeft(2, '0');
+      final d = dt.day.toString().padLeft(2, '0');
+      int h = dt.hour;
+      final min = dt.minute.toString().padLeft(2, '0');
+      final period = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h == 0) h = 12;
+      final hStr = h.toString().padLeft(2, '0');
+      return '$y-$m-$d - $hStr:$min $period';
+    }
+    return log['created_at']?.toString() ?? '';
+  }
+
   List<String> _extractList(dynamic value) {
     if (value == null) return [];
     if (value is List) {
@@ -370,7 +394,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            log['created_at']?.toString() ?? '',
+                            _formatHistoryTimestamp(log),
                             style: TextStyle(
                               fontSize: 12,
                               color: Colors.grey.shade600,
@@ -864,7 +888,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
                                           Text(
-                                            log['created_at']?.toString() ?? '',
+                                            _formatHistoryTimestamp(log),
                                             style: TextStyle(
                                               color: Colors.grey.shade600,
                                               fontSize: 12,
