@@ -1744,7 +1744,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: () => _openSymptomDetails(item),
-          onLongPress: () => _showDeleteSymptomSheet(item),
+          onLongPress: () => _confirmDeleteSymptomDialog(item),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
             child: Column(

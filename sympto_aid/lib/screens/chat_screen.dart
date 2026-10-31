@@ -1388,8 +1388,12 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
-            tooltip: 'Clear or Delete Chat',
+            tooltip: 'Clear Chat',
             onPressed: () {
+              final bool isDepTab = _selectedChatTab == 1;
+              final String tabLabel = isDepTab ? 'For Dependent / Family' : 'For Myself';
+              final String target = isDepTab ? 'dependent' : 'self';
+
               showDialog(
                 context: context,
                 builder: (BuildContext dialogContext) {
@@ -1397,157 +1401,52 @@ class _ChatScreenState extends State<ChatScreen> {
                     backgroundColor: Colors.white,
                     surfaceTintColor: Colors.transparent,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 6),
-                    contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                     title: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.delete_sweep_outlined, color: Color(0xFF0A2540), size: 22),
-                            SizedBox(width: 8),
-                            Text("Clear Chat Options", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: Color(0xFF0A2540))),
-                          ],
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626), size: 22),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 20),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => Navigator.pop(dialogContext),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            "Clear Chat?",
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: Color(0xFF0A2540)),
+                          ),
                         ),
                       ],
                     ),
-                    content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          "Choose which conversation or records you would like to clear:",
-                          style: TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
-                        ),
-                        const SizedBox(height: 14),
-                        _buildDeleteOptionTile(
-                          icon: Icons.person_outline_rounded,
-                          iconColor: const Color(0xFF0052CC),
-                          bgColor: const Color(0xFFEFF6FF),
-                          borderColor: const Color(0xFFBFDBFE),
-                          title: 'Clear "For Myself" Chat Only',
-                          subtitle: 'Clears only your personal chat screen. Dependent chat & history stay safe.',
-                          onTap: () async {
-                            Navigator.pop(dialogContext);
-                            await _clearHistory(target: 'self');
-                          },
-                        ),
-                        const SizedBox(height: 10),
-                        _buildDeleteOptionTile(
-                          icon: Icons.family_restroom_rounded,
-                          iconColor: const Color(0xFF00875A),
-                          bgColor: const Color(0xFFF0FDF4),
-                          borderColor: const Color(0xFFBBF7D0),
-                          title: 'Clear "For Dependent / Family" Chat Only',
-                          subtitle: 'Clears only the dependent chat screen. Personal chat stays safe.',
-                          onTap: () async {
-                            Navigator.pop(dialogContext);
-                            await _clearHistory(target: 'dependent');
-                          },
-                        ),
-                        const SizedBox(height: 10),
-                        _buildDeleteOptionTile(
-                          icon: Icons.layers_clear_rounded,
-                          iconColor: const Color(0xFF334155),
-                          bgColor: const Color(0xFFF8FAFC),
-                          borderColor: const Color(0xFFCBD5E1),
-                          title: 'Clear Both Chats (Screen Only)',
-                          subtitle: 'Clears both Myself & Dependent chat screens. Medical history & Health Track stay safe.',
-                          onTap: () async {
-                            Navigator.pop(dialogContext);
-                            await _clearHistory(target: 'both');
-                          },
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
-                        ),
-                        _buildDeleteOptionTile(
-                          icon: Icons.delete_forever_rounded,
-                          iconColor: const Color(0xFFDC2626),
-                          bgColor: const Color(0xFFFEF2F2),
-                          borderColor: const Color(0xFFFECACA),
-                          title: 'Full Delete (All Chats & Records)',
-                          subtitle: 'Permanently erases both chats, Medical History, and active Health Track.',
-                          isDestructive: true,
-                          onTap: () async {
-                            Navigator.pop(dialogContext);
-                            final confirmed = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                backgroundColor: Colors.white,
-                                surfaceTintColor: Colors.transparent,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                                title: const Text("Permanently Delete Everything?", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540))),
-                                content: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      "Are you sure? This will permanently delete all your consultation history, diagnosis records, and both chat screens from your account. This action cannot be undone.",
-                                      style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    Container(
-                                      padding: const EdgeInsets.all(12),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFEF2F2),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(color: const Color(0xFFFECACA)),
-                                      ),
-                                      child: const Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
-                                          SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              "Note: This will also completely delete and reset your Health Track, active medication dose schedules, and reminder alarms so the AI starts with a fresh, clean slate.",
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: Color(0xFF991B1B),
-                                                height: 1.4,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                actionsPadding: const EdgeInsets.only(right: 16, bottom: 16),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-                                  ),
-                                  ElevatedButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red.shade600,
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    ),
-                                    child: const Text("Yes, Delete All", style: TextStyle(fontWeight: FontWeight.bold)),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirmed == true) {
-                              await _permanentlyDeleteAllHistory();
-                            }
-                          },
-                        ),
-                      ],
+                    content: Text(
+                      'Are you sure you want to clear the "$tabLabel" chat screen?\n\nYour Medical History and Health Track records will stay safe.',
+                      style: const TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
                     ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text(
+                          "Cancel",
+                          style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(dialogContext);
+                          await _clearHistory(target: target);
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                        label: const Text("Yes, Clear", style: TextStyle(fontWeight: FontWeight.w800)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFDC2626),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ],
                   );
                 },
               );
