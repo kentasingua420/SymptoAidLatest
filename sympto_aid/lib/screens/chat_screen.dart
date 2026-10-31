@@ -2023,7 +2023,7 @@ class _ChatScreenState extends State<ChatScreen> {
               },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(vertical: 9),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
                 decoration: BoxDecoration(
                   color: _selectedChatTab == 0 ? Colors.white : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
@@ -2037,24 +2037,28 @@ class _ChatScreenState extends State<ChatScreen> {
                         ]
                       : null,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.person_rounded,
-                      size: 17,
-                      color: _selectedChatTab == 0 ? const Color(0xFF0052CC) : const Color(0xFF64748B),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'For Myself',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: _selectedChatTab == 0 ? FontWeight.w800 : FontWeight.w600,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.person_rounded,
+                        size: 16,
                         color: _selectedChatTab == 0 ? const Color(0xFF0052CC) : const Color(0xFF64748B),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        'For Myself',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: _selectedChatTab == 0 ? FontWeight.w800 : FontWeight.w600,
+                          color: _selectedChatTab == 0 ? const Color(0xFF0052CC) : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2076,7 +2080,7 @@ class _ChatScreenState extends State<ChatScreen> {
               },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(vertical: 9),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
                 decoration: BoxDecoration(
                   color: _selectedChatTab == 1 ? const Color(0xFF00875A) : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
@@ -2090,24 +2094,28 @@ class _ChatScreenState extends State<ChatScreen> {
                         ]
                       : null,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.family_restroom_rounded,
-                      size: 17,
-                      color: _selectedChatTab == 1 ? Colors.white : const Color(0xFF64748B),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'For Dependent / Family',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: _selectedChatTab == 1 ? FontWeight.w800 : FontWeight.w600,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.family_restroom_rounded,
+                        size: 16,
                         color: _selectedChatTab == 1 ? Colors.white : const Color(0xFF64748B),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        'For Dependent / Family',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: _selectedChatTab == 1 ? FontWeight.w800 : FontWeight.w600,
+                          color: _selectedChatTab == 1 ? Colors.white : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -3080,28 +3088,31 @@ class _ChatScreenState extends State<ChatScreen> {
             width: isSelected ? 1.5 : 1.0,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 16,
-                color: isSelected ? const Color(0xFF00875A) : const Color(0xFF64748B),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 16,
+                  color: isSelected ? const Color(0xFF00875A) : const Color(0xFF64748B),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? const Color(0xFF00875A) : const Color(0xFF475569),
+                ),
               ),
-              const SizedBox(width: 6),
             ],
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                color: isSelected ? const Color(0xFF00875A) : const Color(0xFF475569),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

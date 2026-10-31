@@ -107,8 +107,8 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 45
-APP_LATEST_VERSION_NAME = "1.3.14"
+APP_LATEST_VERSION_CODE = 46
+APP_LATEST_VERSION_NAME = "1.3.15"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
     "• Dedicated Symptom Details Page: Tap any tracked symptom in My Health Track to open a full-screen recovery & severity chart view.\n"
