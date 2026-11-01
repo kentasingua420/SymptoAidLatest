@@ -107,13 +107,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 47
-APP_LATEST_VERSION_NAME = "1.3.16"
+APP_LATEST_VERSION_CODE = 48
+APP_LATEST_VERSION_NAME = "1.3.17"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Dedicated Symptom Details Page: Tap any tracked symptom in My Health Track to open a full-screen recovery & severity chart view.\n"
-    "• Smart Check-In Timer & Undo: Live countdown timer after check-in, unselected choices by default, Undo support, and hold-to-delete symptom cards.\n"
-    "• Accurate Triage & Local Timestamps: Strictly aligned Health Track colors/counts with Chat Triage and fixed +8h timestamp offset."
+    "• Accurate Clinical Triage Across All Symptoms: Strict 3-tier clinical accuracy (Green / Yellow / Red) so acute mild/moderate symptoms are never falsely flagged as Red emergencies.\n"
+    "• Exact Pain Slider Sync: Health Track & Severity Chart now lock to your exact 1–10 slider choice (e.g. 6/10 stays 6/10).\n"
+    "• Clean Single-Log Consultation Tracking: Hides premature triage badges on clarifying questions and records 1 clean log per symptom check."
 )
 
 @app.get("/api/app-version")
@@ -4169,15 +4169,25 @@ async def check_symptoms(request: SymptomRequest):
         cursor_log = conn_log.cursor()
         
         user_id = request.user_id
-        if dependent_tag and not request.symptoms_text.startswith("["):
-            symptoms = dependent_tag + request.symptoms_text
+        raw_sym_text = request.symptoms_text
+        if ("?:" in raw_sym_text or "? :" in raw_sym_text) and request.history:
+            prior_user_msgs = [
+                str(h).strip()
+                for h in request.history
+                if h and str(h).strip() and "?:" not in str(h) and "? :" not in str(h)
+            ]
+            if prior_user_msgs:
+                raw_sym_text = f"{prior_user_msgs[-1]}\n{raw_sym_text}"
+
+        if dependent_tag and not raw_sym_text.startswith("["):
+            symptoms = dependent_tag + raw_sym_text
         else:
-            symptoms = request.symptoms_text
+            symptoms = raw_sym_text
         reply = ai_data.get('reply', 'No reply')
         tier = ai_data.get('triage_tier', 'UNKNOWN')
         
-        # 1. Save to symptom_logs ONLY for real symptom consultations (keeps Medical History clean)
-        if not ai_data.get('is_social'):
+        # 1. Save to symptom_logs ONLY for completed symptom assessments (skip social chat & Step 1 question-only turns)
+        if not ai_data.get('is_social') and not ai_data.get('is_intake_question'):
             recs = ai_data.get('recommendations') or {}
             otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
             foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
@@ -4367,37 +4377,48 @@ async def check_symptoms_stream(request: SymptomRequest):
             yield f"data: {json.dumps({'type': 'text', 'chunk': chunk})}\n\n"
             await asyncio.sleep(0.03)  # Small delay for typewriter effect
 
-        # Save to DB
+        # Save to DB (only for completed symptom assessments, not social chat or Step 1 question-only turns)
         try:
-            conn_log = get_db_connection()
-            cursor_log = conn_log.cursor()
-            
-            # Extract structured recommendations
-            recs = ai_data.get('recommendations') or {}
-            otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
-            foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
-            foods_avoid_json = json.dumps(recs.get('foods_to_avoid', [])) if isinstance(recs, dict) else "[]"
-            lifestyle_json = json.dumps(recs.get('lifestyle_changes', [])) if isinstance(recs, dict) else "[]"
-            severity_score = int(ai_data.get('severity_score', 0)) if ai_data.get('severity_score') is not None else 0
+            if not ai_data.get('is_social') and not ai_data.get('is_intake_question'):
+                conn_log = get_db_connection()
+                cursor_log = conn_log.cursor()
+                
+                stream_sym_text = request.symptoms_text
+                if ("?:" in stream_sym_text or "? :" in stream_sym_text) and request.history:
+                    prior_msgs = [
+                        str(h).strip()
+                        for h in request.history
+                        if h and str(h).strip() and "?:" not in str(h) and "? :" not in str(h)
+                    ]
+                    if prior_msgs:
+                        stream_sym_text = f"{prior_msgs[-1]}\n{stream_sym_text}"
 
-            cursor_log.execute(
-                """INSERT INTO symptom_logs 
-                   (user_id, symptoms, ai_response, triage_tier, severity_score, otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes) 
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (request.user_id, request.symptoms_text, reply_text, ai_data.get('triage_tier', 'UNKNOWN'), severity_score, otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json)
-            )
-            log_id = cursor_log.lastrowid
-            cursor_log.execute("""
-                DELETE FROM symptom_logs
-                WHERE user_id = %s
-                AND id NOT IN (
-                    SELECT id FROM (
-                        SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15
-                    ) tmp
+                # Extract structured recommendations
+                recs = ai_data.get('recommendations') or {}
+                otc_meds_json = json.dumps(recs.get('otc_medications', [])) if isinstance(recs, dict) else "[]"
+                foods_eat_json = json.dumps(recs.get('foods_to_eat', [])) if isinstance(recs, dict) else "[]"
+                foods_avoid_json = json.dumps(recs.get('foods_to_avoid', [])) if isinstance(recs, dict) else "[]"
+                lifestyle_json = json.dumps(recs.get('lifestyle_changes', [])) if isinstance(recs, dict) else "[]"
+                severity_score = int(ai_data.get('severity_score', 0)) if ai_data.get('severity_score') is not None else 0
+
+                cursor_log.execute(
+                    """INSERT INTO symptom_logs 
+                       (user_id, symptoms, ai_response, triage_tier, severity_score, otc_medications, foods_to_eat, foods_to_avoid, lifestyle_changes) 
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (request.user_id, stream_sym_text, reply_text, ai_data.get('triage_tier', 'UNKNOWN'), severity_score, otc_meds_json, foods_eat_json, foods_avoid_json, lifestyle_json)
                 )
-            """, (request.user_id, request.user_id))
-            conn_log.commit()
-            ai_data['log_id'] = log_id
+                log_id = cursor_log.lastrowid
+                cursor_log.execute("""
+                    DELETE FROM symptom_logs
+                    WHERE user_id = %s
+                    AND id NOT IN (
+                        SELECT id FROM (
+                            SELECT id FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15
+                        ) tmp
+                    )
+                """, (request.user_id, request.user_id))
+                conn_log.commit()
+                ai_data['log_id'] = log_id
         except Exception as db_err:
             print(f"Stream DB save error: {db_err}")
         finally:

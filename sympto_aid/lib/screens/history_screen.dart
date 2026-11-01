@@ -45,7 +45,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
         final List<dynamic> allLogs = data['history'] ?? [];
         final filteredLogs = allLogs.where((log) {
           final idStr = log['id']?.toString() ?? '';
-          return !hiddenIds.contains(idStr);
+          if (hiddenIds.contains(idStr)) return false;
+          if (log is Map) {
+            final tier = (log['triage_tier'] ?? '').toString().toUpperCase().trim();
+            if (tier == 'MONITOR') return false;
+            final aiResp = (log['ai_response'] ?? '').toString().toLowerCase();
+            final otc = (log['otc_medications'] ?? '').toString().trim();
+            final bool noOtc = otc.isEmpty || otc == '[]';
+            if (noOtc &&
+                (aiResp.contains('questions below') ||
+                    aiResp.contains('clarifying question') ||
+                    aiResp.contains('quick questions') ||
+                    aiResp.contains('mga pangutana sa ubos') ||
+                    aiResp.contains('katanungan sa ibaba'))) {
+              return false;
+            }
+          }
+          return true;
         }).toList();
 
         if (mounted) {
@@ -68,7 +84,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
         final List<dynamic> allLogs = data['history'] ?? [];
         final filteredLogs = allLogs.where((log) {
           final idStr = log['id']?.toString() ?? '';
-          return !hiddenIds.contains(idStr);
+          if (hiddenIds.contains(idStr)) return false;
+          if (log is Map) {
+            final tier = (log['triage_tier'] ?? '').toString().toUpperCase().trim();
+            if (tier == 'MONITOR') return false;
+            final aiResp = (log['ai_response'] ?? '').toString().toLowerCase();
+            final otc = (log['otc_medications'] ?? '').toString().trim();
+            final bool noOtc = otc.isEmpty || otc == '[]';
+            if (noOtc &&
+                (aiResp.contains('questions below') ||
+                    aiResp.contains('clarifying question') ||
+                    aiResp.contains('quick questions') ||
+                    aiResp.contains('mga pangutana sa ubos') ||
+                    aiResp.contains('katanungan sa ibaba'))) {
+              return false;
+            }
+          }
+          return true;
         }).toList();
 
         if (mounted) {

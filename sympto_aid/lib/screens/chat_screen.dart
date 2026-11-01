@@ -3471,7 +3471,20 @@ class _ChatScreenState extends State<ChatScreen> {
       return const SizedBox.shrink();
     }
 
-    bool isRed = message.triageTier.toUpperCase() == 'RED';
+    final String upperTier = message.triageTier.toUpperCase().trim();
+    final bool isQuestionOnlyBubble = !message.isUser &&
+        (upperTier == 'MONITOR' ||
+            message.clarifyingQuestions.isNotEmpty ||
+            (message.otcMeds.isEmpty &&
+                message.foodsToEat.isEmpty &&
+                message.foodsToAvoid.isEmpty &&
+                message.lifestyleChanges.isEmpty &&
+                (message.text.toLowerCase().contains('questions below') ||
+                    message.text.toLowerCase().contains('clarifying question') ||
+                    message.text.toLowerCase().contains('mga pangutana sa ubos') ||
+                    message.text.toLowerCase().contains('katanungan sa ibaba'))));
+
+    bool isRed = !isQuestionOnlyBubble && upperTier == 'RED';
     
     return GestureDetector(
       onLongPress: () => _showMessageOptions(message),
@@ -3517,8 +3530,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-              // AI Triage Badge
-              if (!message.isUser && message.triageTier != 'UNKNOWN') ...[
+              // AI Triage Badge (hidden on Step 1 clarifying question bubbles)
+              if (!message.isUser && upperTier != 'UNKNOWN' && !isQuestionOnlyBubble) ...[
                 Builder(
                   builder: (context) {
                     final rawTier = message.triageTier.toUpperCase().trim();

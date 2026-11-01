@@ -1189,6 +1189,291 @@ def is_answering_clarifying_questions(
 
     return False
 
+
+def _extract_user_slider_severity(symptoms_text: str) -> Optional[int]:
+    """Extracts the exact 1-10 pain/severity score chosen by the user on the Quick Reply slider."""
+    if not symptoms_text:
+        return None
+
+    for raw_line in symptoms_text.split('\n'):
+        line = raw_line.strip()
+        if not line:
+            continue
+        # Match Quick Reply slider lines such as:
+        # "Rate your headache pain from 1 to 10: 6"
+        # "How severe is your pain from 1-10?: 6"
+        # "Rate the severity or discomfort from 1 to 10: 4"
+        m = re.search(
+            r'(?:1\s*(?:to|-|–)\s*10|rate\b.*?(?:pain|severity|discomfort|itching|burning|dizziness|weakness|cramp|pressure)|how\s+severe\b|pain\s+scale)[^:\n]*:\s*(\d{1,2})\b',
+            line,
+            flags=re.IGNORECASE,
+        )
+        if m:
+            try:
+                val = int(m.group(1))
+                if 1 <= val <= 10:
+                    return val
+            except Exception:
+                pass
+
+        m_slash = re.search(r':\s*(\d{1,2})\s*/\s*10\b', line, flags=re.IGNORECASE)
+        if m_slash:
+            try:
+                val = int(m_slash.group(1))
+                if 1 <= val <= 10:
+                    return val
+            except Exception:
+                pass
+
+    return None
+
+
+def _enforce_accurate_clinical_triage(
+    data: dict,
+    symptoms_text: str,
+    full_context_text: str,
+    profile: Optional[dict] = None,
+) -> None:
+    """
+    Deterministic clinical triage & severity guardrail across ALL symptoms:
+    1. Locks `severity_score` to the exact number the user chose on the 1-10 slider.
+    2. Prevents false 'recurring' claims when the user answered 'Just started today' or '1 to 2 days'.
+    3. Ensures `GREEN`, `YELLOW`, and `RED` tiers strictly follow clinical evidence across all symptoms.
+    """
+    ans_lower = (symptoms_text or "").lower()
+    ctx_lower = (full_context_text or symptoms_text or "").lower()
+
+    # 1. Lock severity_score to user's explicit slider answer if provided
+    user_slider = _extract_user_slider_severity(symptoms_text)
+    if user_slider is not None:
+        sev = user_slider
+        data["severity_score"] = sev
+    else:
+        try:
+            sev = int(data.get("severity_score") or 0)
+        except Exception:
+            sev = 0
+        if sev < 1 or sev > 10:
+            raw_t = str(data.get("triage_tier", "GREEN")).upper()
+            sev = 8 if "RED" in raw_t else (5 if "YELLOW" in raw_t else 2)
+            data["severity_score"] = sev
+
+    # 2. Prevent false "recurring" claims when patient explicitly stated acute onset
+    is_acute_onset = any(
+        phrase in ans_lower
+        for phrase in [
+            "just started today",
+            "started today",
+            "< 24 hours",
+            "within 24 hours",
+            "less than 24 hours",
+            "less than an hour",
+            "< 1 day",
+            "1 to 2 days",
+            "1-2 days",
+        ]
+    ) and not any(
+        p in ans_lower for p in ["recurring", "3 or more days", "more than 3 days", "chronic"]
+    )
+
+    if is_acute_onset:
+        if isinstance(data.get("reply"), str):
+            rep = data["reply"]
+            rep = re.sub(r'\brecurring\s+', '', rep, flags=re.IGNORECASE)
+            rep = re.sub(r'\bchronic\s+and\s+recurring\s+', '', rep, flags=re.IGNORECASE)
+            data["reply"] = rep
+        if isinstance(data.get("behavioral_insight"), str) and "recurring" in data["behavioral_insight"].lower():
+            data["behavioral_insight"] = "Acute symptom onset reported; no chronic recurring pattern."
+
+    # 3. Check for pediatric < 3 months infant fever red flag
+    p = profile or {}
+    age_str = str(p.get("age", "")).lower()
+    is_young_infant = False
+    if "month" in age_str or "mo" in age_str:
+        m_mo = re.search(r'\b(\d+)\b', age_str)
+        if m_mo and int(m_mo.group(1)) <= 3:
+            is_young_infant = True
+
+    has_fever_word = bool(re.search(r'\b(fever|lagnat|hilanat|hilantan|38\.|39\.|40\.)\b', ctx_lower))
+
+    # 4. Detect TRUE life-threatening emergency red flags in the current consultation
+    red_flag_patterns = [
+        # Cardiopulmonary / Airway
+        r'radiates to arm, jaw, or back',
+        r'radiates to (?:left )?arm',
+        r'shortness of breath or difficulty breathing',
+        r'difficulty breathing or tight throat',
+        r'unable to breathe',
+        r'gasping for air',
+        r'bluish lips',
+        r'nahihirapan huminga',
+        r'kinakapos ng hininga',
+        r'lisod iginhawa',
+        r'huot ang tutunlan',
+        # Neurological / Meningitis / Stroke
+        r'fever or stiff neck',
+        r'stiff neck.*?\bfever\b',
+        r'\bfever\b.*?stiff neck',
+        r'\bconfusion\b',
+        r'slurred speech',
+        r'\bfainting\b',
+        r'loss of consciousness',
+        r'\bseizure\b',
+        r'\bconvulsion\b',
+        r'\bparalysis\b',
+        r'sudden vision loss',
+        # Hemorrhagic / Dengue / Severe GI Bleeding
+        r'rashes, bleeding gums, or pain behind eyes',
+        r'bleeding gums',
+        r'vomiting blood',
+        r'blood in vomit',
+        r'black tarry',
+        r'blood in stool',
+        # Anaphylaxis / Severe Allergic Reaction
+        r'swelling of lips, eyes, or face',
+        r'high fever with spreading rash',
+        # Uncontrolled Bleeding / Deep Trauma / High-Risk Stray Rabies
+        r'still bleeding after 5-10 mins of firm pressure',
+        r'deep gaping cut',
+    ]
+
+    has_true_red_flag = any(re.search(pat, ans_lower) or re.search(pat, ctx_lower) for pat in red_flag_patterns)
+
+    if is_young_infant and has_fever_word:
+        has_true_red_flag = True
+
+    # Combined red flags:
+    # - Severe dehydration + inability to keep fluids down
+    if "feeling very weak or dehydrated" in ans_lower and ("hard to keep liquids down" in ans_lower or sev >= 8):
+        has_true_red_flag = True
+    # - Stray/wild animal bite with broken bleeding skin or saliva on open cut
+    if "stray / wild animal" in ans_lower and ("skin is broken and bleeding" in ans_lower or "saliva contact" in ans_lower):
+        has_true_red_flag = True
+    # - Facial cellulitis / dental abscess with systemic fever or trismus
+    if "swollen cheek or face" in ans_lower and ("fever or body chills" in ans_lower or "difficulty opening mouth" in ans_lower or sev >= 8):
+        has_true_red_flag = True
+    # - Chest pain with cold sweat, exertion, or fast pounding heartbeat at high severity
+    if bool(re.search(r'\b(chest|dibdib|dughan)\b', ctx_lower)) and (
+        "cold sweating, dizziness, or nausea" in ans_lower
+        or ("at rest, with fast pounding heartbeat" in ans_lower and sev >= 7)
+        or ("started during physical activity" in ans_lower and sev >= 7)
+    ):
+        has_true_red_flag = True
+    # - High fever (>39.0C) with floodwater/dengue exposure or severe 9-10/10 prostration
+    if "high fever (>39.0" in ans_lower and (
+        "frequent mosquito bites or waded in floodwaters" in ans_lower or sev >= 8
+    ):
+        has_true_red_flag = True
+    # - Extreme 9-10/10 pain on systemic/internal conditions (chest, breathing, head, stomach, fever, dizziness, deep cut)
+    if sev >= 9 and bool(
+        re.search(
+            r'\b(chest|dibdib|breath|headache|migraine|ulo|labad|fever|lagnat|hilanat|stomach|tiyan|sikmura|vomit|suka|dizzy|hilo|vertigo|wound|bleeding)\b',
+            ctx_lower,
+        )
+    ):
+        has_true_red_flag = True
+
+    # 5. Detect moderate clinical signs that warrant at least YELLOW TIER (Doctor/Clinic consult or close monitoring)
+    yellow_clinical_patterns = [
+        r'3 or more days',
+        r'more than 3 days',
+        r'recurring chronic flare-up',
+        r'happened more than 24 hours ago',
+        r'moderate fever \(38\.1',
+        r'high fever \(>39\.0',
+        r'frequent mosquito bites or waded in floodwaters',
+        r'chills & severe muscle/body aches',
+        r'nausea, vomiting, or sensitivity to light/sound',
+        r'dizziness, eye strain, or blurred vision',
+        r'thick yellow/green phlegm',
+        r'shortness of breath or wheezing',
+        r'swollen tonsils with white spots',
+        r'swollen painful neck lymph nodes',
+        r'watery loose stools',
+        r'nausea or vomiting',
+        r'hard to keep liquids down',
+        r'feeling very weak or dehydrated',
+        r'shooting pain down legs or buttocks',
+        r'numbness, tingling',
+        r'numbness or tingling',
+        r'cannot bear weight or walk properly',
+        r'visible swelling or warmth around joint',
+        r'twisted or sprained',
+        r'stiff neck unable to turn head',
+        r'visible dark cavity or broken tooth',
+        r'wisdom tooth area swelling',
+        r'swollen or bleeding gums',
+        r'swollen cheek or face',
+        r'bad taste or pus draining from gums',
+        r'sharp throbbing when chewing',
+        r'woke up with sticky/crusty eyelids',
+        r'sensitive to light or blurry vision',
+        r'pain when moving eyes',
+        r'fluid or pus draining from ear',
+        r'muffled hearing',
+        r'sharp throbbing pain inside ear',
+        r'dirty or rusty object',
+        r'puncture wound',
+        r'dog or puppy',
+        r'cat or kitten',
+        r'stray / wild animal',
+        r'skin is broken and bleeding',
+        r'scratch with minor bleeding',
+        r'saliva contact',
+        r'blisters or oozing fluid',
+    ]
+    has_yellow_clinical_sign = any(re.search(pat, ans_lower) for pat in yellow_clinical_patterns)
+
+    # Also check if symptom itself is an animal bite/scratch or UTI which always needs at least YELLOW clinic follow-up
+    if bool(re.search(r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|rabies|uti|mahapdi ang ihi|hapdi umihi|blood in urine)\b', ctx_lower)):
+        has_yellow_clinical_sign = True
+
+    old_tier = str(data.get("triage_tier", "GREEN")).upper().strip()
+
+    # 6. Assign accurate, medically consistent triage_tier
+    if has_true_red_flag:
+        new_tier = "RED"
+        if user_slider is None and sev < 8:
+            data["severity_score"] = 8
+    else:
+        # No life-threatening red flag present -> NEVER allow false RED tier on 1-8/10 symptoms!
+        if sev >= 9 and old_tier == "RED":
+            new_tier = "RED"
+        elif sev >= 5 or has_yellow_clinical_sign:
+            new_tier = "YELLOW"
+        elif sev == 4:
+            # At 4/10: if user explicitly said "None, just..." and "Just started today", keep GREEN (Mild/Manageable);
+            # otherwise if there are accompanying symptoms or Gemini chose YELLOW, use YELLOW.
+            has_none_just = "none, just" in ans_lower or "muscle soreness only" in ans_lower or "no swelling" in ans_lower
+            if has_none_just and is_acute_onset:
+                new_tier = "GREEN"
+            else:
+                new_tier = "YELLOW" if old_tier in ("YELLOW", "RED") else "GREEN"
+        else:
+            # Severity 1 to 3 with no red/yellow clinical signs -> strictly GREEN (Mild / Self-Care)
+            new_tier = "GREEN"
+
+    data["triage_tier"] = new_tier
+
+    # 7. If Gemini originally panicked with RED but clinical rules downgraded it to YELLOW or GREEN,
+    # soften any panic/ER phrasing in the reply so the text matches the badge!
+    if old_tier == "RED" and new_tier in ("YELLOW", "GREEN") and isinstance(data.get("reply"), str):
+        rep = data["reply"]
+        rep = re.sub(
+            r'\b(?:please\s+)?(?:go\s+to|visit|seek|head\s+to)\s+(?:the\s+)?(?:nearest\s+)?(?:emergency\s+room|hospital\s+er|er)\s+immediately\b',
+            'consult a doctor or visit a nearby clinic if your symptoms persist or worsen',
+            rep,
+            flags=re.IGNORECASE,
+        )
+        rep = re.sub(
+            r'\bseek\s+immediate\s+emergency\s+(?:medical\s+)?care\b',
+            'monitor your condition closely and consult a doctor if symptoms do not improve',
+            rep,
+            flags=re.IGNORECASE,
+        )
+        data["reply"] = rep
+
+
 def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_disease: str, profile: Optional[dict] = None):
     """Guarantees that recommendations object has otc_medications, foods_to_eat, foods_to_avoid, and lifestyle_changes populated."""
     recs = data.setdefault("recommendations", {})
@@ -1506,8 +1791,10 @@ async def call_gemini_analysis(
         dependent_rel=dep_rel if is_dep else ""
     )
 
-    # ML Prediction
-    features = extract_symptom_features(symptoms_text)
+    # ML Prediction (combine recent chat session context with current message so Turn 2 answers retain Turn 1 symptom context)
+    prior_session_text = " ".join([str(h).strip() for h in (chat_history or [])[-2:] if h and str(h).strip()])
+    full_symptom_context = f"{prior_session_text}\n{symptoms_text}".strip() if prior_session_text else symptoms_text
+    features = extract_symptom_features(full_symptom_context)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
     detected_language = detect_user_language(symptoms_text)
     
@@ -1590,9 +1877,26 @@ async def call_gemini_analysis(
        - Do NOT ask another question. Do NOT ask for more details. Do NOT ask if they have taken medicine.
        - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
        - BREVITY: Keep "reply" concise (2 to 3 sentences maximum): state your primary clinical impression and reassuring direct instructions. Do NOT write long paragraphs or list medications in "reply" because medications and diet are displayed in the recommendation cards below.
+       - STRICT SEVERITY SCORE RULE: If the user answered a 1-to-10 pain/discomfort slider question (e.g., "Rate your headache pain from 1 to 10: 6"), you MUST set "severity_score" to that EXACT integer (e.g., 6). NEVER change the user's slider number!
+       - STRICT DURATION & HISTORY RULE: If the user's current answer states "Just started today" or "1 to 2 days", treat this as an ACUTE / NEW onset symptom. NEVER call it "recurring" in your reply and NEVER escalate the triage tier just because similar test entries exist in PATIENT RECENT HISTORY LOGS!
+       - STRICT 3-TIER CLINICAL TRIAGE RULES (ACROSS ALL SYMPTOMS):
+         * "GREEN" (Mild / Self-Care at Home):
+           - Pain/Severity 1 to 3 (or 4 when "Just started today" and "None, just [symptom]") with NO red flags or infection signs.
+           - Examples: mild headache, mild warm feeling (37.5–38.0°C), common cold/dry cough, mild sore throat, minor muscle soreness, mild dysmenorrhea, minor surface scrape.
+         * "YELLOW" (Moderate / Non-Emergency Clinic or Doctor Consult if Needed):
+           - Pain/Severity 4 to 8 WITHOUT life-threatening red flags!
+           - Examples: moderate throbbing headache or migraine (4–8/10) without stiff neck/fever; moderate fever (38.1–38.9°C) or fever lasting 3+ days; wet cough with yellow/green phlegm; swollen tonsils with white spots; watery diarrhea (able to drink fluids); toothache/cavity/gum swelling (4–8/10, needs dentist); sprained ankle or sciatica back pain; earache with discharge; sore eyes; UTI burning urination; routine pet dog/cat scratch or bite needing ABTC vaccine; puncture wound from rusty nail.
+         * "RED" (True Life-Threatening Medical Emergency / Immediate Hospital ER ONLY):
+           - STRICTLY RESERVED for genuine life-threatening red flags or extreme 9–10/10 systemic emergencies:
+             1) Chest pain radiating to arm/jaw/back, or with cold sweat / shortness of breath.
+             2) Difficulty breathing, gasping for air, wheezing, or anaphylaxis (swelling of lips, face, or tight throat).
+             3) Headache ONLY if accompanied by stiff neck + fever, confusion, slurred speech, fainting, seizure, vision loss, or 9–10/10 thunderclap onset. (A 1–8/10 headache with "None, just headache" is NEVER RED!)
+             4) High fever with dengue bleeding signs (bleeding gums, rashes), convulsions, or infant < 3 months old with fever.
+             5) Uncontrollable vomiting unable to keep fluids down with severe dehydration, or vomiting blood / black stools.
+             6) Deep gaping cut with unstoppable bleeding, stray/wild animal bleeding attack, or severe facial swelling with fever/trismus.
        - You MUST immediately deliver the complete, definitive medical recommendations:
          a) Direct clinical impression/explanation and reassurance in "reply".
-         b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
+         b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED") strictly following the clinical rules above.
          c) In "recommendations", you MUST populate ALL fields with concrete, practical guidance:
             * "otc_medications": List specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
             * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
@@ -1603,6 +1907,7 @@ async def call_gemini_analysis(
         conversational_diagnosis_rule = f"""
     4. CONVERSATIONAL DIAGNOSIS RULE - STEP 1 (INITIAL SYMPTOM INTAKE - CLINICALLY TARGETED QUESTIONS):
        - The user has reported an initial symptom ("{symptoms_text}").
+       - Set "triage_tier": "MONITOR" and "severity_score": 0 because you are only gathering intake answers right now!
        - BREVITY: Keep "reply" concise (1 to 2 sentences maximum): acknowledge their symptom with empathy and state that you have a few quick clarifying questions below to pinpoint the cause. Do NOT lecture or provide treatment advice yet.
        - You MUST ask 3 to 4 focused clarifying questions tailored specifically to the physiological trigger, clinical signs, and accompanying symptoms of whatever symptom they reported:
          * Fever / Chills: Always ask: (1) measured body temperature (or estimated warmth range), (2) other accompanying symptoms (e.g. chills, body ache, cough, rash, eye pain), (3) duration and mosquito/floodwater exposure (Dengue / Leptospirosis), and (4) fever discomfort slider (1-10).
@@ -1899,18 +2204,25 @@ async def call_gemini_analysis(
         # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
         # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
         data["clarifying_questions"] = []
-        # 2. Ensure all recommendation cards are fully populated
-        _ensure_clinical_recommendations(data, symptoms_text, predicted_disease, profile)
+        data["is_intake_question"] = False
+        # 2. Enforce exact user slider severity (e.g. 6 stays 6) and clinical triage accuracy across all symptoms
+        _enforce_accurate_clinical_triage(data, symptoms_text, full_symptom_context, profile)
+        # 3. Ensure all recommendation cards are fully populated
+        _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
     else:
-        # STEP 1: INITIAL SYMPTOM INTAKE
-        # 1. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
+        # STEP 1: INITIAL SYMPTOM INTAKE (ASKING CLARIFYING QUESTIONS ONLY)
+        # 1. Programmatic guarantee: No premature triage tier badge or severity score before answers are given!
+        data["triage_tier"] = "MONITOR"
+        data["severity_score"] = 0
+        data["is_intake_question"] = True
+        # 2. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
         data["recommendations"] = {
             "otc_medications": [],
             "foods_to_eat": [],
             "foods_to_avoid": [],
             "lifestyle_changes": []
         }
-        # 2. Programmatic guarantee: ALWAYS provide valid clarifying questions for Quick Reply buttons
+        # 3. Programmatic guarantee: ALWAYS provide valid clarifying questions for Quick Reply buttons
         questions = data.get("clarifying_questions")
         if not isinstance(questions, list) or len(questions) < 2:
             data["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
@@ -2000,7 +2312,9 @@ async def stream_gemini_analysis(
         return
 
     # Run ML prediction synchronously (it's fast)
-    features = extract_symptom_features(symptoms_text)
+    prior_session_text = " ".join([str(h).strip() for h in (chat_history or [])[-2:] if h and str(h).strip()])
+    full_symptom_context = f"{prior_session_text}\n{symptoms_text}".strip() if prior_session_text else symptoms_text
+    features = extract_symptom_features(full_symptom_context)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
     detected_language = detect_user_language(symptoms_text)
 
@@ -2247,8 +2561,13 @@ async def stream_gemini_analysis(
                         parsed["is_social"] = True
                     elif is_turn_2:
                         parsed["clarifying_questions"] = []
-                        _ensure_clinical_recommendations(parsed, symptoms_text, predicted_disease, profile)
+                        parsed["is_intake_question"] = False
+                        _enforce_accurate_clinical_triage(parsed, symptoms_text, full_symptom_context, profile)
+                        _ensure_clinical_recommendations(parsed, full_symptom_context, predicted_disease, profile)
                     else:
+                        parsed["triage_tier"] = "MONITOR"
+                        parsed["severity_score"] = 0
+                        parsed["is_intake_question"] = True
                         parsed["recommendations"] = {
                             "otc_medications": [],
                             "foods_to_eat": [],

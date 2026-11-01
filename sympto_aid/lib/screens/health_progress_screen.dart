@@ -364,7 +364,25 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       MapEntry('dysmenorrhea', 'Menstrual Cramps'),
       MapEntry('menstrual', 'Menstrual Cramps'),
       MapEntry('uti', 'Urinary Pain / UTI'),
+      MapEntry('mahapdi ang ihi', 'Urinary Pain / UTI'),
+      MapEntry('hapdi umihi', 'Urinary Pain / UTI'),
       MapEntry('constipation', 'Constipation'),
+      MapEntry('animal bite', 'Animal Bite / Scratch'),
+      MapEntry('dog bite', 'Animal Bite / Scratch'),
+      MapEntry('cat bite', 'Animal Bite / Scratch'),
+      MapEntry('kagat ng aso', 'Animal Bite / Scratch'),
+      MapEntry('kagat ng pusa', 'Animal Bite / Scratch'),
+      MapEntry('kalmot', 'Animal Bite / Scratch'),
+      MapEntry('wound', 'Wound / Cut'),
+      MapEntry('sugat', 'Wound / Cut'),
+      MapEntry('scrape', 'Wound / Cut'),
+      MapEntry('foot pain', 'Foot / Leg Pain'),
+      MapEntry('sore foot', 'Foot / Leg Pain'),
+      MapEntry('leg pain', 'Foot / Leg Pain'),
+      MapEntry('sakit sa paa', 'Foot / Leg Pain'),
+      MapEntry('neck pain', 'Neck / Shoulder Pain'),
+      MapEntry('stiff neck', 'Neck / Shoulder Pain'),
+      MapEntry('muscle pain', 'Muscle Pain'),
     ];
 
     if (text.isNotEmpty) {
@@ -495,10 +513,11 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     bool anyRed = false;
     bool anyYellow = false;
     for (final item in _activeSymptoms) {
+      if (item.isRecovered) continue;
       final t = item.currentTier.toUpperCase();
-      if (t.contains('RED') || item.currentSeverity >= 7) {
+      if (t.contains('RED')) {
         anyRed = true;
-      } else if (t.contains('YELLOW') || item.currentSeverity >= 4) {
+      } else if (t.contains('YELLOW')) {
         anyYellow = true;
       }
     }
@@ -953,6 +972,49 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     return result;
   }
 
+  /// Extracts the exact 1-10 slider score chosen by the user in Quick Reply (e.g., "Rate your headache pain from 1 to 10: 6").
+  int? _extractUserSliderScore(String rawSymptoms) {
+    if (rawSymptoms.isEmpty) return null;
+    final reg = RegExp(
+      r'(?:1\s*(?:to|-|–)\s*10|rate\b.*?(?:pain|severity|discomfort|itching|burning|dizziness|weakness|cramp|pressure)|how\s+severe\b|pain\s+scale)[^:\n]*:\s*(\d{1,2})\b',
+      caseSensitive: false,
+    );
+    for (final line in rawSymptoms.split('\n')) {
+      final m = reg.firstMatch(line.trim());
+      if (m != null) {
+        final v = int.tryParse(m.group(1) ?? '');
+        if (v != null && v >= 1 && v <= 10) return v;
+      }
+    }
+    return null;
+  }
+
+  /// Detects if a history log was merely a Step 1 clarifying-question prompt with no assessment or recommendations yet.
+  bool _isStep1IntakeOnly(Map<String, dynamic> entry) {
+    final rawTier = (entry['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase().trim();
+    if (rawTier == 'MONITOR' || rawTier == 'UNKNOWN') return true;
+    final otcList = _extractStringList(entry['otc_medications']);
+    final eatList = _extractStringList(entry['foods_to_eat']);
+    final avoidList = _extractStringList(entry['foods_to_avoid']);
+    final lifeList = _extractStringList(entry['lifestyle_changes']);
+    final aiResp = (entry['ai_response'] ?? '').toString().toLowerCase();
+    final int rawSev = entry['severity_score'] is int
+        ? entry['severity_score']
+        : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
+
+    if (otcList.isEmpty && eatList.isEmpty && avoidList.isEmpty && lifeList.isEmpty) {
+      if (rawSev == 0 ||
+          aiResp.contains('questions below') ||
+          aiResp.contains('clarifying question') ||
+          aiResp.contains('quick questions') ||
+          aiResp.contains('mga pangutana sa ubos') ||
+          aiResp.contains('katanungan sa ibaba')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _processHistoryData(List<dynamic> history, SharedPreferences prefs, int userId) {
     // ── 1. Process Week at a Glance ──
     final now = DateTime.now();
@@ -981,6 +1043,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
     for (final raw in history) {
       final entry = Map<String, dynamic>.from(raw);
+      if (_isStep1IntakeOnly(entry)) continue;
+
       DateTime? entryDate;
       if (entry['created_at_raw'] != null) {
         entryDate = DateTime.tryParse(entry['created_at_raw'].toString())?.toLocal();
@@ -1007,7 +1071,20 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       if (!entryDayOnly.isBefore(startDayOnly) && !entryDayOnly.isAfter(endDayOnly)) {
         final dayIdx = entryDate.weekday - 1;
         if (dayIdx >= 0 && dayIdx < 7) {
-          final tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
+          final rawSymStr = (entry['symptoms'] ?? '').toString();
+          final int? sliderVal = _extractUserSliderScore(rawSymStr);
+          final int rawSevVal = sliderVal ??
+              (entry['severity_score'] is int
+                  ? entry['severity_score']
+                  : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0));
+          String tier = (entry['triage_tier'] ?? '').toString().toUpperCase();
+          final symLower = rawSymStr.toLowerCase();
+          if (tier.contains('RED') &&
+              rawSevVal <= 8 &&
+              symLower.contains('none, just') &&
+              (symLower.contains('just started today') || symLower.contains('1 to 2 days'))) {
+            tier = rawSevVal >= 4 ? 'YELLOW' : 'GREEN';
+          }
           final currentTier = weekDaysList[dayIdx]['tier'] as String;
 
           if (currentTier == 'NONE') {
@@ -1020,10 +1097,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
             weekDaysList[dayIdx]['tier'] = normalizedTier;
             weekDaysList[dayIdx]['hasCheck'] = true;
-            weekDaysList[dayIdx]['symptoms'] = entry['symptoms']?.toString() ?? 'Routine check';
-            weekDaysList[dayIdx]['severity'] = entry['severity_score'] is int
-                ? entry['severity_score']
-                : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
+            weekDaysList[dayIdx]['symptoms'] = rawSymStr.isNotEmpty ? rawSymStr : 'Routine check';
+            weekDaysList[dayIdx]['severity'] = rawSevVal;
             weekDaysList[dayIdx]['notes'] = entry['ai_response']?.toString() ?? '';
           } else {
             if (currentTier == 'GREEN' && (tier.contains('YELLOW') || tier.contains('RED'))) {
@@ -1056,9 +1131,11 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final rawSym = entry['symptoms']?.toString() ?? '';
       final aiResp = entry['ai_response']?.toString() ?? '';
       final rawTier = (entry['triage_tier'] ?? 'UNKNOWN').toString().toUpperCase();
-      final int rawSeverity = entry['severity_score'] is int
+      final int? sliderScore = _extractUserSliderScore(rawSym);
+      final int dbSeverity = entry['severity_score'] is int
           ? entry['severity_score']
           : (int.tryParse(entry['severity_score']?.toString() ?? '0') ?? 0);
+      final int rawSeverity = sliderScore ?? dbSeverity;
       final int logId = entry['id'] is int
           ? entry['id']
           : (int.tryParse(entry['id']?.toString() ?? '0') ?? 0);
@@ -1069,13 +1146,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final avoidList = _extractStringList(entry['foods_to_avoid']);
       final lifeList = _extractStringList(entry['lifestyle_changes']);
 
-      // Skip intermediate clarifying-question prompts that have no assessment yet
-      final bool isIntakePromptOnly = (rawTier == 'MONITOR' || rawTier == 'UNKNOWN') &&
-          rawSeverity == 0 &&
-          otcList.isEmpty &&
-          eatList.isEmpty &&
-          aiResp.toLowerCase().contains('clarifying question');
-      if (isIntakePromptOnly) continue;
+      if (_isStep1IntakeOnly(entry)) continue;
 
       final patientInfo = _parsePatientAndRawSymptom(rawSym);
       final bool isDependent = patientInfo['isDependent'] == true;
@@ -1110,9 +1181,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         }
       }
 
-      // Strictly follow the Chat Triage ('RED', 'YELLOW', 'GREEN') — do NOT force 'RED' just because pain score >= 7!
+      // Strictly follow the Chat Triage ('RED', 'YELLOW', 'GREEN'), while correcting any legacy false RED log on benign 1-8/10 acute symptoms
       String normalizedTier = 'GREEN';
-      if (rawTier.contains('RED')) {
+      final String rawSymLower = rawSym.toLowerCase();
+      final bool isBenignAcute = rawSeverity <= 8 &&
+          rawSymLower.contains('none, just') &&
+          (rawSymLower.contains('just started today') || rawSymLower.contains('1 to 2 days'));
+
+      if (isBenignAcute && rawTier.contains('RED')) {
+        normalizedTier = rawSeverity >= 4 ? 'YELLOW' : 'GREEN';
+      } else if (rawTier.contains('RED')) {
         normalizedTier = 'RED';
       } else if (rawTier.contains('YELLOW')) {
         normalizedTier = 'YELLOW';
