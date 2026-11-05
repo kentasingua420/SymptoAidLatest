@@ -219,25 +219,25 @@ async function fetchActivityLog() {
 function getActivityBadgeHtml(activity) {
     const act = (activity || '').trim();
     if (act === 'Account Registration') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-user-plus"></i> Account Registration</span>`;
+        return `<span class="badge-status" style="background:#ecfdf5; color:#059669; border:1px solid #a7f3d0;"><i class="fa-solid fa-user-plus" style="font-size:9px"></i> Account Registration</span>`;
     } else if (act === 'Password Change / Reset') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#ffedd5; color:#c2410c; border:1px solid #fed7aa; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-key"></i> Password Change / Reset</span>`;
+        return `<span class="badge-status" style="background:#fff7ed; color:#ea580c; border:1px solid #fed7aa;"><i class="fa-solid fa-key" style="font-size:9px"></i> Password Change / Reset</span>`;
     } else if (act === 'Email Change') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-envelope"></i> Email Change</span>`;
+        return `<span class="badge-status" style="background:#eff6ff; color:#0284c7; border:1px solid #bae6fd;"><i class="fa-solid fa-envelope" style="font-size:9px"></i> Email Change</span>`;
     } else if (act === 'Security PIN Setup') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-shield-halved"></i> Security PIN Setup</span>`;
+        return `<span class="badge-status" style="background:#fffbeb; color:#d97706; border:1px solid #fde68a;"><i class="fa-solid fa-shield-halved" style="font-size:9px"></i> Security PIN Setup</span>`;
     } else if (act === 'Personal Profile Updated') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#f3e8ff; color:#7e22ce; border:1px solid #e9d5ff; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-id-card"></i> Personal Profile Updated</span>`;
+        return `<span class="badge-status" style="background:#faf5ff; color:#7c3aed; border:1px solid #e9d5ff;"><i class="fa-solid fa-id-card" style="font-size:9px"></i> Personal Profile Updated</span>`;
     } else if (act === 'Medical Profile Updated') {
-        return `<span style="display:inline-flex; align-items:center; gap:6px; background:#e0e7ff; color:#4338ca; border:1px solid #c7d2fe; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:700;"><i class="fa-solid fa-heart-pulse"></i> Medical Profile Updated</span>`;
+        return `<span class="badge-status" style="background:#eff6ff; color:#4338ca; border:1px solid #c7d2fe;"><i class="fa-solid fa-heart-pulse" style="font-size:9px"></i> Medical Profile Updated</span>`;
     }
-    return `<span class="activity-pill">${escapeActivityHtml(act || 'Activity')}</span>`;
+    return `<span class="badge-status" style="background:#f1f5f9; color:#475569; border:1px solid #e2e8f0;"><i class="fa-solid fa-bell" style="font-size:9px"></i> ${escapeActivityHtml(act || 'Activity')}</span>`;
 }
 
 function renderActivityLog(logs) {
     const body = document.getElementById('activityLogBody');
     if (!logs || logs.length === 0) {
-        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:28px;font-size:13.5px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:8px;"></i> No user security or profile activity recorded yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:36px;font-size:13.5px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:8px;"></i> No user security or profile activity recorded yet.</td></tr>';
         return;
     }
 
@@ -247,8 +247,8 @@ function renderActivityLog(logs) {
         let detailsHtml = '';
         if (isEncrypted) {
             detailsHtml = `
-                <button onclick="viewEncryptedAuditLog(${item.id})" class="btn-sm" style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; font-size:12px; font-weight:600; background:#ffffff; color:#0284c7; border:1px solid #bae6fd; border-radius:6px; cursor:pointer; transition:all 0.15s ease;" onmouseover="this.style.background='#f0f9ff'" onmouseout="this.style.background='#ffffff'">
-                    <i class="fa-solid fa-eye"></i> View
+                <button onclick="viewEncryptedAuditLog(${item.id})" class="action-btn-view" style="display:inline-flex; align-items:center; gap:5px; padding:4px 10px; font-size:11px; font-weight:600; background:#ffffff; color:#0284c7; border:1px solid #bae6fd; border-radius:6px; cursor:pointer; transition:all 0.15s ease;" onmouseover="this.style.background='#f0f9ff'; this.style.borderColor='#7dd3fc';" onmouseout="this.style.background='#ffffff'; this.style.borderColor='#bae6fd';">
+                    <i class="fa-regular fa-eye"></i> View Details
                 </button>
             `;
         } else {
@@ -256,28 +256,28 @@ function renderActivityLog(logs) {
             if (detailsText.includes('@')) {
                 detailsText = detailsText.replace(/([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, m => maskEmail(m));
             }
-            detailsHtml = `<span style="color:#475569; font-size:13px;">${escapeActivityHtml(detailsText)}</span>`;
+            detailsHtml = `<span style="color:#475569; font-size:13px; font-weight:500;">${escapeActivityHtml(detailsText)}</span>`;
         }
 
         return `
-            <tr class="activity-row" style="border-bottom: 1px solid #f1f5f9;">
-                <td style="padding:14px 12px;color:#64748b;font-size:12.5px;white-space:nowrap;">
-                    <i class="fa-regular fa-clock" style="margin-right:4px; opacity:0.6;"></i>${formatActivityDate(item.created_at)}
+            <tr class="activity-row" style="border-bottom: 1px solid #f1f5f9; transition: background-color 0.15s ease;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='transparent'">
+                <td style="padding:14px 20px; color:#64748b; font-size:12.5px; white-space:nowrap;">
+                    <i class="fa-regular fa-clock" style="margin-right:6px; color:#94a3b8; font-size:11px;"></i>${formatActivityDate(item.created_at)}
                 </td>
-                <td style="padding:14px 12px;font-weight:600;color:#0f172a;">
+                <td style="padding:14px 20px; font-weight:600; color:#0f172a; font-size:13.5px;">
                     ${escapeActivityHtml(maskName(item.user_name || (item.user_id ? 'User #' + item.user_id : 'Guest User')))}
                 </td>
-                <td style="padding:14px 12px;color:#64748b;font-size:13px;">
+                <td style="padding:14px 20px; color:#64748b; font-size:13px;">
                     ${escapeActivityHtml(maskEmail(item.user_email))}
                 </td>
-                <td style="padding:14px 12px;">
+                <td style="padding:14px 20px;">
                     ${getActivityBadgeHtml(item.activity)}
                 </td>
-                <td style="padding:14px 12px;">
+                <td style="padding:14px 20px;">
                     ${detailsHtml}
                 </td>
-                <td style="padding:14px 12px; text-align:center;">
-                    <button onclick="deleteActivityLog(${item.id})" title="Delete activity log" style="padding:6px 10px; font-size:12px; background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; transition:all 0.15s ease; display:inline-flex; align-items:center; justify-content:center;" onmouseover="this.style.background='#dc2626'; this.style.color='#ffffff';" onmouseout="this.style.background='#fee2e2'; this.style.color='#dc2626';">
+                <td style="padding:14px 20px; text-align:center;">
+                    <button class="action-btn" onclick="deleteActivityLog(${item.id})" title="Delete activity log">
                         <i class="fa-solid fa-trash-can"></i>
                     </button>
                 </td>
@@ -539,18 +539,32 @@ function updateAnalyticsUI(data) {
                     data.triage_summary.UNKNOWN || 0
                 ],
                 backgroundColor: ['#ef4444', '#f59e0b', '#10b981', '#94a3b8'],
-                borderWidth: 2,
-                borderColor: '#ffffff'
+                hoverBackgroundColor: ['#dc2626', '#d97706', '#059669', '#64748b'],
+                borderWidth: 3,
+                borderColor: '#ffffff',
+                borderRadius: 4
             }]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            cutout: '65%',
+            cutout: '70%',
             plugins: {
                 legend: {
                     position: 'bottom',
-                    labels: { color: '#0f172a', padding: 12, font: { size: 12 } }
+                    labels: {
+                        color: '#334155',
+                        padding: 14,
+                        font: { size: 12, family: "'Inter', sans-serif", weight: '500' },
+                        usePointStyle: true,
+                        pointStyle: 'circle'
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#0f172a',
+                    padding: 10,
+                    cornerRadius: 8,
+                    bodyFont: { size: 12, family: "'Inter', sans-serif" }
                 }
             }
         }
@@ -568,11 +582,12 @@ function updateAnalyticsUI(data) {
             datasets: [{
                 label: 'Reports',
                 data: counts.length > 0 ? counts : [0],
-                backgroundColor: '#00a8a8', // Teal color matching the screenshot
-                borderColor: '#00a8a8',
-                borderWidth: 1,
-                borderRadius: 4,
-                barPercentage: 0.7,
+                backgroundColor: '#0ea5e9', // Modern medical sky/teal
+                hoverBackgroundColor: '#0284c7',
+                borderWidth: 0,
+                borderRadius: 6,
+                barPercentage: 0.65,
+                maxBarThickness: 32,
             }]
         },
         options: {
@@ -582,15 +597,23 @@ function updateAnalyticsUI(data) {
             scales: {
                 x: { 
                     beginAtZero: true, 
-                    ticks: { precision: 0, color: '#0f172a' },
-                    grid: { display: false }
+                    ticks: { precision: 0, color: '#64748b', font: { family: "'Inter', sans-serif" } },
+                    grid: { color: '#f1f5f9', borderDash: [3, 3] }
                 },
                 y: { 
-                    ticks: { color: '#0f172a', font: { size: 11 } },
+                    ticks: { color: '#0f172a', font: { size: 12, family: "'Inter', sans-serif", weight: '500' } },
                     grid: { display: false }
                 }
             },
-            plugins: { legend: { display: false } }
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#0f172a',
+                    padding: 10,
+                    cornerRadius: 8,
+                    bodyFont: { size: 12, family: "'Inter', sans-serif" }
+                }
+            }
         }
     });
 }
@@ -673,10 +696,10 @@ function renderUsers(users) {
         const chronic = user.chronic_condition;
         const allergies = user.allergies;
         if (chronic && chronic !== 'None') {
-            conditionsHtml += chronic.split(',').map(c => `<span class="condition-chip chronic">${c.trim()}</span>`).join('');
+            conditionsHtml += chronic.split(',').map(c => `<span class="condition-chip chronic"><i class="fa-solid fa-circle-exclamation" style="font-size:9px"></i> ${c.trim()}</span>`).join('');
         }
         if (allergies && allergies !== 'None') {
-            conditionsHtml += `<span class="condition-chip">${allergies}</span>`;
+            conditionsHtml += `<span class="condition-chip"><i class="fa-solid fa-shield-virus" style="font-size:9px"></i> ${allergies}</span>`;
         }
         if (!conditionsHtml) {
             conditionsHtml = `<span class="condition-chip healthy"><i class="fa-solid fa-check" style="font-size:9px"></i> Healthy</span>`;
@@ -689,39 +712,47 @@ function renderUsers(users) {
         const daysSinceActive = lastActive ? (Date.now() - new Date(lastActive)) / 86400000 : 999;
         
         if (user.account_status === 'DEACTIVATED') {
-            statusHtml = `<span class="badge-status" style="background:#fef3c7;color:#d97706;border-color:#fde68a"><i class="fa-solid fa-pause" style="font-size:8px"></i> Deactivated</span>`;
+            statusHtml = `<span class="badge-status" style="background:#fffbeb;color:#b45309;border:1px solid #fde68a"><i class="fa-solid fa-pause" style="font-size:8px"></i> Deactivated</span>`;
         } else if (user.account_status === 'SCHEDULED_DELETE' || user.delete_requested) {
             let daysLeft = 15;
             if (user.deletion_scheduled_at) {
                 const diff = (new Date(user.deletion_scheduled_at) - new Date()) / 86400000;
                 daysLeft = Math.max(0, Math.ceil(diff));
             }
-            statusHtml = `<span class="badge-status" style="background:#fef2f2;color:#ef4444;border-color:#fca5a5"><i class="fa-solid fa-clock" style="font-size:8px"></i> Delete Scheduled (${daysLeft}d)</span>`;
+            statusHtml = `<span class="badge-status" style="background:#fef2f2;color:#ef4444;border:1px solid #fca5a5"><i class="fa-solid fa-clock" style="font-size:8px"></i> Delete (${daysLeft}d)</span>`;
         } else if (daysSinceActive > 30) {
-            statusHtml = `<span class="badge-status badge-inactive"><i class="fa-solid fa-minus" style="font-size:8px"></i> Inactive</span>`;
+            statusHtml = `<span class="badge-status badge-inactive"><span class="status-dot dot-inactive"></span> Inactive</span>`;
         } else {
-            statusHtml = `<span class="badge-status badge-active"><i class="fa-solid fa-circle" style="font-size:7px"></i> Active</span>`;
+            statusHtml = `<span class="badge-status badge-active"><span class="status-dot dot-active"></span> Active</span>`;
         }
 
         html += `
         <div class="user-row">
             <div class="user-cell-main">
                 <div class="user-avatar-circle" style="background:${color}">${initials}</div>
-                <div>
-                    <div class="user-name-text">${name}</div>
-                    <div class="user-email-text">${user.email}</div>
+                <div style="min-width:0; flex:1;">
+                    <div class="user-name-text" title="${name}">${name}</div>
+                    <div class="user-email-text" title="${user.email}">${user.email}</div>
                 </div>
             </div>
             <div>
-                <div class="cell-text">${ageSex}</div>
+                <div class="cell-text" style="font-weight:600; color:#334155;">${ageSex}</div>
             </div>
-            <div>${conditionsHtml}</div>
-            <div class="cell-text">${assessments}</div>
-            <div class="cell-text">${timeAgo(lastActive)}</div>
-            <div>${statusHtml}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:4px; max-width:100%;">${conditionsHtml}</div>
             <div>
-                <button class="action-btn" onclick="confirmDelete(${user.id}, '${name.replace(/'/g, "\\'")}')" title="Delete">
-                    <i class="fa-solid fa-trash"></i>
+                <div class="cell-text" style="font-weight:700; color:#0f172a; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="fa-solid fa-notes-medical" style="color:#0284c7; font-size:11px;"></i>${assessments}
+                </div>
+            </div>
+            <div>
+                <div class="cell-text" style="color:#64748b; font-size:12px; display:inline-flex; align-items:center; gap:5px;">
+                    <i class="fa-regular fa-clock" style="color:#94a3b8; font-size:11px;"></i>${timeAgo(lastActive)}
+                </div>
+            </div>
+            <div>${statusHtml}</div>
+            <div style="display:flex; justify-content:center;">
+                <button class="action-btn" onclick="confirmDelete(${user.id}, '${name.replace(/'/g, "\\'")}')" title="Delete Patient Record">
+                    <i class="fa-solid fa-trash-can"></i>
                 </button>
             </div>
         </div>`;
@@ -768,6 +799,24 @@ async function deleteUser(userId) {
 // =============================================
 // ANNOUNCEMENTS
 // =============================================
+function updateAnnouncementPlaceholders() {
+    const typeSelect = document.getElementById('announcementType');
+    const titleInput = document.getElementById('announcementTitle');
+    const messageInput = document.getElementById('announcementMessage');
+    if (!typeSelect || !titleInput) return;
+
+    const val = typeSelect.value;
+    if (val === 'maintenance') {
+        titleInput.placeholder = 'e.g. Scheduled Server Maintenance';
+    } else if (val === 'feature') {
+        titleInput.placeholder = 'e.g. New Health Track & Severity Chart Released';
+    } else if (val === 'offline_symptom') {
+        titleInput.placeholder = 'e.g. New Offline Symptoms Added: Migraine & Vertigo';
+    } else if (val === 'other') {
+        titleInput.placeholder = 'e.g. General Health Advisory / Notice';
+    }
+}
+
 async function postAnnouncement() {
     const title = document.getElementById('announcementTitle').value.trim();
     const message = document.getElementById('announcementMessage').value.trim();
@@ -793,6 +842,7 @@ async function postAnnouncement() {
             Swal.fire('Published', 'The announcement is now live for all users!', 'success');
             document.getElementById('announcementTitle').value = '';
             document.getElementById('announcementMessage').value = '';
+            updateAnnouncementPlaceholders();
             fetchAnnouncementHistory();
         } else {
             throw new Error(data.detail || 'Failed to post');
@@ -820,26 +870,40 @@ async function fetchAnnouncementHistory() {
 
             let html = '';
             data.announcements.forEach(ann => {
-                const isActive = ann.is_active ? '<span style="color:#10b981;font-weight:600;"><i class="fa-solid fa-circle" style="font-size:7px;vertical-align:middle;margin-right:4px"></i>Active</span>' : '<span style="color:#94a3b8;">Inactive</span>';
-                const typeLabel = ann.type === 'maintenance'
-                    ? '<span style="background:#fff7ed;color:#ea580c;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;"><i class="fa-solid fa-wrench" style="margin-right:4px"></i>Maintenance</span>'
-                    : '<span style="background:#eff6ff;color:#2563eb;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;"><i class="fa-solid fa-rocket" style="margin-right:4px"></i>Feature</span>';
+                const isActive = ann.is_active 
+                    ? '<span class="badge-status badge-active" style="padding:2px 8px;font-size:10.5px;"><span class="status-dot dot-active"></span> Active</span>' 
+                    : '<span class="badge-status badge-inactive" style="padding:2px 8px;font-size:10.5px;"><span class="status-dot dot-inactive"></span> Inactive</span>';
+                
+                let typeLabel = '<span class="badge-status" style="background:#eff6ff;color:#2563eb;border:1px solid #bae6fd;padding:2px 8px;font-size:10.5px;"><i class="fa-solid fa-rocket" style="font-size:9px;"></i> Feature</span>';
+                const t = (ann.type || 'feature').toLowerCase();
+                if (t === 'maintenance') {
+                    typeLabel = '<span class="badge-status" style="background:#fff7ed;color:#ea580c;border:1px solid #fed7aa;padding:2px 8px;font-size:10.5px;"><i class="fa-solid fa-wrench" style="font-size:9px;"></i> Maintenance</span>';
+                } else if (t === 'offline_symptom' || t === 'symptom' || t === 'offline') {
+                    typeLabel = '<span class="badge-status" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;padding:2px 8px;font-size:10.5px;"><i class="fa-solid fa-book-medical" style="font-size:9px;"></i> Offline Symptom</span>';
+                } else if (t === 'other' || t === 'others' || t === 'notice') {
+                    typeLabel = '<span class="badge-status" style="background:#f5f3ff;color:#7c3aed;border:1px solid #e9d5ff;padding:2px 8px;font-size:10.5px;"><i class="fa-solid fa-bullhorn" style="font-size:9px;"></i> Others</span>';
+                }
+
                 const date = ann.created_at ? new Date(ann.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Unknown';
 
                 html += `
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid #f1f5f9;">
-                    <div style="flex:1;">
-                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
-                            ${typeLabel}
-                            ${isActive}
+                <div class="announcement-item" style="padding:16px; border-radius:12px; border:1px solid #f1f5f9; background:#ffffff; margin-bottom:12px; transition:all 0.2s ease; box-shadow:0 1px 3px rgba(15,23,42,0.03);" onmouseover="this.style.borderColor='#cbd5e1'; this.style.boxShadow='0 4px 12px rgba(15,23,42,0.06)';" onmouseout="this.style.borderColor='#f1f5f9'; this.style.boxShadow='0 1px 3px rgba(15,23,42,0.03)';">
+                    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                                ${typeLabel}
+                                ${isActive}
+                            </div>
+                            <div style="font-weight:700; color:#0f172a; font-size:14.5px; margin-bottom:4px; line-height:1.3;">${escapeActivityHtml(ann.title)}</div>
+                            <div style="color:#475569; font-size:13px; line-height:1.5; margin-bottom:8px;">${escapeActivityHtml(ann.message)}</div>
+                            <div style="color:#94a3b8; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="fa-regular fa-clock" style="font-size:11px;"></i> ${date}
+                            </div>
                         </div>
-                        <div style="font-weight:600;color:#0f172a;font-size:15px;">${ann.title}</div>
-                        <div style="color:#64748b;font-size:13px;margin-top:2px;">${ann.message}</div>
-                        <div style="color:#94a3b8;font-size:12px;margin-top:4px;"><i class="fa-regular fa-clock" style="margin-right:4px"></i>${date}</div>
+                        <button class="action-btn" onclick="deleteAnnouncement(${ann.id})" title="Delete Announcement" style="flex-shrink:0;">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
                     </div>
-                    <button onclick="deleteAnnouncement(${ann.id})" style="background:#fee2e2;color:#dc2626;border:none;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap;">
-                        <i class="fa-solid fa-trash" style="margin-right:4px"></i>Delete
-                    </button>
                 </div>`;
             });
             container.innerHTML = html;
@@ -1535,19 +1599,19 @@ async function fetchBugs() {
                 data.bugs.forEach(bug => {
                     const date = new Date(bug.created_at).toLocaleDateString();
                     
-                    let statusBadge = `<span style="background:#fff7ed;color:#c2410c;padding:4px 10px;border-radius:20px;font-weight:700;font-size:11px;">UNSOLVED</span>`;
+                    let statusBadge = `<span class="badge-status" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;"><span class="status-dot" style="background:#ea580c;"></span> Pending</span>`;
                     let actionBtn = `
-                        <div style="display:flex;gap:6px;align-items:center;">
-                            <button onclick="resolveBug(${bug.id})" class="btn-primary" style="padding: 4px 10px; font-size: 12px; background: #16a34a;"><i class="fa-solid fa-check"></i> Resolve</button>
-                            <button onclick="deleteBug(${bug.id})" style="padding: 4px 10px; font-size: 12px; background: #dc2626; color:white; border:none; border-radius:8px; cursor:pointer;"><i class="fa-solid fa-trash"></i></button>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <button onclick="resolveBug(${bug.id})" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;font-size:12px;font-weight:600;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;border-radius:8px;cursor:pointer;transition:all 0.15s ease;" onmouseover="this.style.background='#059669';this.style.color='#ffffff';" onmouseout="this.style.background='#ecfdf5';this.style.color='#059669';"><i class="fa-solid fa-check"></i> Resolve</button>
+                            <button class="action-btn" onclick="deleteBug(${bug.id})" title="Delete Bug Report"><i class="fa-solid fa-trash-can"></i></button>
                         </div>`;
                     
                     if (bug.status === 'RESOLVED') {
-                        statusBadge = `<span style="background:#dcfce7;color:#16a34a;padding:4px 10px;border-radius:20px;font-weight:700;font-size:11px;">RESOLVED</span>`;
+                        statusBadge = `<span class="badge-status badge-active"><span class="status-dot dot-active"></span> Resolved</span>`;
                         actionBtn = `
-                            <div style="display:flex;gap:6px;align-items:center;">
-                                <span style="color: #94a3b8; font-size: 12px;"><i class="fa-solid fa-check-double"></i> Done</span>
-                                <button onclick="deleteBug(${bug.id})" style="padding: 4px 10px; font-size: 12px; background: #dc2626; color:white; border:none; border-radius:8px; cursor:pointer;"><i class="fa-solid fa-trash"></i></button>
+                            <div style="display:flex;gap:8px;align-items:center;">
+                                <span style="display:inline-flex;align-items:center;gap:4px;color:#10b981;font-size:12px;font-weight:600;padding:4px 6px;"><i class="fa-solid fa-circle-check"></i> Done</span>
+                                <button class="action-btn" onclick="deleteBug(${bug.id})" title="Delete Bug Report"><i class="fa-solid fa-trash-can"></i></button>
                             </div>`;
                     }
 
@@ -1555,22 +1619,25 @@ async function fetchBugs() {
                     const fullDesc = (bug.description || '').replace(/`/g, "'").replace(/"/g, '&quot;');
                     
                     const imgCell = bug.image_path 
-                        ? `<a href="${bug.image_path}" target="_blank" style="color:#3b82f6; font-size:13px; text-decoration:none;"><i class="fa-solid fa-image"></i> View Image</a>` 
-                        : `<span style="color:#94a3b8; font-size:13px;">—</span>`;
+                        ? `<a href="${bug.image_path}" target="_blank" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:6px;background:#eff6ff;color:#0284c7;border:1px solid #bae6fd;font-size:12px;font-weight:600;text-decoration:none;transition:all 0.15s ease;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'"><i class="fa-regular fa-image"></i> View Attachment</a>` 
+                        : `<span style="color:#94a3b8; font-size:12px; font-style:italic;">No image</span>`;
 
                     const tr = document.createElement('tr');
                     tr.style.borderBottom = "1px solid #f1f5f9";
+                    tr.style.transition = "background-color 0.15s ease";
+                    tr.onmouseover = () => tr.style.background = '#f8fafc';
+                    tr.onmouseout = () => tr.style.background = 'transparent';
                     tr.innerHTML = `
-                        <td style="padding: 12px; font-size: 13px; color: #64748b; white-space:nowrap;">${date}</td>
-                        <td style="padding: 12px; font-size: 13px; font-weight: 500;">${bug.email || 'Unknown'}</td>
-                        <td style="padding: 12px; font-size: 13px; color:#475569;">
-                            <span class="bug-expand-btn" style="cursor:pointer;" title="Click to read full description">
-                                ${descSnippet} <i class="fa-solid fa-expand" style="font-size:10px;color:#3b82f6;margin-left:4px;"></i>
+                        <td style="padding: 14px 20px; font-size: 12.5px; color: #64748b; white-space:nowrap;"><i class="fa-regular fa-calendar" style="margin-right:6px; color:#94a3b8; font-size:11px;"></i>${date}</td>
+                        <td style="padding: 14px 20px; font-size: 13.5px; font-weight: 600; color:#0f172a;">${bug.email || 'Unknown'}</td>
+                        <td style="padding: 14px 20px; font-size: 13px; color:#475569;">
+                            <span class="bug-expand-btn" style="cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-weight:500; color:#334155;" title="Click to read full description">
+                                ${descSnippet} <i class="fa-solid fa-up-right-and-down-left-from-center" style="font-size:10px;color:#0284c7;"></i>
                             </span>
                         </td>
-                        <td style="padding: 12px;">${imgCell}</td>
-                        <td style="padding: 12px;">${statusBadge}</td>
-                        <td style="padding: 12px;">${actionBtn}</td>
+                        <td style="padding: 14px 20px;">${imgCell}</td>
+                        <td style="padding: 14px 20px;">${statusBadge}</td>
+                        <td style="padding: 14px 20px;">${actionBtn}</td>
                     `;
                     
                     tr.querySelector('.bug-expand-btn').addEventListener('click', () => {

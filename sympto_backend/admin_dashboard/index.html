@@ -18,7 +18,7 @@
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=35">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
@@ -89,8 +89,11 @@
             <section class="content-area page-content" id="page-dashboard">
                 <div class="page-header">
                     <div>
-                        <h1>Dashboard Overview</h1>
-                        <p>Real-time analytics and system health summary.</p>
+                        <div style="display:flex; align-items:center; gap:10px; margin-bottom: 4px;">
+                            <h1>Dashboard Overview</h1>
+                            <span class="live-pill"><span class="live-dot"></span> Live Telemetry</span>
+                        </div>
+                        <p>Real-time clinical consultation metrics, triage distributions, and platform health.</p>
                     </div>
                     <button class="btn-primary" onclick="initDashboard()">
                         <i class="fa-solid fa-rotate-right"></i> Refresh Data
@@ -101,67 +104,88 @@
                 <div class="stats-grid">
                     <!-- Total Users -->
                     <div class="stat-card">
-                        <div class="stat-icon" style="background: #e0f2fe; color: #0284c7"><i class="fa-solid fa-users"></i></div>
-                        <div class="stat-info">
-                            <div class="stat-label">TOTAL USERS</div>
+                        <div class="stat-header-row">
+                            <div class="stat-icon" style="background: #e0f2fe; color: #0284c7"><i class="fa-solid fa-users"></i></div>
+                            <span class="stat-badge badge-pos"><i class="fa-solid fa-arrow-trend-up"></i> +4.2%</span>
+                        </div>
+                        <div class="stat-body">
+                            <div class="stat-label">Total Registered Users</div>
                             <h3 id="statTotalUsers">--</h3>
                         </div>
-                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +4.2%</div>
                     </div>
                     
                     <!-- Total Assessments -->
                     <div class="stat-card">
-                        <div class="stat-icon" style="background: #dcfce7; color: #16a34a"><i class="fa-solid fa-heart-pulse"></i></div>
-                        <div class="stat-info">
-                            <div class="stat-label">ASSESSMENTS</div>
+                        <div class="stat-header-row">
+                            <div class="stat-icon" style="background: #dcfce7; color: #16a34a"><i class="fa-solid fa-heart-pulse"></i></div>
+                            <span class="stat-badge badge-pos"><i class="fa-solid fa-arrow-trend-up"></i> +8.1%</span>
+                        </div>
+                        <div class="stat-body">
+                            <div class="stat-label">Total Consultations</div>
                             <h3 id="statTotalAssessments">--</h3>
                         </div>
-                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +8.1%</div>
                     </div>
 
                     <!-- Red Cases -->
                     <div class="stat-card">
-                        <div class="stat-icon" style="background: #fee2e2; color: #dc2626"><i class="fa-solid fa-triangle-exclamation"></i></div>
-                        <div class="stat-info">
-                            <div class="stat-label">RED ALERTS</div>
+                        <div class="stat-header-row">
+                            <div class="stat-icon" style="background: #fee2e2; color: #dc2626"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                            <span class="stat-badge badge-neg"><i class="fa-solid fa-arrow-trend-down"></i> -1.2%</span>
+                        </div>
+                        <div class="stat-body">
+                            <div class="stat-label">Emergency Alerts (Red)</div>
                             <h3 id="statRedCases">--</h3>
                         </div>
-                        <div class="stat-trend trend-neg"><i class="fa-solid fa-arrow-trend-down"></i> -1.2%</div>
                     </div>
 
                     <!-- Yellow Cases -->
                     <div class="stat-card">
-                        <div class="stat-icon" style="background: #fef3c7; color: #d97706"><i class="fa-solid fa-bell"></i></div>
-                        <div class="stat-info">
-                            <div class="stat-label">YELLOW ALERTS</div>
+                        <div class="stat-header-row">
+                            <div class="stat-icon" style="background: #fef3c7; color: #d97706"><i class="fa-solid fa-bell"></i></div>
+                            <span class="stat-badge badge-pos"><i class="fa-solid fa-arrow-trend-up"></i> +2.4%</span>
+                        </div>
+                        <div class="stat-body">
+                            <div class="stat-label">Warning Cases (Yellow)</div>
                             <h3 id="statYellowCases">--</h3>
                         </div>
-                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +2.4%</div>
                     </div>
 
                     <!-- Green Cases -->
                     <div class="stat-card">
-                        <div class="stat-icon" style="background: #ecfdf5; color: #059669"><i class="fa-solid fa-check"></i></div>
-                        <div class="stat-info">
-                            <div class="stat-label">GREEN CASES</div>
+                        <div class="stat-header-row">
+                            <div class="stat-icon" style="background: #ecfdf5; color: #059669"><i class="fa-solid fa-check"></i></div>
+                            <span class="stat-badge badge-pos"><i class="fa-solid fa-arrow-trend-up"></i> +5.1%</span>
+                        </div>
+                        <div class="stat-body">
+                            <div class="stat-label">Stable Cases (Green)</div>
                             <h3 id="statGreenCases">--</h3>
                         </div>
-                        <div class="stat-trend trend-pos"><i class="fa-solid fa-arrow-trend-up"></i> +5.1%</div>
                     </div>
                 </div>
 
                 <!-- Charts -->
                 <div class="charts-grid">
                     <div class="chart-container">
-                        <h3><i class="fa-solid fa-chart-pie" style="color:#3b82f6;margin-right:8px"></i>Triage Breakdown</h3>
+                        <div class="chart-header">
+                            <div class="chart-header-left">
+                                <h3><i class="fa-solid fa-chart-pie" style="color:#0284c7;margin-right:8px"></i>Triage Case Breakdown</h3>
+                                <p>Severity tier distribution across all patient checks</p>
+                            </div>
+                            <span class="chart-pill"><i class="fa-solid fa-shield-heart" style="color:#10b981;"></i> Live AI</span>
+                        </div>
                         <div class="chart-canvas-wrapper">
                             <canvas id="triageChart"></canvas>
                         </div>
                     </div>
                     <div class="chart-container">
-                        <h3>Top Symptoms</h3>
-                        <p style="font-size: 12px; color: #64748b; margin-top: -8px; margin-bottom: 12px;">Last 30 days</p>
-                        <div class="chart-canvas-wrapper" style="height: 250px;">
+                        <div class="chart-header">
+                            <div class="chart-header-left">
+                                <h3><i class="fa-solid fa-chart-column" style="color:#0284c7;margin-right:8px"></i>Top Reported Symptoms</h3>
+                                <p>Most frequent patient health complaints</p>
+                            </div>
+                            <span class="chart-pill"><i class="fa-regular fa-calendar"></i> Past 30 Days</span>
+                        </div>
+                        <div class="chart-canvas-wrapper">
                             <canvas id="symptomsChart"></canvas>
                         </div>
                     </div>
@@ -172,8 +196,13 @@
             <section class="content-area page-content" id="page-users" style="display:none;">
                 <div class="page-header">
                     <div>
-                        <h1>Patient Directory</h1>
-                        <p id="userCountLabel">Loading patients...</p>
+                        <div style="display:flex; align-items:center; gap:10px; margin-bottom: 4px;">
+                            <h1>Patient Directory</h1>
+                            <span class="chart-pill" style="background:#e0f2fe; color:#0284c7; border-color:#bae6fd;">
+                                <i class="fa-solid fa-hospital-user"></i> <span id="userCountLabel">Loading patients...</span>
+                            </span>
+                        </div>
+                        <p>Complete registry of verified patient medical profiles, assessment counts, and activity telemetry.</p>
                     </div>
                     <button class="btn-primary" onclick="fetchUsers()">
                         <i class="fa-solid fa-rotate-right"></i> Refresh
@@ -194,41 +223,68 @@
             <section class="content-area page-content" id="page-announcements" style="display:none;">
                 <div class="page-header">
                     <div>
-                        <h1>Global Announcements</h1>
-                        <p>Post maintenance notices or feature updates to all users.</p>
+                        <div style="display:flex; align-items:center; gap:10px; margin-bottom: 4px;">
+                            <h1>Global Announcements</h1>
+                            <span class="chart-pill" style="background:#eff6ff; color:#0284c7; border-color:#bae6fd;">
+                                <i class="fa-solid fa-bullhorn"></i> Push Broadcast
+                            </span>
+                        </div>
+                        <p>Broadcast live maintenance alerts, feature updates, and offline medical library notices to all mobile app users.</p>
                     </div>
                 </div>
 
-                <div class="users-card" style="padding: 24px; max-width: 600px;">
-                    <h3>Post New Announcement</h3>
-                    <div style="margin-top: 16px;">
-                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Announcement Type</label>
-                        <select id="announcementType" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px;">
-                            <option value="maintenance">Maintenance / Alert</option>
-                            <option value="feature">Feature Update / Info</option>
-                        </select>
+                <div style="display: flex; flex-direction: column; gap: 24px; max-width: 800px;">
+                    <!-- Post Card -->
+                    <div class="users-card" style="padding: 24px;">
+                        <div style="margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;">
+                            <h3 style="font-size: 16px; font-weight: 700; color: #0f172a;"><i class="fa-solid fa-pen-to-square" style="color:#0284c7; margin-right:8px;"></i> Post New Announcement</h3>
+                            <p style="color:#64748b; font-size:12.5px; margin-top:2px;">Broadcast a live message to all mobile app users.</p>
+                        </div>
+                        <div>
+                            <div style="margin-bottom: 16px;">
+                                <label style="display:block; margin-bottom:6px; font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.05em;">Announcement Type</label>
+                                <select id="announcementType" onchange="updateAnnouncementPlaceholders()" style="display:block; width:100%; box-sizing:border-box; padding:10px 14px; border:1px solid #cbd5e1; border-radius:10px; font-size:13.5px; background:#ffffff; color:#0f172a;">
+                                    <option value="maintenance">Maintenance / Alert</option>
+                                    <option value="feature">Feature Update / Info</option>
+                                    <option value="offline_symptom">New Offline Symptoms Added</option>
+                                    <option value="other">Others / General Notice</option>
+                                </select>
+                            </div>
 
-                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Title</label>
-                        <input type="text" id="announcementTitle" placeholder="e.g. Scheduled Maintenance" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px;">
+                            <div style="margin-bottom: 16px;">
+                                <label style="display:block; margin-bottom:6px; font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.05em;">Announcement Title</label>
+                                <input type="text" id="announcementTitle" placeholder="e.g. Scheduled Maintenance" style="display:block; width:100%; box-sizing:border-box; padding:10px 14px; border:1px solid #cbd5e1; border-radius:10px; font-size:13.5px; background:#ffffff; color:#0f172a;">
+                            </div>
 
-                        <label style="display:block; margin-bottom: 8px; font-weight: 600; color: #334155;">Message</label>
-                        <textarea id="announcementMessage" rows="4" placeholder="Enter the full details here..." style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 16px; font-family: inherit; resize: vertical;"></textarea>
+                            <div style="margin-bottom: 16px;">
+                                <label style="display:block; margin-bottom:6px; font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.05em;">Message Details</label>
+                                <textarea id="announcementMessage" rows="4" placeholder="Enter the full details here..." style="display:block; width:100%; box-sizing:border-box; padding:10px 14px; border:1px solid #cbd5e1; border-radius:10px; font-size:13.5px; background:#ffffff; color:#0f172a; resize:vertical; font-family:inherit;"></textarea>
+                            </div>
 
-                        <div style="display: flex; gap: 12px; margin-top: 8px;">
-                            <button class="btn-primary" onclick="postAnnouncement()" style="flex: 1;">
-                                <i class="fa-solid fa-paper-plane"></i> Publish Now
-                            </button>
+                            <div style="margin-top: 8px;">
+                                <button class="btn-primary" onclick="postAnnouncement()" style="width: 100%; justify-content: center; padding: 11px; font-size: 13.5px;">
+                                    <i class="fa-solid fa-paper-plane"></i> Publish Now
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="users-card" style="padding: 24px; margin-top: 24px;">
-                    <h3>Announcement History</h3>
-                    <p style="color: #64748b; font-size: 14px; margin-bottom: 16px;">Past announcements (only the most recent active one is shown to users).</p>
-                    
-                    <div id="announcementHistoryBody">
-                        <div class="loading-row">
-                            <i class="fa-solid fa-spinner fa-spin"></i> Loading history...
+                    <!-- History Card -->
+                    <div class="users-card" style="padding: 24px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;">
+                            <div>
+                                <h3 style="font-size: 16px; font-weight: 700; color: #0f172a;"><i class="fa-solid fa-clock-rotate-left" style="color:#0284c7; margin-right:8px;"></i> Broadcast History</h3>
+                                <p style="color:#64748b; font-size:12.5px; margin-top:2px;">Past notifications (the most recent active broadcast is displayed to users).</p>
+                            </div>
+                            <button class="action-btn" onclick="fetchAnnouncementHistory()" title="Refresh History">
+                                <i class="fa-solid fa-rotate-right"></i>
+                            </button>
+                        </div>
+                        
+                        <div id="announcementHistoryBody">
+                            <div class="loading-row">
+                                <i class="fa-solid fa-spinner fa-spin"></i> Loading history...
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -347,7 +403,7 @@
                         <div style="border-left:1px solid #cbd5e1; height:16px;"></div>
                         <div>🟡 Fallback Recoveries: <strong id="statAiErrorRecovered" style="color:#d97706;">0</strong></div>
                         <div style="border-left:1px solid #cbd5e1; height:16px;"></div>
-                        <div style="color:#64748b;">Active Routing: <strong id="statAiActiveModels" style="color:#0284c7; font-family:monospace;">gemini-3.5-flash-lite → gemini-3.5-flash → gemini-3.6-flash → gemini-2.5-flash</strong></div>
+                        <div style="color:#64748b;">Active Routing: <strong id="statAiActiveModels" style="color:#0284c7; font-family:monospace;">gemini-3.5-flash-lite → gemini-3.6-flash → gemini-3.8-flash → gemini-flash-latest</strong></div>
                     </div>
 
                     <!-- Filters -->
@@ -414,25 +470,30 @@
             <section class="content-area page-content" id="page-bugs" style="display: none;">
                 <div class="page-header">
                     <div>
-                        <h1>Bug Reports</h1>
-                        <p>View and resolve bugs reported by users.</p>
+                        <div style="display:flex; align-items:center; gap:10px; margin-bottom: 4px;">
+                            <h1>Bug Reports</h1>
+                            <span class="chart-pill" style="background:#fef2f2; color:#dc2626; border-color:#fecaca;">
+                                <i class="fa-solid fa-bug"></i> User Feedback
+                            </span>
+                        </div>
+                        <p>View, inspect uploaded screenshots, and resolve technical issues reported by patients.</p>
                     </div>
                     <button class="btn-primary" onclick="fetchBugs()">
                         <i class="fa-solid fa-rotate-right"></i> Refresh
                     </button>
                 </div>
 
-                <div class="users-card" style="padding: 24px;">
+                <div class="users-card" style="padding: 0; overflow: hidden;">
                     <div style="overflow-x: auto;">
-                        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; min-width: 800px;">
                             <thead>
-                                <tr style="border-bottom: 2px solid #e2e8f0;">
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DATE</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER EMAIL</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DESCRIPTION</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">IMAGE</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">STATUS</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTION</th>
+                                <tr style="border-bottom: 1px solid #e2e8f0; background: #f8fafc;">
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">DATE</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">USER EMAIL</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">DESCRIPTION</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">ATTACHMENT</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">STATUS</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">ACTIONS</th>
                                 </tr>
                             </thead>
                             <tbody id="bugsBody">
@@ -447,8 +508,13 @@
             <section class="content-area page-content" id="page-activity" style="display: none;">
                 <div class="page-header">
                     <div>
-                        <h1>User Activity Log</h1>
-                        <p>Important account and record changes only.</p>
+                        <div style="display:flex; align-items:center; gap:10px; margin-bottom: 4px;">
+                            <h1>User Activity Log</h1>
+                            <span class="chart-pill" style="background:#f1f5f9; color:#475569; border-color:#e2e8f0;">
+                                <i class="fa-solid fa-shield-halved" style="color:#0284c7;"></i> Audit Trail
+                            </span>
+                        </div>
+                        <p>Complete audit log of critical account modifications, security changes, and medical record updates.</p>
                     </div>
                     <div style="display: flex; gap: 10px; align-items: center;">
                         <button class="btn-primary" onclick="fetchActivityLog()">
@@ -460,17 +526,17 @@
                     </div>
                 </div>
 
-                <div class="users-card" style="padding: 24px;">
+                <div class="users-card" style="padding: 0; overflow: hidden;">
                     <div style="overflow-x: auto;">
-                        <table style="width: 100%; border-collapse: collapse; text-align: left; min-width: 760px;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; min-width: 820px;">
                             <thead>
-                                <tr style="border-bottom: 2px solid #e2e8f0;">
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DATE &amp; TIME</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">USER</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">EMAIL</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">ACTIVITY</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px;">DETAILS</th>
-                                    <th style="padding: 12px; color: #64748b; font-weight: 600; font-size: 13px; text-align: center;">ACTIONS</th>
+                                <tr style="border-bottom: 1px solid #e2e8f0; background: #f8fafc;">
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">DATE &amp; TIME</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">USER</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">EMAIL</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">ACTIVITY</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;">DETAILS</th>
+                                    <th style="padding: 14px 20px; color: #64748b; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; text-align: center;">ACTIONS</th>
                                 </tr>
                             </thead>
                             <tbody id="activityLogBody">
@@ -893,6 +959,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=30"></script>
+    <script src="app.js?v=35"></script>
 </body>
 </html>

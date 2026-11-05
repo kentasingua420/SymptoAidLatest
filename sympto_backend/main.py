@@ -107,13 +107,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 48
-APP_LATEST_VERSION_NAME = "1.3.17"
+APP_LATEST_VERSION_CODE = 49
+APP_LATEST_VERSION_NAME = "1.3.18"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Accurate Clinical Triage Across All Symptoms: Strict 3-tier clinical accuracy (Green / Yellow / Red) so acute mild/moderate symptoms are never falsely flagged as Red emergencies.\n"
-    "• Exact Pain Slider Sync: Health Track & Severity Chart now lock to your exact 1–10 slider choice (e.g. 6/10 stays 6/10).\n"
-    "• Clean Single-Log Consultation Tracking: Hides premature triage badges on clarifying questions and records 1 clean log per symptom check."
+    "• Modernized Admin Dashboard: Upgraded telemetry overview, patient directory, activity audit trail, and broadcast center.\n"
+    "• Global Announcements: Added offline library updates and general notices across admin and mobile app.\n"
+    "• Enhanced Mobile Dialog: Material 3 announcements dialog with clean card surfaces, custom category badges, and quick actions."
 )
 
 @app.get("/api/app-version")
@@ -5153,7 +5153,7 @@ async def save_admin_comment(request: AdminCommentRequest, authorization: str = 
 # --- LIVE AI ERROR DIAGNOSTICS & MODEL MONITORING ---
 class SimulateAiErrorRequest(BaseModel):
     error_type: Optional[str] = "503"
-    model_name: Optional[str] = "gemini-3.5-flash"
+    model_name: Optional[str] = "gemini-3.5-flash-lite"
     symptoms: Optional[str] = "Sample: Patient reporting recurring migraine, fever, and nausea since yesterday."
 
 @app.get("/api/admin/ai-errors")

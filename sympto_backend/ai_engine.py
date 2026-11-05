@@ -38,8 +38,8 @@ _current_key_cursor = 0
 # Active Google Gemini flash models in rotation order
 ACTIVE_MODELS_LIST = [
     "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
     "gemini-flash-latest",
 ]
 

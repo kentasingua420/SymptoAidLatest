@@ -334,110 +334,218 @@ class _DashboardScreenState extends State<DashboardScreen> {
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+          title: Row(
             children: [
-              Icon(Icons.campaign, color: Colors.blue),
-              SizedBox(width: 8),
-              Expanded(child: Text("Announcements", style: TextStyle(fontSize: 18))),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBFDBFE)),
+                ),
+                child: const Icon(Icons.campaign_rounded, color: Color(0xFF0052CC), size: 22),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Announcements",
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    SizedBox(height: 1),
+                    Text(
+                      "System notices & health updates",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
           content: SizedBox(
             width: double.maxFinite,
-            height: 300,
+            height: 340,
             child: ListView.builder(
+              physics: const BouncingScrollPhysics(),
               shrinkWrap: true,
               itemCount: _activeAnnouncements.length,
               itemBuilder: (context, index) {
                 final ann = _activeAnnouncements[index];
                 final dateStr = ann['created_at'] != null ? ann['created_at'].toString().split('T')[0] : '';
-                final isMaintenance = ann['type'] == 'maintenance';
+                final annType = (ann['type'] ?? 'feature').toString().toLowerCase();
+
+                Color badgeBg = const Color(0xFFEFF6FF);
+                Color badgeBorder = const Color(0xFFBFDBFE);
+                Color badgeTextColor = const Color(0xFF1D4ED8);
+                String badgeText = '🚀 Feature Update';
+
+                if (annType == 'maintenance') {
+                  badgeBg = const Color(0xFFFFF7ED);
+                  badgeBorder = const Color(0xFFFED7AA);
+                  badgeTextColor = const Color(0xFFC2410C);
+                  badgeText = '⚠ Maintenance';
+                } else if (annType == 'offline_symptom' || annType == 'symptom' || annType == 'offline') {
+                  badgeBg = const Color(0xFFECFDF5);
+                  badgeBorder = const Color(0xFFA7F3D0);
+                  badgeTextColor = const Color(0xFF047857);
+                  badgeText = '🌿 Offline Library';
+                } else if (annType == 'other' || annType == 'others' || annType == 'notice') {
+                  badgeBg = const Color(0xFFFAF5FF);
+                  badgeBorder = const Color(0xFFE9D5FF);
+                  badgeTextColor = const Color(0xFF7E22CE);
+                  badgeText = '📢 Notice';
+                }
+
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: Colors.black.withOpacity(0.15),
+                      color: const Color(0xFFE2E8F0),
                       width: 1,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.02),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isMaintenance ? Colors.orange.shade100 : Colors.blue.shade100,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              isMaintenance ? '⚠ Maintenance' : '🚀 Feature',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isMaintenance ? Colors.orange.shade800 : Colors.blue.shade800),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        ann['title'],
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        ann['message'],
-                        style: const TextStyle(fontSize: 14, color: Colors.black54, height: 1.4),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("By: Admin", style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic)),
-                          Text(dateStr, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: badgeBorder),
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: badgeTextColor),
+                            ),
+                          ),
+                          if (dateStr.isNotEmpty)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.schedule_rounded, size: 12, color: Color(0xFF94A3B8)),
+                                const SizedBox(width: 3),
+                                Text(
+                                  dateStr,
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w500),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        ann['title'] ?? '',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                          color: Color(0xFF0F172A),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        ann['message'] ?? '',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF475569),
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Row(
+                        children: [
+                          Icon(Icons.verified_user_rounded, size: 12, color: Color(0xFF0052CC)),
+                          SizedBox(width: 4),
+                          Text(
+                            "SymptoAid Team",
+                            style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                          ),
                         ],
                       ),
                     ],
                   ),
                 );
-              }
+              },
             ),
           ),
           actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0052CC),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: () async {
-                final prefs = await SharedPreferences.getInstance();
-                final List<String> cleared = prefs.getStringList('cleared_announcements') ?? [];
-                for (var ann in _activeAnnouncements) {
-                  final idStr = ann['id'].toString();
-                  if (!cleared.contains(idStr)) cleared.add(idStr);
-                }
-                await prefs.setStringList('cleared_announcements', cleared);
-                
-                setState(() {
-                  _activeAnnouncements.clear();
-                  _hasUnreadAnnouncements = false;
-                  _unreadCount = 0;
-                });
-                if (mounted) Navigator.pop(context);
-              },
-              child: const Text('Clear', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF64748B),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: const Text('Clear All', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                    onPressed: () async {
+                      final prefs = await SharedPreferences.getInstance();
+                      final List<String> cleared = prefs.getStringList('cleared_announcements') ?? [];
+                      for (var ann in _activeAnnouncements) {
+                        final idStr = ann['id'].toString();
+                        if (!cleared.contains(idStr)) cleared.add(idStr);
+                      }
+                      await prefs.setStringList('cleared_announcements', cleared);
+                      
+                      setState(() {
+                        _activeAnnouncements.clear();
+                        _hasUnreadAnnouncements = false;
+                        _unreadCount = 0;
+                      });
+                      if (mounted) Navigator.pop(context);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0052CC),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Got it', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
