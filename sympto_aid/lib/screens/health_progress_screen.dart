@@ -290,96 +290,201 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     String sanitizeAnswer(String ans) {
       var s = ans.trim();
       s = s.replaceFirst(RegExp(r'^(?:no[,.\s]+(?:only|just)\s+|only\s+|just\s+|no\s+only\s+)', caseSensitive: false), '');
-      s = s.replaceFirst(RegExp(r'^(?:i have a |i have |i feel |feeling |i am |having |my child has |my mother has |my father has |he has |she has )\s*', caseSensitive: false), '');
+      s = s.replaceFirst(RegExp(r'^(?:i have a |i have |i feel |feeling |i am |having |my child has |my mother has |my father has |he has |she has |ako ay |ako kay |akong |ako |naay |may |adunay |nakabati og |nakakaramdam ng |nakakaranas ng |nag |naa koy )\s*', caseSensitive: false), '');
       return s.trim();
     }
 
     const known = [
+      // ── BISAYA (CEBUANO) SYMPTOMS ──
+      MapEntry('gikabuhi', 'Gikabuhi'),
+      MapEntry('ginakabuhi', 'Gikabuhi'),
+      MapEntry('kabuhion', 'Gikabuhi'),
+      MapEntry('kabuhi', 'Gikabuhi'),
+      MapEntry('pitik-pitik sa tiyan', 'Gikabuhi'),
+      MapEntry('labad sa ulo', 'Labad sa Ulo'),
+      MapEntry('labad akong ulo', 'Labad sa Ulo'),
+      MapEntry('sakit akong ulo', 'Labad sa Ulo'),
+      MapEntry('sakit sa ulo', 'Labad sa Ulo'),
+      MapEntry('labad ulo', 'Labad sa Ulo'),
+      MapEntry('hilanat', 'Hilanat'),
+      MapEntry('gihilanat', 'Hilanat'),
+      MapEntry('hilanaton', 'Hilanat'),
+      MapEntry('init ang lawas', 'Hilanat'),
+      MapEntry('sip-on', 'Sip-on'),
+      MapEntry('gisip-on', 'Sip-on'),
+      MapEntry('gisipon', 'Sip-on'),
+      MapEntry('kalibanga', 'Kalibanga'),
+      MapEntry('gikalibanga', 'Kalibanga'),
+      MapEntry('kalibangon', 'Kalibanga'),
+      MapEntry('sakit akong tiyan', 'Sakit sa Tiyan'),
+      MapEntry('sakit sa tiyan', 'Sakit sa Tiyan'),
+      MapEntry('sakit ang tiyan', 'Sakit sa Tiyan'),
+      MapEntry('kutoy ang tiyan', 'Sakit sa Tiyan'),
+      MapEntry('gilipong', 'Kalipong'),
+      MapEntry('kalipong', 'Kalipong'),
+      MapEntry('kasukaon', 'Pagsuka'),
+      MapEntry('gisuka', 'Pagsuka'),
+      MapEntry('sakit sa tutunlan', 'Sakit sa Tutunlan'),
+      MapEntry('sakit ang tutunlan', 'Sakit sa Tutunlan'),
+      MapEntry('gikapoy', 'Kaluya / Kapoy'),
+      MapEntry('kalapoy', 'Kaluya / Kapoy'),
+      MapEntry('kaluya', 'Kaluya / Kapoy'),
+      MapEntry('kapoy', 'Kaluya / Kapoy'),
+      MapEntry('panuhot', 'Panuhot'),
+      MapEntry('pasmo', 'Pasmo'),
+      MapEntry('balinguyngoy', 'Balinguyngoy'),
+      MapEntry('dugo sa ilong', 'Balinguyngoy'),
+      MapEntry('sakit sa dughan', 'Sakit sa Dughan'),
+      MapEntry('lisod iginhawa', 'Sakit sa Dughan'),
+      MapEntry('kuto-kuto', 'Sakit sa Dughan'),
+      MapEntry('sakit akong ngipon', 'Sakit sa Ngipon'),
+      MapEntry('sakit sa ngipon', 'Sakit sa Ngipon'),
+      MapEntry('ngipon', 'Sakit sa Ngipon'),
+      MapEntry('sakit akong likod', 'Sakit sa Likod'),
+      MapEntry('sakit sa likod', 'Sakit sa Likod'),
+      MapEntry('sakit akong tiil', 'Sakit sa Tiil'),
+      MapEntry('sakit sa tiil', 'Sakit sa Tiil'),
+      MapEntry('tiil', 'Sakit sa Tiil'),
+      MapEntry('sakit sa liog', 'Sakit sa Liog'),
+      MapEntry('liog', 'Sakit sa Liog'),
+      MapEntry('samad', 'Samad'),
+      MapEntry('sakit sa pus-on', 'Sakit sa Pus-on'),
+      MapEntry('pus-on', 'Sakit sa Pus-on'),
+      MapEntry('hapdos mangihi', 'Hapdos Mangihi (UTI)'),
+      MapEntry('paak sa iro', 'Paak sa Hayop'),
+      MapEntry('paak sa iring', 'Paak sa Hayop'),
+      MapEntry('gipaak og iro', 'Paak sa Hayop'),
+      MapEntry('gipaak og iring', 'Paak sa Hayop'),
+      MapEntry('katol sa panit', 'Katol sa Panit'),
+      MapEntry('nangatol', 'Katol sa Panit'),
+
+      // ── TAGALOG (FILIPINO) SYMPTOMS ──
+      MapEntry('sakit ng ulo', 'Sakit ng Ulo'),
+      MapEntry('masakit ang ulo', 'Sakit ng Ulo'),
+      MapEntry('kirot ng ulo', 'Sakit ng Ulo'),
+      MapEntry('nilalagnat', 'Lagnat'),
+      MapEntry('lagnat', 'Lagnat'),
+      MapEntry('sinisipon', 'Sipon'),
+      MapEntry('sipon', 'Sipon'),
+      MapEntry('inuubo', 'Ubo'),
+      MapEntry('ubo', 'Ubo'),
+      MapEntry('pagtatae', 'Pagtatae'),
+      MapEntry('nagtatae', 'Pagtatae'),
+      MapEntry('nahihilo', 'Pagkahilo'),
+      MapEntry('sinisikmura', 'Sinisikmura'),
+      MapEntry('sikmura', 'Sinisikmura'),
+      MapEntry('hapdi ng sikmura', 'Sinisikmura'),
+      MapEntry('masakit ang tiyan', 'Sakit ng Tiyan'),
+      MapEntry('sakit ng tiyan', 'Sakit ng Tiyan'),
+      MapEntry('nagsusuka', 'Pagsusuka'),
+      MapEntry('naduduwal', 'Pagduduwal'),
+      MapEntry('pagduduwal', 'Pagduduwal'),
+      MapEntry('suka', 'Pagsusuka'),
+      MapEntry('masakit ang lalamunan', 'Sakit ng Lalamunan'),
+      MapEntry('sakit ng lalamunan', 'Sakit ng Lalamunan'),
+      MapEntry('nanghihina', 'Panghihina / Pagod'),
+      MapEntry('pagkapagod', 'Panghihina / Pagod'),
+      MapEntry('pagod', 'Panghihina / Pagod'),
+      MapEntry('masakit ang likod', 'Sakit ng Likod'),
+      MapEntry('sakit ng likod', 'Sakit ng Likod'),
+      MapEntry('masakit ang ngipin', 'Sakit ng Ngipin'),
+      MapEntry('sakit ng ngipin', 'Sakit ng Ngipin'),
+      MapEntry('ngipin', 'Sakit ng Ngipin'),
+      MapEntry('masakit ang dibdib', 'Sakit ng Dibdib'),
+      MapEntry('sakit ng dibdib', 'Sakit ng Dibdib'),
+      MapEntry('hirap huminga', 'Hirap Huminga'),
+      MapEntry('masakit ang puson', 'Sakit ng Puson'),
+      MapEntry('sakit ng puson', 'Sakit ng Puson'),
+      MapEntry('puson', 'Sakit ng Puson'),
+      MapEntry('mahapdi ang ihi', 'Hapdi Umihi (UTI)'),
+      MapEntry('hapdi umihi', 'Hapdi Umihi (UTI)'),
+      MapEntry('sugat', 'Sugat'),
+      MapEntry('hiwa', 'Sugat / Hiwa'),
+      MapEntry('gasgas', 'Sugat / Gasgas'),
+      MapEntry('masakit ang paa', 'Sakit sa Paa'),
+      MapEntry('sakit sa paa', 'Sakit sa Paa'),
+      MapEntry('masakit ang leeg', 'Sakit ng Leeg'),
+      MapEntry('sakit ng leeg', 'Sakit ng Leeg'),
+      MapEntry('kagat ng aso', 'Kagat ng Aso'),
+      MapEntry('kagat ng pusa', 'Kagat ng Pusa'),
+      MapEntry('kalmot ng pusa', 'Kagat / Kalmot ng Pusa'),
+      MapEntry('pantal', 'Pantal / Allergy'),
+      MapEntry('makati ang balat', 'Pangangati ng Balat'),
+      MapEntry('makati', 'Pangangati'),
+      MapEntry('hilo', 'Pagkahilo'),
+
+      // ── ENGLISH SYMPTOMS ──
       MapEntry('nosebleed', 'Nosebleed'),
       MapEntry('nose bleed', 'Nosebleed'),
-      MapEntry('dugo sa ilong', 'Nosebleed'),
-      MapEntry('balinguyngoy', 'Nosebleed'),
       MapEntry('epistaxis', 'Nosebleed'),
       MapEntry('toothache', 'Toothache'),
       MapEntry('tooth pain', 'Toothache'),
-      MapEntry('dental', 'Toothache'),
-      MapEntry('ngipin', 'Toothache'),
-      MapEntry('ngipon', 'Toothache'),
+      MapEntry('dental pain', 'Toothache'),
       MapEntry('pimple', 'Pimples / Acne'),
       MapEntry('pimples', 'Pimples / Acne'),
       MapEntry('acne', 'Pimples / Acne'),
       MapEntry('breakout', 'Pimples / Acne'),
+      MapEntry('skin rash', 'Skin Rash'),
       MapEntry('rash', 'Skin Rash'),
-      MapEntry('pantal', 'Skin Rash'),
+      MapEntry('itching', 'Skin Itching'),
       MapEntry('itch', 'Skin Itching'),
       MapEntry('allergy', 'Allergy'),
-      MapEntry('lbm', 'Diarrhea / LBM'),
       MapEntry('diarrhea', 'Diarrhea / LBM'),
-      MapEntry('pagtatae', 'Diarrhea / LBM'),
-      MapEntry('kalibanga', 'Diarrhea / LBM'),
+      MapEntry('lbm', 'Diarrhea / LBM'),
       MapEntry('dry cough', 'Dry Cough'),
       MapEntry('productive cough', 'Productive Cough'),
       MapEntry('cough', 'Cough'),
-      MapEntry('ubo', 'Cough'),
+      MapEntry('vomiting', 'Vomiting'),
       MapEntry('vomit', 'Vomiting'),
-      MapEntry('suka', 'Vomiting'),
       MapEntry('nausea', 'Nausea'),
       MapEntry('fever', 'Fever'),
-      MapEntry('lagnat', 'Fever'),
-      MapEntry('hilanat', 'Fever'),
-      MapEntry('headache', 'Headache'),
-      MapEntry('sakit ng ulo', 'Headache'),
-      MapEntry('labad sa ulo', 'Headache'),
+      MapEntry('feverish', 'Fever'),
       MapEntry('migraine', 'Migraine'),
+      MapEntry('headache', 'Headache'),
       MapEntry('sore throat', 'Sore Throat'),
       MapEntry('throat pain', 'Sore Throat'),
-      MapEntry('sakit ng lalamunan', 'Sore Throat'),
       MapEntry('fatigue', 'Fatigue'),
-      MapEntry('pagod', 'Fatigue'),
-      MapEntry('kapoy', 'Fatigue'),
+      MapEntry('weakness', 'Weakness / Fatigue'),
       MapEntry('stomach pain', 'Stomach Pain'),
       MapEntry('stomach ache', 'Stomach Pain'),
-      MapEntry('sakit ng tiyan', 'Stomach Pain'),
       MapEntry('abdominal pain', 'Abdominal Pain'),
       MapEntry('runny nose', 'Colds / Runny Nose'),
       MapEntry('colds', 'Colds'),
-      MapEntry('sipon', 'Colds'),
+      MapEntry('cold', 'Colds'),
       MapEntry('body aches', 'Body Aches'),
       MapEntry('body pain', 'Body Aches'),
       MapEntry('dizziness', 'Dizziness'),
       MapEntry('dizzy', 'Dizziness'),
-      MapEntry('hilo', 'Dizziness'),
-      MapEntry('lipong', 'Dizziness'),
+      MapEntry('vertigo', 'Vertigo'),
+      MapEntry('lightheaded', 'Lightheadedness'),
+      MapEntry('lipong', 'Kalipong'),
       MapEntry('chest pain', 'Chest Pain'),
       MapEntry('shortness of breath', 'Shortness of Breath'),
-      MapEntry('difficulty breathing', 'Shortness of Breath'),
+      MapEntry('difficulty breathing', 'Difficulty Breathing'),
       MapEntry('acid reflux', 'Acid Reflux'),
       MapEntry('heartburn', 'Acid Reflux'),
       MapEntry('back pain', 'Back Pain'),
-      MapEntry('sakit sa likod', 'Back Pain'),
       MapEntry('ear pain', 'Ear Pain'),
       MapEntry('earache', 'Ear Pain'),
       MapEntry('eye pain', 'Eye Irritation'),
-      MapEntry('sore eyes', 'Eye Irritation'),
+      MapEntry('sore eyes', 'Sore Eyes'),
       MapEntry('dysmenorrhea', 'Menstrual Cramps'),
-      MapEntry('menstrual', 'Menstrual Cramps'),
+      MapEntry('menstrual cramps', 'Menstrual Cramps'),
+      MapEntry('period pain', 'Menstrual Cramps'),
+      MapEntry('urinary pain', 'Urinary Pain / UTI'),
+      MapEntry('burning urination', 'Urinary Pain / UTI'),
       MapEntry('uti', 'Urinary Pain / UTI'),
-      MapEntry('mahapdi ang ihi', 'Urinary Pain / UTI'),
-      MapEntry('hapdi umihi', 'Urinary Pain / UTI'),
       MapEntry('constipation', 'Constipation'),
       MapEntry('animal bite', 'Animal Bite / Scratch'),
-      MapEntry('dog bite', 'Animal Bite / Scratch'),
-      MapEntry('cat bite', 'Animal Bite / Scratch'),
-      MapEntry('kagat ng aso', 'Animal Bite / Scratch'),
-      MapEntry('kagat ng pusa', 'Animal Bite / Scratch'),
-      MapEntry('kalmot', 'Animal Bite / Scratch'),
+      MapEntry('dog bite', 'Dog Bite'),
+      MapEntry('cat bite', 'Cat Bite'),
       MapEntry('wound', 'Wound / Cut'),
-      MapEntry('sugat', 'Wound / Cut'),
-      MapEntry('scrape', 'Wound / Cut'),
+      MapEntry('cut', 'Wound / Cut'),
+      MapEntry('scrape', 'Wound / Scrape'),
       MapEntry('foot pain', 'Foot / Leg Pain'),
-      MapEntry('sore foot', 'Foot / Leg Pain'),
       MapEntry('leg pain', 'Foot / Leg Pain'),
-      MapEntry('sakit sa paa', 'Foot / Leg Pain'),
+      MapEntry('sore foot', 'Foot / Leg Pain'),
+      MapEntry('knee pain', 'Knee Pain'),
       MapEntry('neck pain', 'Neck / Shoulder Pain'),
       MapEntry('stiff neck', 'Neck / Shoulder Pain'),
       MapEntry('muscle pain', 'Muscle Pain'),
@@ -388,7 +493,28 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     if (text.isNotEmpty) {
       final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
 
-      // Multi-line clarifying question log
+      // Priority 1: Check lines.first if it represents the user's initial prompt (no question mark/colon)
+      if (lines.isNotEmpty) {
+        final firstLine = lines.first;
+        if (!firstLine.contains('?:') && !firstLine.contains('? :') && !firstLine.contains('?')) {
+          final cleanedFirst = sanitizeAnswer(firstLine).toLowerCase();
+          for (final entry in known) {
+            if (cleanedFirst.contains(entry.key)) {
+              return entry.value;
+            }
+          }
+          // If not in known dictionary but a clean, short initial symptom name was typed by the user
+          final candidate = sanitizeAnswer(firstLine);
+          if (candidate.isNotEmpty && candidate.length <= 32 && !candidate.contains(':')) {
+            final words = candidate.split(RegExp(r'\s+')).map((w) => w.isNotEmpty ? (w[0].toUpperCase() + w.substring(1)) : '').join(' ');
+            if (words.toLowerCase() != 'yes' && words.toLowerCase() != 'no' && words.toLowerCase() != 'none') {
+              return words;
+            }
+          }
+        }
+      }
+
+      // Priority 2: Multi-line clarifying question log
       if (lines.length > 1 || text.contains('?:') || text.contains('?')) {
         for (final line in lines) {
           if (line.contains(':')) {
@@ -417,7 +543,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         }
       }
 
-      // Single line / direct input
+      // Priority 3: Single line / direct input
       var cleaned = sanitizeAnswer(text);
       if (cleaned.contains(':')) {
         cleaned = sanitizeAnswer(cleaned.split(':').sublist(1).join(':'));
@@ -430,7 +556,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         }
       }
 
-      // Try extracting from AI markdown header if user input was an answer to a question
+      // Priority 4: Try extracting from AI markdown header if user input was an answer to a question
       if (aiResponse.isNotEmpty) {
         final lowerAi = aiResponse.toLowerCase().substring(0, aiResponse.length > 220 ? 220 : aiResponse.length);
         for (final entry in known) {

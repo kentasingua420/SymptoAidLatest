@@ -107,13 +107,14 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 49
-APP_LATEST_VERSION_NAME = "1.3.18"
+APP_LATEST_VERSION_CODE = 50
+APP_LATEST_VERSION_NAME = "1.3.19"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Modernized Admin Dashboard: Upgraded telemetry overview, patient directory, activity audit trail, and broadcast center.\n"
-    "• Global Announcements: Added offline library updates and general notices across admin and mobile app.\n"
-    "• Enhanced Mobile Dialog: Material 3 announcements dialog with clean card surfaces, custom category badges, and quick actions."
+    "• Offline Conversational AI: Added smart, natural conversational replies (greetings, guidance, thank you) even without internet.\n"
+    "• Collapsible Offline Banner: Added arrow toggle to easily show or hide the offline symptoms banner.\n"
+    "• Real-Time Offline Library Sync: Live updates from admin panel to offline library and seamless offline-to-online AI brain synchronization.\n"
+    "• Pediatric & Adult OTC Badges: Clear [12+ Adult] and [<12 Kids] dosage categorization for offline home remedies."
 )
 
 @app.get("/api/app-version")
@@ -3330,6 +3331,10 @@ async def delete_single_activity_log(activity_id: int, authorization: str = Head
 # --- CLINICAL SYMPTOM ONTOLOGY FOR ANALYTICS ---
 ANALYTICS_CANONICAL_SYMPTOMS = [
     {
+        "name": "Kabuhi / Gikabuhi",
+        "keywords": ["kabuhi", "gikabuhi", "ginakabuhi", "kabuhion", "pitik-pitik sa tiyan", "nalipasan og kaon", "nalipasan ng gutom"]
+    },
+    {
         "name": "Pimples / Acne",
         "keywords": ["pimple", "pimples", "acne", "bungtod", "breakout", "breakouts", "zit", "zits", "blackheads", "whiteheads"]
     },
@@ -3784,6 +3789,8 @@ async def get_history(user_id: int):
                FROM symptom_logs sl
                LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
                WHERE sl.user_id = %s AND hsl.log_id IS NULL
+                 AND sl.ai_response NOT LIKE '%Offline Assessment%'
+                 AND sl.ai_response NOT LIKE '%offline response%'
                ORDER BY sl.created_at DESC, sl.id DESC""", 
             (user_id,)
         )
@@ -4036,16 +4043,29 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_prof' in locals(): cursor_prof.close()
         if 'conn_prof' in locals(): conn_prof.close()
 
-    # 3. Fetch Last 5 Historical Logs for Behavioral Analysis
+    # 3. Fetch Last 5 Historical Logs for Behavioral Analysis (including offline checks synced to AI memory)
     history_text = "No prior history logged by this patient."
     try:
         conn_hist = get_db_connection()
         cursor_hist = conn_hist.cursor(dictionary=True)
+        _ensure_hidden_logs_table(cursor_hist)
         cursor_hist.execute(
-            "SELECT symptoms, triage_tier, created_at FROM symptom_logs WHERE user_id = %s ORDER BY created_at DESC LIMIT 15",
+            """SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.created_at,
+                      (hsl.log_id IS NOT NULL) AS is_hidden
+               FROM symptom_logs sl
+               LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
+               WHERE sl.user_id = %s
+               ORDER BY sl.created_at DESC LIMIT 15""",
             (request.user_id,)
         )
-        recent_logs = cursor_hist.fetchall() or []
+        raw_recent_logs = cursor_hist.fetchall() or []
+        recent_logs = []
+        for rlog in raw_recent_logs:
+            ai_resp_lower = str(rlog.get('ai_response') or '').lower()
+            is_offline = ('offline assessment' in ai_resp_lower) or ('offline response' in ai_resp_lower)
+            rlog['is_offline'] = is_offline
+            if not rlog.get('is_hidden') or is_offline:
+                recent_logs.append(rlog)
     except Exception as e:
         print(f"History Query Error: {e}")
         recent_logs = []
@@ -4098,7 +4118,8 @@ async def check_symptoms(request: SymptomRequest):
                 pht_ca = to_pht(log.get('created_at'))
                 date_str = pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "Recent"
                 sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
-                dep_history_lines.append(f"- Date: {date_str} | Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
+                offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
+                dep_history_lines.append(f"- Date: {date_str} | {offline_tag}Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
             history_text = f"PRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
         else:
             history_text = f"Consultation initiated by {caregiver_name} on behalf of {rel} ({dep_name}, Age: {dep_age}, Wt: {dep_weight}). This is {dep_name}'s first recorded consultation."
@@ -4112,7 +4133,8 @@ async def check_symptoms(request: SymptomRequest):
             for log in user_logs[:5]:
                 pht_ca = to_pht(log.get('created_at'))
                 date_str = pht_ca.strftime("%Y-%m-%d") if pht_ca else "Unknown Date"
-                history_lines.append(f"- Date: {date_str} | Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
+                offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
+                history_lines.append(f"- Date: {date_str} | {offline_tag}Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
             history_text = "\n".join(history_lines)
         else:
             history_text = "No prior personal history logged by this patient."
@@ -4603,6 +4625,8 @@ async def export_medical_report(user_id: int):
             FROM symptom_logs sl
             LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
             WHERE sl.user_id = %s AND hsl.log_id IS NULL
+              AND sl.ai_response NOT LIKE '%Offline Assessment%'
+              AND sl.ai_response NOT LIKE '%offline response%'
             ORDER BY sl.created_at DESC, sl.id DESC
         """, (user_id,))
         logs = cursor.fetchall()
@@ -4882,6 +4906,7 @@ async def save_offline_log(req: OfflineLogRequest):
         avoid_json = json.dumps(req.foods_to_avoid or [])
         life_json = json.dumps(req.lifestyle_changes or [])
 
+        _ensure_hidden_logs_table(cursor)
         cursor.execute(
             """INSERT INTO symptom_logs
                (user_id, symptoms, ai_response, triage_tier, severity_score, 
@@ -4890,8 +4915,14 @@ async def save_offline_log(req: OfflineLogRequest):
             (req.user_id, req.symptoms_text, req.reply_text, tier, severity,
              otc_json, eat_json, avoid_json, life_json, created_at_val)
         )
-        conn.commit()
         log_id = cursor.lastrowid
+        # Automatically hide offline logs from Medical History and Health Progress Tracker
+        # while keeping them in symptom_logs so the AI Brain remembers the offline check!
+        cursor.execute(
+            "INSERT IGNORE INTO hidden_symptom_logs (user_id, log_id) VALUES (%s, %s)",
+            (req.user_id, log_id)
+        )
+        conn.commit()
         cursor.close()
         conn.close()
         return {"status": "ok", "log_id": log_id}

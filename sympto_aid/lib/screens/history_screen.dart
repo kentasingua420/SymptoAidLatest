@@ -125,7 +125,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _confirmDeleteLog(Map<String, dynamic> log, int index) async {
-    final symptom = log['symptoms']?.toString() ?? 'consultation';
+    var symptom = log['symptoms']?.toString() ?? 'consultation';
+    if (symptom.contains('\n')) {
+      symptom = symptom.split('\n').first.trim();
+    }
     final logId = log['id'];
     if (logId == null) return;
 

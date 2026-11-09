@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,6 +79,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String _aiMode = 'fast'; // 'fast' = Fast Mode (2-4s), 'deep' = Deep Clinical Mode (thorough reasoning)
 
   bool _isOffline = false;
+  Timer? _offlineLibrarySyncTimer;
   Map<String, dynamic>? _activeDependent;
   Map<String, dynamic>? _rememberedDependent;
 
@@ -87,6 +89,7 @@ class _ChatScreenState extends State<ChatScreen> {
   int _usagePercentage = 100;
   bool _isUsageBannerCollapsed = true;
   bool _isDependentBannerCollapsed = false;
+  bool _isOfflineBannerCollapsed = false;
 
   @override
   void initState() {
@@ -144,6 +147,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _offlineLibrarySyncTimer?.cancel();
     if (_isListening) {
       _speech.stop();
     }
@@ -405,10 +409,16 @@ class _ChatScreenState extends State<ChatScreen> {
     final online = await OfflineSymptomService.isOnline();
     if (mounted) setState(() => _isOffline = !online);
 
-    // Silently fetch any newly published offline symptoms when online
-    if (online) {
-      OfflineSymptomService.syncLibrary(backendUrl);
-    }
+    // Fetch any newly published or updated offline symptoms from the server
+    OfflineSymptomService.syncLibrary(backendUrl);
+
+    // Periodically sync offline library while online so Admin edits reflect immediately
+    _offlineLibrarySyncTimer?.cancel();
+    _offlineLibrarySyncTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && !_isOffline) {
+        OfflineSymptomService.syncLibrary(backendUrl);
+      }
+    });
 
     // Listen for connectivity changes
     OfflineSymptomService.onConnectivityChanged.listen((results) async {
@@ -418,7 +428,12 @@ class _ChatScreenState extends State<ChatScreen> {
           r == ConnectivityResult.ethernet);
       if (mounted) {
         final wasOffline = _isOffline;
-        setState(() => _isOffline = !nowOnline);
+        setState(() {
+          _isOffline = !nowOnline;
+          if (!wasOffline && !nowOnline) {
+            _isOfflineBannerCollapsed = false;
+          }
+        });
         // When coming back online, sync the offline queue & refresh offline library
         if (wasOffline && nowOnline) {
           _syncOfflineQueue();
@@ -459,8 +474,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         AppToast.showSuccess(
           context,
-          title: 'Consultations Synced',
-          message: '$synced offline chat(s) synced to your history!',
+          title: 'Synced to AI Memory',
+          message: '$synced offline check(s) synced to AI memory!',
         );
       }
     }
@@ -861,6 +876,7 @@ class _ChatScreenState extends State<ChatScreen> {
         } catch (_) {}
       }
 
+      await OfflineSymptomService.loadCachedLibrary();
       final localResponse = OfflineSymptomService.matchSymptom(
             text,
             userAge: offlineUserAge,
@@ -899,29 +915,31 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       _saveMessages();
 
-      // Queue for sync when internet returns
-      String offlineSymptomsText = text;
-      if (_selectedChatTab == 1 && _activeDependent != null && !text.startsWith('[')) {
-        final rel = (_activeDependent!['relationship'] ?? 'Dependent').toString().trim();
-        final depName = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
-            ? _activeDependent!['name'].toString().trim()
-            : 'My $rel';
-        final depAge = '${_activeDependent!['age'] ?? ''} years'.trim();
-        final depWt = '${_activeDependent!['weight'] ?? ''} ${_activeDependent!['weight_unit'] ?? 'kg'}'.trim();
-        offlineSymptomsText = '[$rel: $depName, $depAge, $depWt] $text';
+      // Queue for sync when internet returns (only for actual medical symptom checks, not social chat)
+      if (localResponse['isSocial'] != true && aiOfflineMsg.triageTier != 'UNKNOWN') {
+        String offlineSymptomsText = text;
+        if (_selectedChatTab == 1 && _activeDependent != null && !text.startsWith('[')) {
+          final rel = (_activeDependent!['relationship'] ?? 'Dependent').toString().trim();
+          final depName = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
+              ? _activeDependent!['name'].toString().trim()
+              : 'My $rel';
+          final depAge = '${_activeDependent!['age'] ?? ''} years'.trim();
+          final depWt = '${_activeDependent!['weight'] ?? ''} ${_activeDependent!['weight_unit'] ?? 'kg'}'.trim();
+          offlineSymptomsText = '[$rel: $depName, $depAge, $depWt] $text';
+        }
+        await OfflineSymptomService.enqueue(
+          userId: userId,
+          symptomsText: offlineSymptomsText,
+          replyText: aiOfflineMsg.text,
+          timestamp: aiOfflineMsg.timestamp,
+          triageTier: aiOfflineMsg.triageTier,
+          severityScore: aiOfflineMsg.severityScore,
+          otcMeds: aiOfflineMsg.otcMeds,
+          foodsToEat: aiOfflineMsg.foodsToEat,
+          foodsToAvoid: aiOfflineMsg.foodsToAvoid,
+          lifestyleChanges: aiOfflineMsg.lifestyleChanges,
+        );
       }
-      await OfflineSymptomService.enqueue(
-        userId: userId,
-        symptomsText: offlineSymptomsText,
-        replyText: aiOfflineMsg.text,
-        timestamp: aiOfflineMsg.timestamp,
-        triageTier: aiOfflineMsg.triageTier,
-        severityScore: aiOfflineMsg.severityScore,
-        otcMeds: aiOfflineMsg.otcMeds,
-        foodsToEat: aiOfflineMsg.foodsToEat,
-        foodsToAvoid: aiOfflineMsg.foodsToAvoid,
-        lifestyleChanges: aiOfflineMsg.lifestyleChanges,
-      );
       return;
     }
     // ── END OFFLINE INTERCEPT ────────────────────────────────────────────────
@@ -1462,22 +1480,40 @@ class _ChatScreenState extends State<ChatScreen> {
           if (_selectedChatTab == 1 && _activeDependent != null)
             _buildActiveDependentBanner(),
           // ── Offline Banner ────────────────────────────────────────────────
-          if (_isOffline)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          if (_isOffline && !_isOfflineBannerCollapsed)
+            Material(
               color: const Color(0xFFFFF3CD),
-              child: Row(
-                children: [
-                  const Icon(Icons.wifi_off_rounded, color: Color(0xFF856404), size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'You\'re offline. ${OfflineSymptomService.availableSymptomCount} symptom(s) available: ${OfflineSymptomService.availableSymptomNames.join(", ")}.',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF856404), fontWeight: FontWeight.w600),
-                    ),
+              child: InkWell(
+                onTap: () => setState(() => _isOfflineBannerCollapsed = true),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.wifi_off_rounded, color: Color(0xFF856404), size: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'You\'re offline. ${OfflineSymptomService.availableSymptomCount} symptom(s) available: ${OfflineSymptomService.availableSymptomNames.join(", ")}.',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF856404), fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDE68A),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Icon(
+                          Icons.keyboard_arrow_up_rounded,
+                          color: Color(0xFF856404),
+                          size: 18,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           // ─────────────────────────────────────────────────────────────────
@@ -1871,27 +1907,39 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF3C7),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFDE68A)),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.wifi_off_rounded, size: 12, color: Color(0xFF92400E)),
-                SizedBox(width: 4),
-                Text(
-                  'Offline Mode',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF92400E),
+          InkWell(
+            onTap: () => setState(() => _isOfflineBannerCollapsed = !_isOfflineBannerCollapsed),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.wifi_off_rounded, size: 12, color: Color(0xFF92400E)),
+                  const SizedBox(width: 4),
+                  const Text(
+                    'Offline Mode',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF92400E),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 3),
+                  Icon(
+                    _isOfflineBannerCollapsed
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.keyboard_arrow_up_rounded,
+                    size: 14,
+                    color: const Color(0xFF92400E),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -3738,6 +3786,89 @@ class _ChatScreenState extends State<ChatScreen> {
                           height: 1.35,
                         ),
                       ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            String? ageBadgeLabel;
+            Color? badgeBg;
+            Color? badgeFg;
+            String displayItem = trimmed;
+
+            if (displayItem.startsWith('[12+ Adult]')) {
+              ageBadgeLabel = '12+ Adult';
+              badgeBg = const Color(0xFFDBEAFE);
+              badgeFg = const Color(0xFF1D4ED8);
+              displayItem = displayItem.substring('[12+ Adult]'.length).trim();
+            } else if (displayItem.startsWith('[<12 Kids]')) {
+              ageBadgeLabel = '<12 Kids';
+              badgeBg = const Color(0xFFD1FAE5);
+              badgeFg = const Color(0xFF047857);
+              displayItem = displayItem.substring('[<12 Kids]'.length).trim();
+            }
+
+            if (ageBadgeLabel != null) {
+              final hasDash = displayItem.contains(' — ');
+              final parts = hasDash ? displayItem.split(' — ') : [displayItem];
+              return Padding(
+                padding: const EdgeInsets.only(left: 26, top: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      margin: const EdgeInsets.only(top: 1, right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        ageBadgeLabel,
+                        style: TextStyle(
+                          color: badgeFg,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: hasDash
+                          ? RichText(
+                              text: TextSpan(
+                                style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.35),
+                                children: [
+                                  TextSpan(
+                                    text: parts[0],
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0A2540),
+                                    ),
+                                  ),
+                                  const TextSpan(
+                                    text: ' — ',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: parts.sublist(1).join(' — '),
+                                    style: TextStyle(color: Colors.grey.shade800),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Text(
+                              displayItem,
+                              style: const TextStyle(
+                                color: Color(0xFF0A2540),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
+                              ),
+                            ),
                     ),
                   ],
                 ),

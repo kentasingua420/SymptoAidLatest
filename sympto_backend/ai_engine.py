@@ -274,6 +274,7 @@ BISAYA_WORDS = {
     'sad', 'bitaw', 'lagi', 'intawon', 'hilanat', 'gihilantan', 'hilantan', 'giubo',
     'kahuot', 'hangak', 'kasukaon', 'kalibanga', 'panuhot', 'tul-an', 'liog', 'bukobuko',
     'tiil', 'hawak', 'labad', 'pamati', 'gibati', 'karon', 'kagahapon', 'gahapon',
+    'kabuhi', 'gikabuhi', 'kabuhion', 'ginakabuhi',
     'ugma', 'motumar', 'tambal', 'tambalan', 'mainom', 'paimna', 'nagsugod', 'sugod',
     'tungod', 'apan', 'lami', 'hilabihan', 'daghang', 'panahon', 'buhat', 'kulang',
     'gaw', 'unya', 'ug', 'og'
@@ -350,7 +351,8 @@ def check_social_greeting_or_gratitude(
     recent_symptom: str = "",
     is_dependent: bool = False,
     dependent_name: str = "",
-    dependent_rel: str = ""
+    dependent_rel: str = "",
+    recent_is_offline: bool = False
 ) -> tuple[bool, str, str]:
     """
     Returns (is_social, category, response_text).
@@ -379,7 +381,8 @@ def check_social_greeting_or_gratitude(
         "nangangati", "pamamaga", "namamaga", "pantal", "singaw", "hingal", "hapo",
         # Bisaya
         "sakit", "labad", "hilanat", "hilantan", "giubo", "sip-on", "kalipong", "lipong",
-        "kasukaon", "kalibanga", "tiil", "liog", "bukobuko", "hawak", "panuhot", "hangak"
+        "kasukaon", "kalibanga", "tiil", "liog", "bukobuko", "hawak", "panuhot", "hangak",
+        "kabuhi", "gikabuhi", "kabuhion", "ginakabuhi", "pitik-pitik", "nalipasan"
     ]
     for sym in symptom_triggers:
         if re.search(r'\b' + re.escape(sym) + r'\b', t):
@@ -399,11 +402,18 @@ def check_social_greeting_or_gratitude(
     if clean in greetings or t in greetings or (len(words) <= 3 and any(w in ["hello", "hi", "hey", "kamusta", "kumusta"] for w in words)):
         if is_dependent and dependent_name:
             if recent_symptom:
-                reply = (
-                    f"Hello! Kamusta na po ang lagay ni {dependent_name}? "
-                    f"Napansin ko ang inyong huling konsultasyon tungkol sa kanyang **{recent_symptom}** — kamusta na po ang kanyang pakiramdam ngayon? "
-                    f"Bumaba na ba ang kanyang lagnat o karamdaman, o may bago po ba kayong napapansing sintomas sa kanya?"
-                )
+                if recent_is_offline:
+                    reply = (
+                        f"Hello! Kamusta na po ang lagay ni {dependent_name}? "
+                        f"Napansin ko na habang offline kayo kanina, nag-check kayo para sa kanyang **{recent_symptom}** — kamusta na po ang kanyang pakiramdam ngayon? "
+                        f"Gusto po ba ninyo ng buong online AI assessment para dito, o may bago po ba kayong napapansing sintomas sa kanya?"
+                    )
+                else:
+                    reply = (
+                        f"Hello! Kamusta na po ang lagay ni {dependent_name}? "
+                        f"Napansin ko ang inyong huling konsultasyon tungkol sa kanyang **{recent_symptom}** — kamusta na po ang kanyang pakiramdam ngayon? "
+                        f"Bumaba na ba ang kanyang lagnat o karamdaman, o may bago po ba kayong napapansing sintomas sa kanya?"
+                    )
             else:
                 reply = (
                     f"Hello! Kumusta na po ang lagay ni {dependent_name}? "
@@ -415,11 +425,18 @@ def check_social_greeting_or_gratitude(
         clean_name = sanitize_display_name(user_name)
         name_str = f", {clean_name}" if clean_name else ""
         if recent_symptom:
-            reply = (
-                f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
-                f"I noticed your recent check-in regarding **{recent_symptom}** — are you feeling any better now? "
-                "How is it feeling, or are there any other health concerns you'd like to share today?"
-            )
+            if recent_is_offline:
+                reply = (
+                    f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
+                    f"I noticed that while you were offline earlier, you checked for **{recent_symptom}** — how are you feeling now? "
+                    "Would you like a full online AI assessment for it, or are there any other symptoms you'd like to share today?"
+                )
+            else:
+                reply = (
+                    f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
+                    f"I noticed your recent check-in regarding **{recent_symptom}** — are you feeling any better now? "
+                    "How is it feeling, or are there any other health concerns you'd like to share today?"
+                )
         else:
             reply = (
                 f"Hello{name_str}! I'm SymptoAid, your personal health assistant. "
@@ -488,6 +505,7 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
     is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
     is_animal_bite = bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|rabies|kagat|hayop)\b', t))
     is_wound = bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|pako|rusty|turok)\b', t))
+    is_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
 
     # 0a. Animal bites or scratches
     if is_animal_bite:
@@ -573,6 +591,51 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             {
                 "id": 4,
                 "question_text": "How severe is your pain from 1-10?",
+                "type": "slider",
+                "min": 1,
+                "max": 10
+            }
+        ]
+
+    # 0c. Kabuhi / Epigastric Flutter / Fasting Gastritis vs Acid Reflux
+    elif is_kabuhi:
+        return [
+            {
+                "id": 1,
+                "question_text": "What do you think triggered this kabuhi feeling?",
+                "type": "multiple_choice",
+                "options": [
+                    "Skipped meal / empty stomach (nalipasan og kaon)",
+                    "Drank too much coffee or caffeine on an empty stomach",
+                    "Ate a heavy, oily, or spicy meal recently",
+                    "Sudden nervousness, stress, or panic (kaba-kaba)"
+                ]
+            },
+            {
+                "id": 2,
+                "question_text": "What specific sensations are you experiencing in your stomach or body?",
+                "type": "multiple_choice",
+                "options": [
+                    "Pulsating or fluttering in upper stomach ('pitik-pitik')",
+                    "Cold sweats, trembling hands/knees, or feeling faint (luya / panugnaw)",
+                    "Burning stomach acid rising to chest (heartburn)",
+                    "Gas bloating / stomach churning"
+                ]
+            },
+            {
+                "id": 3,
+                "question_text": "Have you eaten or drank anything to relieve it today?",
+                "type": "multiple_choice",
+                "options": [
+                    "Haven't eaten anything yet / empty stomach",
+                    "Ate a light snack, biscuit, or warm soup",
+                    "Drank warm water or sweet drink",
+                    "Only coffee, energy drink, or soda"
+                ]
+            },
+            {
+                "id": 4,
+                "question_text": "Rate your overall discomfort, flutter, or weakness from 1 to 10",
                 "type": "slider",
                 "min": 1,
                 "max": 10
@@ -1285,6 +1348,24 @@ def _enforce_accurate_clinical_triage(
         if isinstance(data.get("behavioral_insight"), str) and "recurring" in data["behavioral_insight"].lower():
             data["behavioral_insight"] = "Acute symptom onset reported; no chronic recurring pattern."
 
+    # 2b. Kabuhi / Epigastric Flutter: Clean up inappropriate "don't lie down after eating" if patient has empty stomach / coffee
+    is_kabuhi_context = any(k in ctx_lower for k in ["kabuhi", "gikabuhi", "kabuhion", "ginakabuhi", "pitik-pitik", "nalipasan"])
+    if is_kabuhi_context and isinstance(data.get("reply"), str):
+        rep = data["reply"]
+        inappropriate_postmeal_phrases = [
+            r'likayi\s+(?:sa\s+)?ang\s+paghigda\s+(?:dayon\s+)?pagkahuman\s+og\s+kaon',
+            r'likayi\s+ang\s+paghigda\s+human\s+og\s+kaon',
+            r'iwasan\s+(?:ang\s+)?paghiga\s+(?:agad\s+)?pagkatapos\s+kumain',
+            r'avoid\s+lying\s+down\s+(?:right\s+)?after\s+eating',
+            r'do\s+not\s+lie\s+down\s+(?:right\s+)?after\s+eating',
+        ]
+        has_postmeal_advice = any(re.search(pat, rep, flags=re.IGNORECASE) for pat in inappropriate_postmeal_phrases)
+        is_fasting_or_coffee = any(w in ctx_lower for w in ["kape", "coffee", "nalipasan", "wala", "gutom", "empty", "shaking", "kurog", "panugnaw", "sweat", "pitik", "fasting", "snack"]) or not any(w in ctx_lower for w in ["busog", "overeat", "heavy meal", "full stomach"])
+        if has_postmeal_advice and is_fasting_or_coffee:
+            for pat in inappropriate_postmeal_phrases:
+                rep = re.sub(pat, "likayi ang pag-inom og kape nga walay sulod ang tiyan ug kaon og ginagmay o biskwit aron maulian ang imong lawas", rep, flags=re.IGNORECASE)
+            data["reply"] = rep
+
     # 3. Check for pediatric < 3 months infant fever red flag
     p = profile or {}
     age_str = str(p.get("age", "")).lower()
@@ -1512,6 +1593,7 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
     has_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|uti|hapdi umihi)\b', t))
     has_menstrual = bool(re.search(r'\b(period|regla|mens|dysmenorrhea|cramp|cramps|puson)\b', t))
     has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
+    has_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
 
     if not recs.get("otc_medications"):
         if is_pediatric:
@@ -1535,6 +1617,11 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 recs["otc_medications"] = [
                     "Sterile Saline Nasal Drops/Spray (Sterimar Baby / Muconase) to safely soften and loosen nasal mucus.",
                     "Infant nasal aspirator bulb to gently clear congestion before feeding and sleep."
+                ]
+            elif has_kabuhi:
+                recs["otc_medications"] = [
+                    "Oral Rehydration Salts (Hydrite / Pedialyte 45) to restore fluids and electrolytes if child is experiencing cold sweats or weakness.",
+                    "Give small sips of warm water and a light biscuit or banana; consult pediatrician if child remains weak or pale."
                 ]
             elif has_stomach:
                 recs["otc_medications"] = [
@@ -1590,6 +1677,12 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
             recs["otc_medications"] = [
                 "Phenylephrine + Chlorphenamine + Paracetamol (Neozep Forte / Bioflu) for colds and nasal congestion",
                 "Cetirizine (Alnix / Virlix) 10mg once daily for allergic rhinitis"
+            ]
+        elif has_kabuhi:
+            recs["otc_medications"] = [
+                "Aluminum Hydroxide + Magnesium Hydroxide + Simethicone (Kremil-S) — Chew 1 tablet to neutralize excess stomach acid caused by fasting or coffee",
+                "Sodium Alginate + Sodium Bicarbonate (Gaviscon) — Fast-acting soothing liquid or chewable tablet to protect the stomach lining",
+                "Oral Rehydration Salts (Hydrite) — To quickly restore electrolyte balance if experiencing cold sweats (panugnaw), trembling, or weakness"
             ]
         elif has_stomach:
             recs["otc_medications"] = [
@@ -1647,6 +1740,12 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Light, easy-to-digest meals (oatmeal, bananas, whole-grain crackers)",
                 "Warm soothing ginger tea (salabat) or clear broth"
             ]
+        elif has_kabuhi:
+            recs["foods_to_eat"] = [
+                "Light carbohydrate snack (SkyFlakes, crackers, bread, or a ripe banana) to quickly restore blood sugar",
+                "Warm lugaw (congee) or clear chicken broth to gently nourish an empty stomach",
+                "Warm water or warm ginger tea (salabat) to ease stomach spasms and fluttering"
+            ]
         elif has_stomach:
             recs["foods_to_eat"] = [
                 "BRAT diet: Bananas, Rice porridge (lugaw), Applesauce, Toast",
@@ -1686,6 +1785,13 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Excessive caffeine, coffee, and commercial energy drinks",
                 "Alcoholic beverages and fermented drinks",
                 "Salty, heavily processed foods and artificial sweeteners"
+            ]
+        elif has_kabuhi:
+            recs["foods_to_avoid"] = [
+                "Coffee, 3-in-1 coffee, energy drinks, and strong caffeine (especially on an empty stomach!)",
+                "Carbonated sodas, sour vinegar dishes, and citrus juices",
+                "Spicy or greasy foods that irritate an empty stomach lining",
+                "Skipping meals or prolonging hunger ('pagpalipas sa gutom')"
             ]
         elif has_stomach:
             recs["foods_to_avoid"] = [
@@ -1745,6 +1851,13 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Ensure your environment has good airflow and avoid hot, stuffy places",
                 "Seek emergency medical evaluation if dizziness is accompanied by chest pain, limb numbness, or slurred speech"
             ]
+        elif has_kabuhi:
+            recs["lifestyle_changes"] = [
+                "Eat small, frequent meals on regular hours — never let your stomach stay completely empty",
+                "Never drink coffee or caffeine without eating breakfast or a snack first",
+                "Rest in a comfortable, relaxed sitting position and take slow, deep breaths to calm abdominal fluttering and palpitations",
+                "Consult a physician at a clinic or RHU if fluttering is accompanied by severe chest pressure, black tarry stools, or persistent vomiting"
+            ]
         else:
             recs["lifestyle_changes"] = [
                 "Get at least 7-8 hours of restful, uninterrupted sleep",
@@ -1770,7 +1883,11 @@ async def call_gemini_analysis(
     is_dep = bool(p.get('is_dependent'))
     dep_rel = p.get('relationship', 'Dependent')
     recent_sym_found = ""
+    recent_is_offline = False
     if history_text:
+        first_hist_line = history_text.split('\n')[0]
+        if "[Checked while Offline]" in first_hist_line or ("PRIOR CONSULTATION" in first_hist_line and len(history_text.split('\n')) > 1 and "[Checked while Offline]" in history_text.split('\n')[1]):
+            recent_is_offline = True
         m = re.search(r'Symptom:\s*([^|\n]+)', history_text)
         if m:
             recent_sym_found = m.group(1).strip()
@@ -1788,7 +1905,8 @@ async def call_gemini_analysis(
         recent_symptom=recent_sym_found,
         is_dependent=is_dep,
         dependent_name=prof_name if is_dep else "",
-        dependent_rel=dep_rel if is_dep else ""
+        dependent_rel=dep_rel if is_dep else "",
+        recent_is_offline=recent_is_offline
     )
 
     # ML Prediction (combine recent chat session context with current message so Turn 2 answers retain Turn 1 symptom context)
@@ -1825,6 +1943,23 @@ async def call_gemini_analysis(
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
       - Freely and naturally use familiar clinical loanwords that all Bisaya speakers use: "hilanat / fever", "ubo", "sipon", "reseta", "doktor", "clinic / RHU", "dehydrated", "bimpo / ice pack", "dose", "checkup", "konsulta".
+
+    * SPECIAL CLINICAL HANDLING FOR "KABUHI" / "GIKABUHI" (CRITICAL PHILIPPINE / VISAYAN SYNDROME):
+      - In Visayan (Cebuano/Boholano/Ilonggo/Mindanao) and Filipino culture, "KABUHI" refers to TWO VERY DIFFERENT CLINICAL CONDITIONS. You MUST determine which one the patient is suffering from:
+        1. CLASSIC "KABUHI" (Fasting / Skipped Meals / Coffee Jitters / Hypoglycemia / Epigastric Flutter):
+           - PRIMARY TRIGGERS: Skipping meals ("nalipasan og kaon / nalipasan ng gutom"), drinking TOO MUCH COFFEE / CAFFEINE (especially 3-in-1 coffee or black coffee on an empty stomach), physical exhaustion, or sudden stress/anxiety ("kaba-kaba").
+           - SYMPTOMS: A fluttering or pulsating sensation in the upper stomach / solar plexus ("nagpitik-pitik o nagkurog ang ulu-ulo sa tiyan"), cold sweats ("panugnaw / paningot og bugnaw"), shaking hands or knees, dizziness, sudden weakness ("luya / kalipong"), and hunger spasms.
+           - CRITICAL RULE (WHAT NEVER TO SAY): NEVER tell a patient with classic kabuhi "likayi ang paghigda human og kaon" (avoid lying down after eating) or assume they overate! They usually have NOT eaten! Telling them not to lie down after eating is clinically absurd when they skipped a meal or drank coffee on an empty stomach.
+           - CLINICAL ADVICE & TREATMENT:
+             * Advise them to immediately eat a light, easy-to-digest carbohydrate snack (e.g. crackers, biscuit, warm lugaw/soup, or ripe banana) or sip warm water with a small amount of sugar to raise blood sugar.
+             * Drink warm water or warm ginger tea (salabat) to soothe stomach spasms.
+             * If stomach acid is burning from coffee or fasting, suggest a chewable antacid like Kremil-S or Gaviscon to neutralize acid.
+             * Instruct them to strictly avoid coffee, caffeine, energy drinks, and soda on an empty stomach.
+             * Advise resting in a comfortable sitting or semi-reclined position with deep, calm breaths.
+        2. POST-MEAL DYSPEPSIA / ACID REFLUX:
+           - PRIMARY TRIGGERS: Eating a very heavy, oily, or spicy meal, or lying down flat immediately after a full meal.
+           - SYMPTOMS: Sour burping / regurgitation, burning sensation behind the breastbone (heartburn), post-meal bloating.
+           - In this case only, advising not to lie down within 2-3 hours after eating is appropriate.
         """
 
     prof_gender = p.get('gender', 'Not specified')
@@ -1894,6 +2029,12 @@ async def call_gemini_analysis(
              4) High fever with dengue bleeding signs (bleeding gums, rashes), convulsions, or infant < 3 months old with fever.
              5) Uncontrollable vomiting unable to keep fluids down with severe dehydration, or vomiting blood / black stools.
              6) Deep gaping cut with unstoppable bleeding, stray/wild animal bleeding attack, or severe facial swelling with fever/trismus.
+         * "KABUHI" / "GIKABUHI" CLINICAL EVALUATION:
+           - If user answers indicate skipped meals, empty stomach ("nalipasan og kaon"), too much coffee / energy drinks, trembling, or cold sweat:
+             -> Primary impression: Acute fasting gastritis / reactive hypoglycemia / caffeine-induced palpitations & stomach flutter (Classic Kabuhi).
+             -> Triage: Typically GREEN (if mild/moderate 1-4) or YELLOW (if uncomfortable 5-7, nausea, weakness).
+             -> In "reply": Empathize with their weakness/flutter, instruct them to eat a light snack/biscuit or warm soup and drink warm water immediately, and advise them to avoid coffee on an empty stomach.
+             -> ABSOLUTE PROHIBITION: NEVER advise "likayi ang paghigda dayon pagkahuman og kaon" or "avoid lying down after eating" for fasting/caffeine kabuhi!
        - You MUST immediately deliver the complete, definitive medical recommendations:
          a) Direct clinical impression/explanation and reassurance in "reply".
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED") strictly following the clinical rules above.
@@ -1912,6 +2053,11 @@ async def call_gemini_analysis(
        - You MUST ask 3 to 4 focused clarifying questions tailored specifically to the physiological trigger, clinical signs, and accompanying symptoms of whatever symptom they reported:
          * Fever / Chills: Always ask: (1) measured body temperature (or estimated warmth range), (2) other accompanying symptoms (e.g. chills, body ache, cough, rash, eye pain), (3) duration and mosquito/floodwater exposure (Dengue / Leptospirosis), and (4) fever discomfort slider (1-10).
          * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask: (1) what food or drinks consumed recently (e.g. street food, seafood, dairy, leftovers), (2) accompanying symptoms (stomach cramps, vomiting, fever), (3) hydration/ability to keep liquids down, and (4) pain/discomfort slider (1-10).
+         * "Kabuhi" / "Gikabuhi" / Epigastric Flutter / Stomach Pulsing: Always ask these 4 specific questions to distinguish the trigger:
+           1. Trigger: Ask if they skipped a meal / empty stomach ("nalipasan og kaon"), drank coffee or energy drinks on an empty stomach, or experienced sudden panic/stress ("kaba-kaba"), vs eating a heavy meal.
+           2. Sensations: Ask if they feel fluttering/pulsating in the upper stomach ("pitik-pitik sa tiyan"), cold sweats ("panugnaw"), trembling hands/knees, or dizziness ("luya/lipong").
+           3. Food/Fluid intake: Ask when they last ate or if they've eaten anything today.
+           4. Discomfort slider (1-10).
          * Headache / Migraine: Ask: (1) possible triggers (lack of sleep, eye strain/screens, dehydration, skipped meals), (2) accompanying symptoms (nausea, sensitivity to light/sound, stiff neck), (3) duration/type of pain, and (4) pain slider (1-10).
          * Cough / Colds: Ask: (1) dry vs phlegm (color), (2) accompanying symptoms (fever, sore throat, difficulty breathing), (3) exposure to dust, smoke, or rain, and (4) severity slider (1-10).
          * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.
@@ -1974,11 +2120,11 @@ async def call_gemini_analysis(
        - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
        - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
        - Focus strictly on the primary symptom, immediate reassurance, and clear next steps.
-    3. GREETINGS & RETURNING CARE CONTINUITY:
+    3. GREETINGS & RETURNING CARE CONTINUITY (INCLUDING OFFLINE SYNC MEMORY):
        - If the user sends a greeting like "hello", "hi", "kamusta", etc.:
          * If this is an active Dependent Consultation for {p.get('relationship', 'Dependent')} ({prof_name}):
            Acknowledge the caregiver and explicitly ask how {prof_name} is currently doing (referencing any prior symptoms in their history, e.g. "Kumusta na po ang lagay ni {prof_name}? Bumaba na ba ang kanyang lagnat?").
-         * If personal profile: acknowledge the user by name and check in on their prior condition.
+         * If personal profile: acknowledge the user by name and check in on their prior condition. If the most recent log in PATIENT RECENT HISTORY LOGS is marked `[Checked while Offline]`, explicitly mention that you noticed they checked that symptom while offline earlier (e.g., "I noticed that while you were offline earlier, you checked for [symptom] — how are you feeling now?").
        - STRICT CONTINUOUS DEPENDENT LOCK: As long as this Dependent profile is active (the user has not pressed the '✕' chip button or 'Switch to Me'), the AI MUST ALWAYS treat the entire consultation as strictly for {prof_name}. All questions, symptom evaluations, medication recommendations, and home remedies must be tailored for {prof_name}, NOT the adult caregiver.
     4. If the patient reports NEW symptoms, analyze them while referencing patterns from history logs and their active pill tracker.
     {conversational_diagnosis_rule}
@@ -2345,6 +2491,23 @@ async def stream_gemini_analysis(
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
       - Freely and naturally use familiar clinical loanwords that all Bisaya speakers use: "hilanat / fever", "ubo", "sipon", "reseta", "doktor", "clinic / RHU", "dehydrated", "bimpo / ice pack", "dose", "checkup", "konsulta".
+
+    * SPECIAL CLINICAL HANDLING FOR "KABUHI" / "GIKABUHI" (CRITICAL PHILIPPINE / VISAYAN SYNDROME):
+      - In Visayan (Cebuano/Boholano/Ilonggo/Mindanao) and Filipino culture, "KABUHI" refers to TWO VERY DIFFERENT CLINICAL CONDITIONS. You MUST determine which one the patient is suffering from:
+        1. CLASSIC "KABUHI" (Fasting / Skipped Meals / Coffee Jitters / Hypoglycemia / Epigastric Flutter):
+           - PRIMARY TRIGGERS: Skipping meals ("nalipasan og kaon / nalipasan ng gutom"), drinking TOO MUCH COFFEE / CAFFEINE (especially 3-in-1 coffee or black coffee on an empty stomach), physical exhaustion, or sudden stress/anxiety ("kaba-kaba").
+           - SYMPTOMS: A fluttering or pulsating sensation in the upper stomach / solar plexus ("nagpitik-pitik o nagkurog ang ulu-ulo sa tiyan"), cold sweats ("panugnaw / paningot og bugnaw"), shaking hands or knees, dizziness, sudden weakness ("luya / kalipong"), and hunger spasms.
+           - CRITICAL RULE (WHAT NEVER TO SAY): NEVER tell a patient with classic kabuhi "likayi ang paghigda human og kaon" (avoid lying down after eating) or assume they overate! They usually have NOT eaten! Telling them not to lie down after eating is clinically absurd when they skipped a meal or drank coffee on an empty stomach.
+           - CLINICAL ADVICE & TREATMENT:
+             * Advise them to immediately eat a light, easy-to-digest carbohydrate snack (e.g. crackers, biscuit, warm lugaw/soup, or ripe banana) or sip warm water with a small amount of sugar to raise blood sugar.
+             * Drink warm water or warm ginger tea (salabat) to soothe stomach spasms.
+             * If stomach acid is burning from coffee or fasting, suggest a chewable antacid like Kremil-S or Gaviscon to neutralize acid.
+             * Instruct them to strictly avoid coffee, caffeine, energy drinks, and soda on an empty stomach.
+             * Advise resting in a comfortable sitting or semi-reclined position with deep, calm breaths.
+        2. POST-MEAL DYSPEPSIA / ACID REFLUX:
+           - PRIMARY TRIGGERS: Eating a very heavy, oily, or spicy meal, or lying down flat immediately after a full meal.
+           - SYMPTOMS: Sour burping / regurgitation, burning sensation behind the breastbone (heartburn), post-meal bloating.
+           - In this case only, advising not to lie down within 2-3 hours after eating is appropriate.
         """
 
     prof_gender = p.get('gender', 'Not specified')
@@ -2396,7 +2559,7 @@ async def stream_gemini_analysis(
        - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
        - BREVITY: Keep "reply" concise (2 to 3 sentences maximum): state your primary clinical impression and reassuring direct instructions. Do NOT write long paragraphs or list medications in "reply" because medications and diet are displayed in the recommendation cards below.
        - You MUST immediately deliver the complete, definitive medical recommendations:
-         a) Direct clinical impression/explanation and reassurance in "reply".
+         a) Direct clinical impression/explanation and reassurance in "reply". (NOTE: For "Kabuhi" / "Gikabuhi" caused by skipped meals or coffee on empty stomach, advise immediate light food/biscuit/warm soup and NEVER say "avoid lying down after eating"!).
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
          c) In "recommendations", you MUST populate ALL 4 fields with concrete, practical guidance:
             * "otc_medications": List specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
@@ -2412,6 +2575,11 @@ async def stream_gemini_analysis(
        - You MUST ask 3 to 4 focused clarifying questions tailored specifically to the physiological trigger, clinical signs, and accompanying symptoms of whatever symptom they reported:
          * Fever / Chills: Always ask: (1) measured body temperature (or estimated warmth range), (2) other accompanying symptoms (e.g. chills, body ache, cough, rash, eye pain), (3) duration and mosquito/floodwater exposure (Dengue / Leptospirosis), and (4) fever discomfort slider (1-10).
          * Digestive / Vomit / LBM / Diarrhea / Tiyan: Ask: (1) what food or drinks consumed recently (e.g. street food, seafood, dairy, leftovers), (2) accompanying symptoms (stomach cramps, vomiting, fever), (3) hydration/ability to keep liquids down, and (4) pain/discomfort slider (1-10).
+         * "Kabuhi" / "Gikabuhi" / Epigastric Flutter / Stomach Pulsing: Always ask these 4 specific questions to distinguish the trigger:
+           1. Trigger: Ask if they skipped a meal / empty stomach ("nalipasan og kaon"), drank coffee or energy drinks on an empty stomach, or experienced sudden panic/stress ("kaba-kaba"), vs eating a heavy meal.
+           2. Sensations: Ask if they feel fluttering/pulsating in the upper stomach ("pitik-pitik sa tiyan"), cold sweats ("panugnaw"), trembling hands/knees, or dizziness ("luya/lipong").
+           3. Food/Fluid intake: Ask when they last ate or if they've eaten anything today.
+           4. Discomfort slider (1-10).
          * Headache / Migraine: Ask: (1) possible triggers (lack of sleep, eye strain/screens, dehydration, skipped meals), (2) accompanying symptoms (nausea, sensitivity to light/sound, stiff neck), (3) duration/type of pain, and (4) pain slider (1-10).
          * Cough / Colds: Ask: (1) dry vs phlegm (color), (2) accompanying symptoms (fever, sore throat, difficulty breathing), (3) exposure to dust, smoke, or rain, and (4) severity slider (1-10).
          * Foot / Leg / Knee / Joint / Walking Pain: Ask about daily physical activity (e.g. walking or standing long hours for work/school, running, tight shoes) or recent twists/injuries.

@@ -667,6 +667,109 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
         },
       ],
     },
+    'kabuhi': {
+      'symptomName': 'Kabuhi (Epigastric Flutter & Fasting Discomfort)',
+      'keywords': [
+        'kabuhi',
+        'gikabuhi',
+        'ginakabuhi',
+        'kabuhion',
+        'pitik sa tiyan',
+        'pitik-pitik',
+        'nalipasan og kaon',
+        'nalipasan ng gutom',
+        'epigastric flutter',
+        'stomach flutter',
+      ],
+      'reply': '''**🫀 Kabuhi / Epigastric Flutter & Fasting Discomfort — Offline Assessment**
+
+Based on your symptoms, you may be experiencing **Kabuhi**, a well-recognized Philippine symptom complex most commonly caused by **skipping meals ("nalipasan ng gutom")**, **too much coffee or caffeine on an empty stomach**, or sudden **stress and anxiety ("kaba-kaba")**.
+
+**Two Common Types of Kabuhi:**
+1. **Fasting & Caffeine Kabuhi (Most Common):** Empty stomach acid irritation, low blood sugar (hypoglycemia), or caffeine-induced adrenaline spikes. Causes fluttering or pulsating in the upper abdomen ("pitik-pitik"), cold sweat ("panugnaw"), shaky hands, or dizziness.
+2. **Post-Meal Acid Reflux (Dyspepsia):** Burning chest sensation (heartburn) or acid rising after a heavy, fatty meal.
+
+**What you should do right now:**
+• If your stomach is empty: Eat a light snack immediately (crackers, SkyFlakes, biscuit, warm soup, or a ripe banana) and drink warm water.
+• Do NOT drink coffee, energy drinks, or soda on an empty stomach.
+• Rest in a comfortable seated position and take slow, deep breaths to calm fluttering.
+
+**Seek immediate medical attention if you experience:**
+🚨 Severe crushing chest pain radiating to arm or jaw • Shortness of breath • Black, tarry stools or vomiting blood • Fainting or sudden loss of consciousness
+
+*This is an offline response based on clinical symptom guidelines. For full AI analysis, please connect to the internet.*''',
+      'triageTier': 'GREEN',
+      'severityScore': 4,
+      'otcMeds': [
+        'Antacid (Kremil-S / Gaviscon) — Chew 1 tablet to neutralize excess stomach acid caused by fasting or coffee',
+        'Oral Rehydration Salts (Hydrite) — If accompanied by cold sweats (panugnaw), trembling, or weakness',
+        '⚠️ Note: If kabuhi is due to an empty stomach, eat a small snack first before taking medications.',
+      ],
+      'otcMedsKids': [
+        'Oral Rehydration Salts (Hydrite / Pedialyte) — Essential fluid & electrolyte replenishment if feeling weak, dizzy, or sweaty',
+        'Simethicone Pediatric Drops (Restime / Disflatyl) — For stomach gas, fluttering, and bloating (kabag)',
+        '⚠️ Note: Offer a light snack (crackers, lugaw, or banana) immediately if the child skipped a meal. Avoid giving coffee or soda to children.',
+      ],
+      'foodsToEat': [
+        'Light carbohydrate snacks: SkyFlakes, crackers, bread, or a ripe banana',
+        'Warm rice porridge (lugaw) or clear chicken soup',
+        'Warm water or warm ginger tea (salabat)',
+        'Warm water with a small spoonful of honey/sugar if feeling weak or shaky',
+      ],
+      'foodsToAvoid': [
+        'STRICTLY AVOID: Coffee, 3-in-1 coffee, energy drinks, and strong caffeine (especially on an empty stomach!)',
+        'Carbonated soft drinks and acidic citrus juices',
+        'Spicy dishes, chili, and sour vinegar that sting an empty stomach',
+        'Skipping meals or long hours of fasting',
+      ],
+      'lifestyleChanges': [
+        'Eat on time: Never let your stomach go completely empty ("iwasan ang malipasan ng gutom")',
+        'Never drink coffee or caffeine without eating breakfast or a snack first',
+        'Rest in a comfortable, seated or semi-reclined position with slow deep breaths',
+        'Seek prompt clinic or RHU checkup if fluttering is severe or accompanied by chest pain',
+      ],
+      'clarifyingQuestions': [
+        {
+          'id': 971,
+          'type': 'multiple_choice',
+          'question_text': 'What do you think triggered this kabuhi feeling?',
+          'options': [
+            'Skipped meal / empty stomach (nalipasan og kaon)',
+            'Drank too much coffee or caffeine on an empty stomach',
+            'Ate a heavy, oily, or spicy meal recently',
+            'Sudden nervousness, stress, or panic (kaba-kaba)',
+          ],
+        },
+        {
+          'id': 972,
+          'type': 'multiple_choice',
+          'question_text': 'What specific sensations are you experiencing?',
+          'options': [
+            'Pulsating or fluttering in upper stomach ("pitik-pitik")',
+            'Cold sweats, trembling hands/knees, or weakness (luya / panugnaw)',
+            'Burning stomach acid rising to chest (heartburn)',
+            'Gas bloating / stomach churning',
+          ],
+        },
+        {
+          'id': 973,
+          'type': 'multiple_choice',
+          'question_text': 'Have you eaten or drank anything to relieve it today?',
+          'options': [
+            'Haven\'t eaten anything yet / empty stomach',
+            'Ate a light snack, biscuit, or warm soup',
+            'Drank warm water or sweet drink',
+            'Only coffee, energy drink, or soda',
+          ],
+        },
+        {
+          'id': 974,
+          'type': 'slider',
+          'question_text': 'Rate your overall discomfort, flutter, or weakness from 1 to 10',
+          'options': <String>[],
+        },
+      ],
+    },
   };
 
   // ─── Dynamic In-Memory Cache & OTA Sync ────────────────────────────────────
@@ -695,23 +798,30 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
       if (preg != null && preg.isNotEmpty) {
         _cachedPregnancyStatus = preg;
       }
-      if (_hasLoadedFromPrefs) return;
       final raw = prefs.getString(_cachedSymptomsKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         final Map<String, dynamic> incoming = {};
         if (decoded is Map) {
-          incoming.addAll(Map<String, dynamic>.from(decoded));
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              final slugKey = (v['slug']?.toString() ?? k.toString()).trim().toLowerCase();
+              incoming[slugKey] = Map<String, dynamic>.from(v);
+            }
+          });
         } else if (decoded is List) {
           for (final item in decoded) {
             if (item is Map) {
-              final key = item['slug']?.toString() ?? 'symptom_${item['id']}';
-              incoming[key] = item;
+              final key = (item['slug']?.toString() ?? 'symptom_${item['id']}').trim().toLowerCase();
+              incoming[key] = Map<String, dynamic>.from(item);
             }
           }
         }
         if (incoming.isNotEmpty) {
-          _activeLibrary = Map<String, dynamic>.from(incoming);
+          _activeLibrary = {
+            ..._symptomLibrary,
+            ...incoming,
+          };
           _hasLoadedFromPrefs = true;
           return;
         }
@@ -723,12 +833,9 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
   /// Syncs the offline knowledge base over-the-air from the backend when online.
   static Future<bool> syncLibrary([String url = backendUrl]) async {
     try {
-      final online = await isOnline();
-      if (!online) return false;
-
       final res = await http.get(
         Uri.parse('$url/api/offline-library'),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 8));
 
       if (res.statusCode == 200) {
         final dynamic data = jsonDecode(res.body);
@@ -737,12 +844,17 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
           final rawSymptoms = data['symptoms'];
 
           if (rawSymptoms is Map) {
-            symptomsMap.addAll(Map<String, dynamic>.from(rawSymptoms));
+            rawSymptoms.forEach((k, v) {
+              if (v is Map) {
+                final slugKey = (v['slug']?.toString() ?? k.toString()).trim().toLowerCase();
+                symptomsMap[slugKey] = Map<String, dynamic>.from(v);
+              }
+            });
           } else if (rawSymptoms is List) {
             for (final item in rawSymptoms) {
               if (item is Map) {
-                final key = item['slug']?.toString() ?? 'symptom_${item['id']}';
-                symptomsMap[key] = item;
+                final key = (item['slug']?.toString() ?? 'symptom_${item['id']}').trim().toLowerCase();
+                symptomsMap[key] = Map<String, dynamic>.from(item);
               }
             }
           }
@@ -751,8 +863,11 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString(_cachedSymptomsKey, jsonEncode(symptomsMap));
 
-            // The synced server library is the single source of truth for active offline symptoms
-            _activeLibrary = Map<String, dynamic>.from(symptomsMap);
+            // Merge baseline library with synced server library so Admin updates override baseline
+            _activeLibrary = {
+              ..._symptomLibrary,
+              ...symptomsMap,
+            };
             _hasLoadedFromPrefs = true;
             return true;
           }
@@ -993,9 +1108,8 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
     return results;
   }
 
-  // ─── Matching Logic & Clarifying Follow-ups ─────────────────────────────────
-
-  /// Try to match user input against the local symptom library or evaluate follow-up answers.
+  /// Attempts to match [userInput] against known symptoms (baseline + OTA synced).
+  /// Returns the response map if matched, or `null` if unknown.
   static Map<String, dynamic>? matchSymptom(
     String userInput, {
     int? userAge,
@@ -1016,20 +1130,26 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
       return followUp;
     }
 
-    // 2. Match against active library (checking name, slug, and keywords)
+    // 2. Check if user input is a casual greeting, thank you, goodbye, or help message
+    final socialReply = _matchOfflineSocialChat(lower);
+    if (socialReply != null) {
+      return socialReply;
+    }
+
+    // 3. Match against active library (checking name, slug, and keywords)
     for (final entry in _activeLibrary.entries) {
       final val = Map<String, dynamic>.from(entry.value as Map);
       
       // A. Check symptom name (e.g. "sakit ng paa", "fever", "toothache")
       final rawName = (val['symptomName'] as String? ?? val['symptom_name'] as String? ?? '').toLowerCase();
       final cleanName = rawName.split('(').first.trim();
-      if (cleanName.isNotEmpty && (lower.contains(cleanName) || cleanName.contains(lower))) {
+      if (cleanName.isNotEmpty && (lower.contains(cleanName) || (lower.length >= 4 && cleanName.contains(lower)))) {
         return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
       }
 
       // B. Check slug (e.g. "sakit_ng_paa" -> "sakit ng paa")
       final slug = (val['slug'] as String? ?? entry.key).toLowerCase().replaceAll('_', ' ').trim();
-      if (slug.isNotEmpty && (lower.contains(slug) || slug.contains(lower))) {
+      if (slug.isNotEmpty && (lower.contains(slug) || (lower.length >= 4 && slug.contains(lower)))) {
         return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
       }
 
@@ -1039,10 +1159,163 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
 
       for (final kw in keywords) {
         if (kw.isEmpty) continue;
-        if (lower.contains(kw) || kw.contains(lower)) {
+        if (lower.contains(kw) || (lower.length >= 4 && kw.contains(lower))) {
           return _normalizeEntry(val, userAge: effectiveAge, pregnancyStatus: effectivePregnancy);
         }
       }
+    }
+
+    return null;
+  }
+
+  /// Handles conversational greetings, gratitude, closures, and help inquiries in Offline Mode.
+  static Map<String, dynamic>? _matchOfflineSocialChat(String lower) {
+    final clean = lower.replaceAll(RegExp(r'[^a-z0-9\s\-]'), '').trim();
+    if (clean.isEmpty) return null;
+
+    // Do not intercept if the message already contains a known symptom keyword
+    for (final entry in _activeLibrary.entries) {
+      final val = entry.value as Map;
+      final rawKw = val['keywords'];
+      final List<String> kws = rawKw is List ? rawKw.map((k) => k.toString().toLowerCase().trim()).toList() : [];
+      for (final kw in kws) {
+        if (kw.length >= 3 && RegExp(r'\b' + RegExp.escape(kw) + r'\b').hasMatch(clean)) {
+          return null;
+        }
+      }
+    }
+
+    final isBisaya = RegExp(r'\b(musta|maayong|buntag|udto|hapon|gabii|adlaw|bai|pre|ayo|unsay|unsa|tabang|daghang|kaayo|way sapayan|amping|babay)\b').hasMatch(clean);
+    final isTagalog = !isBisaya && RegExp(r'\b(kamusta|kumusta|magandang|umaga|tanghali|gabi|araw|po|opo|tulong|anong|ano|maraming|salamat|walang anuman|paalam|ingat)\b').hasMatch(clean);
+
+    // 1. Greetings
+    const greetings = {
+      'hello', 'hi', 'hey', 'yo', 'yow', 'yoo', 'sup', 'wassup', 'whats up',
+      'good morning', 'good afternoon', 'good evening', 'good day',
+      'how are you', 'how are you doing', 'hello doc', 'hi doc',
+      'kamusta', 'kumusta', 'kamusta po', 'kumusta po', 'musta', 'musta bai', 'musta bro',
+      'magandang umaga', 'magandang hapon', 'magandang gabi', 'magandang araw',
+      'maayong buntag', 'maayong udto', 'maayong hapon', 'maayong gabii', 'maayong adlaw',
+      'ayo', 'hello po', 'hi po', 'hola',
+    };
+    final words = clean.split(RegExp(r'\s+'));
+    final isGreeting = greetings.contains(clean) ||
+        (words.length <= 4 && words.any((w) => ['hello', 'hi', 'hey', 'yo', 'yow', 'kamusta', 'kumusta', 'musta', 'maayong', 'magandang'].contains(w)));
+
+    if (isGreeting) {
+      String reply;
+      if (isBisaya) {
+        reply = '''👋 **Maayong adlaw! Naa ka karon sa Offline Mode.**
+
+Bisan walay internet, pwede gihapon ka makig-chat nako! Makita nimo sa **ibabaw sa screen ang mga currently available nga offline symptoms** (o i-tap ang **Offline Mode** sa ubos).
+
+Unsay imong gibati karon? I-type lang ang imong sintomas sa ubos aron matabangan tika dayon!''';
+      } else if (isTagalog) {
+        reply = '''👋 **Kamusta! Kasalukuyan kang nasa Offline Mode.**
+
+Kahit walang internet, pwede ka pa ring makipag-chat sa akin! Makikita mo sa **itaas ng screen ang mga currently available na offline symptoms** (o i-tap ang **Offline Mode** sa ibaba).
+
+Ano ang nararamdaman mo ngayon? I-type lang ang iyong sintomas sa ibaba at tutulungan kita agad!''';
+      } else {
+        reply = '''👋 **Hello! You're currently in Offline Mode.**
+
+Even without an internet connection, you can still chat with me! You can check the **currently available offline symptoms at the top of the screen** (or tap **Offline Mode** below to view them).
+
+How are you feeling today? Just type your symptom below and I'll help you right away!''';
+      }
+
+      return {
+        'reply': reply,
+        'triageTier': 'UNKNOWN',
+        'severityScore': 0,
+        'otcMeds': <String>[],
+        'foodsToEat': <String>[],
+        'foodsToAvoid': <String>[],
+        'lifestyleChanges': <String>[],
+        'clarifyingQuestions': <dynamic>[],
+        'isSocial': true,
+      };
+    }
+
+    // 2. Help / "What can you do?" / "Available symptoms"
+    final isHelp = RegExp(r'\b(help|tulong|tabang|what can you do|available symptom|available symptoms|offline symptom|offline symptoms|unsay sintomas|anong sintomas|how to use)\b').hasMatch(clean);
+    if (isHelp) {
+      String reply;
+      if (isBisaya) {
+        reply = '''🩺 **SymptoAid Offline Mode — Giunsa Paggamit**
+
+Bisan walay internet, pwede nimo i-type ang bisan unsa sa mga **currently available nga offline symptoms nga makita sa ibabaw** para makakuha og OTC nga tambal (Adult ug Kids) ug tambag sa balay.''';
+      } else if (isTagalog) {
+        reply = '''🩺 **SymptoAid Offline Mode — Paano Gamitin**
+
+Kahit walang internet, i-type lang ang alinman sa mga **currently available na offline symptoms na makikita sa itaas** para makakuha ng OTC na gamot (Adult at Kids) at home care tips.''';
+      } else {
+        reply = '''🩺 **SymptoAid Offline Mode — How I Can Help**
+
+While you're offline, simply type any of the **currently available offline symptoms shown at the top of the screen** to get instant clinical guidance, diet tips, and OTC medicines (for both Adults & Kids).''';
+      }
+
+      return {
+        'reply': reply,
+        'triageTier': 'UNKNOWN',
+        'severityScore': 0,
+        'otcMeds': <String>[],
+        'foodsToEat': <String>[],
+        'foodsToAvoid': <String>[],
+        'lifestyleChanges': <String>[],
+        'clarifyingQuestions': <dynamic>[],
+        'isSocial': true,
+      };
+    }
+
+    // 3. Gratitude
+    final isThanks = words.length <= 5 && RegExp(r'\b(thank|thanks|ty|salamat|daghang salamat|maraming salamat)\b').hasMatch(clean);
+    if (isThanks) {
+      String reply;
+      if (isBisaya) {
+        reply = '''😊 **Way sapayan!** Pahulay og tarong ug inom og daghang tubig. Naa ra ko pirmi bisan offline ka kung naa pa kay gustong i-check nga sintomas!''';
+      } else if (isTagalog) {
+        reply = '''😊 **Walang anuman!** Magpahinga nang maayos at uminom ng maraming tubig. Nandito lang ako kahit offline ka kung may iba ka pang sintomas na gustong i-check!''';
+      } else {
+        reply = '''😊 **You're very welcome!** Please get plenty of rest and stay well hydrated. I'm right here even while you're offline if you need to check another symptom!''';
+      }
+
+      return {
+        'reply': reply,
+        'triageTier': 'UNKNOWN',
+        'severityScore': 0,
+        'otcMeds': <String>[],
+        'foodsToEat': <String>[],
+        'foodsToAvoid': <String>[],
+        'lifestyleChanges': <String>[],
+        'clarifyingQuestions': <dynamic>[],
+        'isSocial': true,
+      };
+    }
+
+    // 4. Goodbye / Closure
+    final isBye = words.length <= 4 && RegExp(r'\b(bye|goodbye|see you|take care|paalam|ingat|amping|babay|ok|okay|sige)\b').hasMatch(clean);
+    if (isBye) {
+      String reply;
+      if (isBisaya) {
+        reply = '''👋 **Amping kanunay ug maayo unta nga maulian na ka!** I-check lang ang mga available nga offline symptoms sa ibabaw kung kinahanglan pa nimo og tabang.''';
+      } else if (isTagalog) {
+        reply = '''👋 **Mag-iingat ka palagi at magpagaling agad!** Tingnan lang ang mga available na offline symptoms sa itaas kung kailangan mo pa ng gabay habang offline.''';
+      } else {
+        reply = '''👋 **Take care and get well soon!** Feel free to check the available offline symptoms at the top whenever you need offline guidance.''';
+      }
+
+      return {
+        'reply': reply,
+        'triageTier': 'UNKNOWN',
+        'severityScore': 0,
+        'otcMeds': <String>[],
+        'foodsToEat': <String>[],
+        'foodsToAvoid': <String>[],
+        'lifestyleChanges': <String>[],
+        'clarifyingQuestions': <dynamic>[],
+        'isSocial': true,
+      };
     }
 
     return null;
@@ -1228,7 +1501,7 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
   }
 
   /// Normalizes keys from backend camelCase or snake_case into the exact schema required,
-  /// applying pediatric vs. adult OTC formulation routing and pregnancy/maternal contraindication safety.
+  /// displaying both Adult (12+) and Kids (<12) OTC formulations with clear labels and pregnancy/maternal contraindication safety.
   static Map<String, dynamic> _normalizeEntry(
     Map<String, dynamic> raw, {
     int? userAge,
@@ -1237,27 +1510,50 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
     final rawT = (raw['triageTier'] as String? ?? raw['triage_tier'] as String? ?? 'GREEN').toUpperCase().trim();
     final normalizedTier = (rawT == 'RED' || rawT == 'YELLOW') ? rawT : 'GREEN';
 
-    final effectiveAge = userAge ?? _cachedUserAge;
     final effectivePregnancy = pregnancyStatus ?? _cachedPregnancyStatus ?? 'None';
-    final isPediatric = effectiveAge != null && effectiveAge < 12;
 
-    // 1. Select OTC based on age (Pediatric < 12 vs Adult 12+)
-    List<String> rawOtc;
-    if (isPediatric) {
-      final kidsList = raw['otcMedsKids'] ?? raw['otc_meds_kids'];
-      if (kidsList is List && kidsList.isNotEmpty) {
-        rawOtc = List<String>.from(kidsList.map((e) => e.toString()));
+    // 1. Combine both Adult (12+) and Kids (<12) OTC medicines with explicit age labels
+    final dynamic adultRaw = raw['otcMedsAdult'] ?? raw['otc_meds_adult'] ?? raw['otcMeds'] ?? raw['otc_meds'];
+    final dynamic kidsRaw = raw['otcMedsKids'] ?? raw['otc_meds_kids'];
+
+    final List<String> adultList = adultRaw is List
+        ? adultRaw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+    final List<String> kidsList = kidsRaw is List
+        ? kidsRaw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+
+    final List<String> rawOtc = [];
+    final List<String> warnings = [];
+
+    bool isWarningItem(String s) {
+      final l = s.toLowerCase();
+      return s.startsWith('⚠️') ||
+          s.startsWith('🚨') ||
+          l.startsWith('note:') ||
+          l.startsWith('important:') ||
+          l.startsWith('urgent:');
+    }
+
+    for (final med in adultList) {
+      if (isWarningItem(med)) {
+        if (!warnings.contains(med)) warnings.add(med);
       } else {
-        rawOtc = List<String>.from((raw['otcMeds'] ?? raw['otc_meds'] ?? []).map((e) => e.toString()));
-      }
-    } else {
-      final adultList = raw['otcMedsAdult'] ?? raw['otc_meds_adult'] ?? raw['otcMeds'] ?? raw['otc_meds'];
-      if (adultList is List && adultList.isNotEmpty) {
-        rawOtc = List<String>.from(adultList.map((e) => e.toString()));
-      } else {
-        rawOtc = [];
+        final cleanMed = med.replaceFirst(RegExp(r'^\[12\+\s*Adult\]\s*', caseSensitive: false), '');
+        rawOtc.add('[12+ Adult] $cleanMed');
       }
     }
+
+    for (final med in kidsList) {
+      if (isWarningItem(med)) {
+        if (!warnings.contains(med)) warnings.add(med);
+      } else {
+        final cleanMed = med.replaceFirst(RegExp(r'^\[<12\s*Kids\]\s*', caseSensitive: false), '');
+        rawOtc.add('[<12 Kids] $cleanMed');
+      }
+    }
+
+    rawOtc.addAll(warnings);
 
     // 2. Pregnancy & Breastfeeding Safety Filtering
     final isMaternal = effectivePregnancy.isNotEmpty && effectivePregnancy.toLowerCase() != 'none';
@@ -1296,7 +1592,7 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
       }
 
       if (finalOtc.length <= 1) {
-        finalOtc.add('Paracetamol (500mg) — First-line safe option for fever/pain if approved by your OB-GYN (strictly avoid NSAIDs like Ibuprofen/Mefenamic Acid).');
+        finalOtc.add('[12+ Adult] Paracetamol (500mg) — First-line safe option for fever/pain if approved by your OB-GYN (strictly avoid NSAIDs like Ibuprofen/Mefenamic Acid).');
       }
 
       if (!replyText.contains('Maternal Safety Note') && !replyText.contains('Maternal Safety Notice')) {
@@ -1321,10 +1617,9 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
 
   /// Returns the standard "not available offline" response.
   static Map<String, dynamic> unknownOfflineResponse() {
-    final names = availableSymptomNames.join(', ');
     return {
       'reply':
-          '🔌 **You\'re currently offline.**\n\nI can only assess these common symptoms offline: **$names** ($availableSymptomCount available).\n\nPlease connect to the internet for a comprehensive AI-powered clinical assessment.',
+          '🔌 **You\'re currently in Offline Mode.**\n\nI can\'t assess that specific symptom without internet yet, but you can check the **currently available offline symptoms shown at the top of the screen** (or tap **Offline Mode** below to view them).\n\nPlease connect to the internet for a full AI clinical assessment of other symptoms!',
       'triageTier': 'UNKNOWN',
       'severityScore': 0,
       'otcMeds': <String>[],
@@ -1332,6 +1627,7 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
       'foodsToAvoid': <String>[],
       'lifestyleChanges': <String>[],
       'clarifyingQuestions': <dynamic>[],
+      'isSocial': true,
     };
   }
 }

@@ -13,6 +13,7 @@ import 'profile_screen.dart';
 import 'medical_profile_screen.dart';
 import 'health_progress_screen.dart';
 import '../services/app_update_service.dart';
+import '../services/offline_symptom_service.dart';
 import '../services/session_service.dart';
 import '../services/saved_profiles_service.dart';
 import '../utils/responsive.dart';
@@ -128,6 +129,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     _recordActivity();
     AppUpdateService.checkForUpdate(context, silent: true);
+    OfflineSymptomService.loadCachedLibrary().then((_) {
+      OfflineSymptomService.syncLibrary(backendUrl);
+    });
 
     // Read local active recovery check-in if present
     final prefix = 'med_tracker_${userId}_';
