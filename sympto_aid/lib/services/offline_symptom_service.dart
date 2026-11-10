@@ -818,10 +818,7 @@ Based on your symptoms, you may be experiencing **Kabuhi**, a well-recognized Ph
           }
         }
         if (incoming.isNotEmpty) {
-          _activeLibrary = {
-            ..._symptomLibrary,
-            ...incoming,
-          };
+          _activeLibrary = incoming;
           _hasLoadedFromPrefs = true;
           return;
         }
@@ -863,11 +860,8 @@ Based on your symptoms, you may be experiencing **Kabuhi**, a well-recognized Ph
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString(_cachedSymptomsKey, jsonEncode(symptomsMap));
 
-            // Merge baseline library with synced server library so Admin updates override baseline
-            _activeLibrary = {
-              ..._symptomLibrary,
-              ...symptomsMap,
-            };
+            // Match the exact active symptom library from Admin Panel
+            _activeLibrary = symptomsMap;
             _hasLoadedFromPrefs = true;
             return true;
           }
@@ -886,7 +880,9 @@ Based on your symptoms, you may be experiencing **Kabuhi**, a well-recognized Ph
     return _activeLibrary.entries.map((e) {
       final val = e.value as Map<String, dynamic>;
       final rawName = val['symptomName'] as String? ?? val['symptom_name'] as String? ?? e.key;
-      return rawName.split('(').first.trim();
+      final clean = rawName.split('(').first.trim();
+      if (clean.isEmpty) return clean;
+      return clean[0].toUpperCase() + clean.substring(1);
     }).toSet().toList();
   }
 

@@ -107,8 +107,8 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 50
-APP_LATEST_VERSION_NAME = "1.3.19"
+APP_LATEST_VERSION_CODE = 51
+APP_LATEST_VERSION_NAME = "1.3.20"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
     "• Offline Conversational AI: Added smart, natural conversational replies (greetings, guidance, thank you) even without internet.\n"
