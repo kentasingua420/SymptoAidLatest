@@ -70,6 +70,15 @@ class _TrackedSymptomItem {
 
   bool get isRecovered => checkInStatus == 'RECOVERED' || currentSeverity == 0;
 
+  /// True when a running check-in timer ('BETTER', 'SAME', 'WORSE') has finished counting down to 00:00:00.
+  bool get isTimerFinished {
+    if (isRecovered) return false;
+    if (checkInStatus == 'BETTER' || checkInStatus == 'SAME' || checkInStatus == 'WORSE') {
+      return !DateTime.now().isBefore(nextCheckInDue);
+    }
+    return false;
+  }
+
   /// True when the system should show the 4 check-in choices ("How is your symptom now?")
   bool get isQuestionActive {
     if (isRecovered) return false;
@@ -187,7 +196,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   /// - Mild (`GREEN`): once a day (every 24 hours)
   Duration _getCheckInIntervalForTier(String tier, int severity) {
     final upper = tier.toUpperCase();
-    if (upper.contains('RED') || upper.contains('YELLOW') || severity >= 4) {
+    if (upper.contains('RED') || upper.contains('YELLOW')) {
       return const Duration(hours: 4);
     }
     return const Duration(hours: 24);
@@ -202,11 +211,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     }
     final now = DateTime.now();
     final diff = item.nextCheckInDue.difference(now);
-    if (diff.inHours >= 1) {
-      final mins = diff.inMinutes % 60;
-      return 'Next check-in in ${diff.inHours}h ${mins}m';
+    final totalSecs = (diff.inMilliseconds / 1000).ceil();
+    if (totalSecs >= 3600) {
+      final hrs = totalSecs ~/ 3600;
+      final mins = (totalSecs % 3600) ~/ 60;
+      return 'Next check-in in ${hrs}h ${mins}m';
     }
-    final mins = diff.inMinutes.clamp(1, 59);
+    final mins = ((totalSecs / 60).ceil()).clamp(1, 59);
     return 'Next check-in in ${mins}m';
   }
 
@@ -216,9 +227,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       return '00:00:00';
     }
     final diff = item.nextCheckInDue.difference(now);
-    final hrs = diff.inHours.toString().padLeft(2, '0');
-    final mins = (diff.inMinutes % 60).toString().padLeft(2, '0');
-    final secs = (diff.inSeconds % 60).toString().padLeft(2, '0');
+    final totalSecs = (diff.inMilliseconds / 1000).ceil();
+    if (totalSecs <= 0) {
+      return '00:00:00';
+    }
+    final hrs = (totalSecs ~/ 3600).toString().padLeft(2, '0');
+    final mins = ((totalSecs % 3600) ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSecs % 60).toString().padLeft(2, '0');
     return '$hrs:$mins:$secs';
   }
 
@@ -628,6 +643,22 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   /// Syncs overall health status to SharedPreferences so DashboardScreen reflects active symptoms or full recovery.
   Future<void> _syncDashboardOverallStatus(SharedPreferences prefs, int userId) async {
     final prefix = 'med_tracker_${userId}_';
+    final List<Map<String, dynamic>> activeTimers = [];
+    for (final item in _activeSymptoms) {
+      if (!item.isRecovered &&
+          (item.checkInStatus == 'BETTER' ||
+           item.checkInStatus == 'SAME' ||
+           item.checkInStatus == 'WORSE')) {
+        activeTimers.add({
+          'symptomKey': item.symptomKey,
+          'symptomName': item.symptomName,
+          'status': item.checkInStatus,
+          'nextCheckInDueMs': item.nextCheckInDue.millisecondsSinceEpoch,
+        });
+      }
+    }
+    await prefs.setString('${prefix}active_timers', jsonEncode(activeTimers));
+
     if (_activeSymptoms.isEmpty) {
       // All symptoms resolved! Mark dashboard as GREEN / BETTER
       await prefs.setString('${prefix}recovery_verdict', 'BETTER');
@@ -688,13 +719,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
       _savedSymptomStates[item.symptomKey] = {
         'status': 'INITIAL',
+        'symptomName': item.symptomName,
         'overrideLogId': item.latestLogId,
         'overrideSeverity': restoredSeverity,
         'overrideTier': restoredTier,
         'previousSeverity': restoredSeverity,
         'previousTier': restoredTier,
         'lastCheckInTime': now.toIso8601String(),
+        'lastCheckInTimeMs': now.millisecondsSinceEpoch,
         'nextCheckInDue': now.toIso8601String(),
+        'nextCheckInDueMs': now.millisecondsSinceEpoch,
       };
 
       setState(() {
@@ -714,15 +748,19 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     final String prevTier = item.currentTier;
 
     if (action == 'RECOVERED') {
+      final nextRecDue = now.add(const Duration(days: 365));
       _savedSymptomStates[item.symptomKey] = {
         'status': 'RECOVERED',
+        'symptomName': item.symptomName,
         'overrideLogId': item.latestLogId,
         'overrideSeverity': 0,
         'overrideTier': 'GREEN',
         'previousSeverity': prevSev,
         'previousTier': prevTier,
         'lastCheckInTime': now.toIso8601String(),
-        'nextCheckInDue': now.add(const Duration(days: 365)).toIso8601String(),
+        'lastCheckInTimeMs': now.millisecondsSinceEpoch,
+        'nextCheckInDue': nextRecDue.toIso8601String(),
+        'nextCheckInDueMs': nextRecDue.millisecondsSinceEpoch,
       };
 
       setState(() {
@@ -732,7 +770,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         item.currentTier = 'GREEN';
         item.checkInStatus = 'RECOVERED';
         item.lastCheckInTime = now;
-        item.nextCheckInDue = now.add(const Duration(days: 365));
+        item.nextCheckInDue = nextRecDue;
         _counts = _computeCountsFromActive(_activeSymptoms);
       });
 
@@ -767,13 +805,16 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
 
     _savedSymptomStates[item.symptomKey] = {
       'status': updatedStatus,
+      'symptomName': item.symptomName,
       'overrideLogId': item.latestLogId,
       'overrideSeverity': updatedSeverity,
       'overrideTier': updatedTier,
       'previousSeverity': prevSev,
       'previousTier': prevTier,
       'lastCheckInTime': now.toIso8601String(),
+      'lastCheckInTimeMs': now.millisecondsSinceEpoch,
       'nextCheckInDue': nextDue.toIso8601String(),
+      'nextCheckInDueMs': nextDue.millisecondsSinceEpoch,
     };
 
     setState(() {
@@ -795,14 +836,14 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     } catch (_) {}
 
     if (!mounted) return;
+    final hrs = nextInterval.inHours;
     if (action == 'BETTER') {
       AppToast.showSuccess(
         context,
         title: 'Progress Updated',
-        message: 'Great news! ${item.symptomName} severity lowered to $updatedSeverity/10 (Mild). Next check-in in 24 hours.',
+        message: 'Great news! ${item.symptomName} severity lowered to $updatedSeverity/10. Next check-in timer started ($hrs hours).',
       );
     } else if (action == 'SAME') {
-      final hrs = nextInterval.inHours;
       AppToast.showInfo(
         context,
         title: 'Check-In Recorded',
@@ -1376,16 +1417,27 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final savedState = _savedSymptomStates[item.symptomKey];
       if (savedState is Map) {
         final int overrideLogId = (savedState['overrideLogId'] as num?)?.toInt() ?? -1;
-        if (overrideLogId == item.latestLogId) {
+        final int? lastCheckMs = (savedState['lastCheckInTimeMs'] as num?)?.toInt();
+        final DateTime? lastCheck = lastCheckMs != null
+            ? DateTime.fromMillisecondsSinceEpoch(lastCheckMs)
+            : (savedState['lastCheckInTime'] != null
+                ? DateTime.tryParse(savedState['lastCheckInTime'].toString())
+                : null);
+
+        final int? nextDueMs = (savedState['nextCheckInDueMs'] as num?)?.toInt();
+        final DateTime? nextDue = nextDueMs != null
+            ? DateTime.fromMillisecondsSinceEpoch(nextDueMs)
+            : (savedState['nextCheckInDue'] != null
+                ? DateTime.tryParse(savedState['nextCheckInDue'].toString())
+                : null);
+
+        final bool hasNewerConsultation = lastCheck != null &&
+            item.latestDate.isAfter(lastCheck.add(const Duration(seconds: 10)));
+
+        if (overrideLogId == item.latestLogId || !hasNewerConsultation) {
           final String status = savedState['status']?.toString() ?? 'INITIAL';
           final int? ovSev = (savedState['overrideSeverity'] as num?)?.toInt();
           final int? prevSev = (savedState['previousSeverity'] as num?)?.toInt();
-          final DateTime? lastCheck = savedState['lastCheckInTime'] != null
-              ? DateTime.tryParse(savedState['lastCheckInTime'].toString())
-              : null;
-          final DateTime? nextDue = savedState['nextCheckInDue'] != null
-              ? DateTime.tryParse(savedState['nextCheckInDue'].toString())
-              : null;
 
           // Keep previousTier & currentTier strictly tied to the Chat Triage (unless marked RECOVERED)
           final String chatTier = item.currentTier;
@@ -1396,9 +1448,17 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
           item.checkInStatus = status;
           if (lastCheck != null) item.lastCheckInTime = lastCheck;
           if (nextDue != null) item.nextCheckInDue = nextDue;
+        } else {
+          // A newer consultation superseded the old check-in timer — reset state to INITIAL
+          _savedSymptomStates.remove(item.symptomKey);
         }
       }
     }
+    // Remove stale non-deleted states for symptoms no longer in active tracker
+    _savedSymptomStates.removeWhere((key, val) {
+      if (val is Map && val['status'] == 'DELETED') return false;
+      return !groupedSymptoms.containsKey(key);
+    });
 
     // Sort active symptoms: newest first
     final activeList = groupedSymptoms.values.toList()
@@ -1414,7 +1474,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         _counts = activeCounts;
         _activeSymptoms = activeList;
       });
-      _syncDashboardOverallStatus(prefs, userId);
+      _persistSymptomStates();
     }
   }
 
@@ -2066,6 +2126,41 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                     ],
                                   ),
                                 )
+                              else if (item.isTimerFinished)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(color: const Color(0xFFFECACA)),
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 14,
+                                          height: 14,
+                                          alignment: Alignment.center,
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFFDC2626),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Text(
+                                            '1',
+                                            style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Text(
+                                          'Timer Done',
+                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
                               else if (checkInDue)
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
@@ -2428,17 +2523,47 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(7),
-                                decoration: BoxDecoration(
-                                  color: checkInDue ? const Color(0xFFFEF3C7) : const Color(0xFFF0FDF4),
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Icon(
-                                  Icons.health_and_safety_rounded,
-                                  size: 18,
-                                  color: checkInDue ? const Color(0xFFD97706) : const Color(0xFF00875A),
-                                ),
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(7),
+                                    decoration: BoxDecoration(
+                                      color: item.isTimerFinished
+                                          ? const Color(0xFFFEF2F2)
+                                          : (checkInDue ? const Color(0xFFFEF3C7) : const Color(0xFFF0FDF4)),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Icon(
+                                      item.isTimerFinished
+                                          ? Icons.notifications_active_rounded
+                                          : Icons.health_and_safety_rounded,
+                                      size: 18,
+                                      color: item.isTimerFinished
+                                          ? const Color(0xFFDC2626)
+                                          : (checkInDue ? const Color(0xFFD97706) : const Color(0xFF00875A)),
+                                    ),
+                                  ),
+                                  if (item.isTimerFinished)
+                                    Positioned(
+                                      top: -4,
+                                      right: -4,
+                                      child: Container(
+                                        width: 15,
+                                        height: 15,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFDC2626),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: Colors.white, width: 1.5),
+                                        ),
+                                        child: const Text(
+                                          '1',
+                                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w900, color: Colors.white),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -2446,7 +2571,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'How is ${item.isDependent ? "${item.dependentName}\'s" : "your"} ${item.symptomName} now?',
+                                      item.isTimerFinished
+                                          ? 'Is ${item.isDependent ? "${item.dependentName}\'s" : "your"} ${item.symptomName} better now?'
+                                          : 'How is ${item.isDependent ? "${item.dependentName}\'s" : "your"} ${item.symptomName} now?',
                                       style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w800,
@@ -2455,10 +2582,12 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      'Select an option below • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} check-in timer',
-                                      style: const TextStyle(
+                                      item.isTimerFinished
+                                          ? 'Timer finished! (Previously: ${_checkInStatusDisplayLabel(item.checkInStatus)}) • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} timer'
+                                          : 'Select an option below • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} check-in timer',
+                                      style: TextStyle(
                                         fontSize: 11.5,
-                                        color: Color(0xFF64748B),
+                                        color: item.isTimerFinished ? const Color(0xFFB91C1C) : const Color(0xFF64748B),
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),

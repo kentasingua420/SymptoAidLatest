@@ -42,6 +42,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _unreadCount = 0;
   Timer? _announcementTimer;
   Timer? _activityTimer;
+  Timer? _trackerDueTimer;
+  int _dueCheckInCount = 0;
+  List<dynamic> _cachedActiveTimers = [];
 
   @override
   void initState() {
@@ -62,6 +65,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _activityTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       _recordActivity();
     });
+    _trackerDueTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _recalculateDueCheckIns();
+    });
   }
 
   @override
@@ -69,7 +75,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
     SessionService.stopMonitoring();
     _announcementTimer?.cancel();
     _activityTimer?.cancel();
+    _trackerDueTimer?.cancel();
     super.dispose();
+  }
+
+  void _recalculateDueCheckIns() {
+    final now = DateTime.now();
+    int due = 0;
+    for (final val in _cachedActiveTimers) {
+      if (val is Map) {
+        final status = val['status']?.toString() ?? '';
+        if (status == 'BETTER' || status == 'SAME' || status == 'WORSE') {
+          final int? nextDueMs = (val['nextCheckInDueMs'] as num?)?.toInt();
+          if (nextDueMs != null) {
+            final nextDue = DateTime.fromMillisecondsSinceEpoch(nextDueMs);
+            if (!now.isBefore(nextDue)) {
+              due++;
+            }
+          }
+        }
+      }
+    }
+    if (due != _dueCheckInCount && mounted) {
+      setState(() {
+        _dueCheckInCount = due;
+      });
+    }
   }
 
   Future<void> _recordActivity() async {
@@ -135,6 +166,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     // Read local active recovery check-in if present
     final prefix = 'med_tracker_${userId}_';
+    final rawActiveTimers = prefs.getString('${prefix}active_timers');
+    if (rawActiveTimers != null && rawActiveTimers.isNotEmpty) {
+      try {
+        final decodedTimers = jsonDecode(rawActiveTimers);
+        if (decodedTimers is List) {
+          _cachedActiveTimers = decodedTimers;
+        } else {
+          _cachedActiveTimers = [];
+        }
+      } catch (_) {
+        _cachedActiveTimers = [];
+      }
+    } else {
+      _cachedActiveTimers = [];
+    }
+    _recalculateDueCheckIns();
     final recoveryVerdict = prefs.getString('${prefix}recovery_verdict') ?? '';
     final recoveryVerdictTimeStr = prefs.getString('${prefix}recovery_verdict_time');
     DateTime? verdictTime;
@@ -1037,13 +1084,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     const Icon(Icons.monitor_heart_rounded, color: Color(0xFF0052CC), size: 28),
-                                    Container(
-                                      padding: const EdgeInsets.all(5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFDBEAFE),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF0052CC), size: 13),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_dueCheckInCount > 0) ...[
+                                          Container(
+                                            constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFDC2626),
+                                              borderRadius: BorderRadius.circular(11),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: const Color(0xFFDC2626).withOpacity(0.35),
+                                                  blurRadius: 6,
+                                                  offset: const Offset(0, 2),
+                                                ),
+                                              ],
+                                            ),
+                                            child: Text(
+                                              '$_dueCheckInCount',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
+                                        Container(
+                                          padding: const EdgeInsets.all(5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFDBEAFE),
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                          child: const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF0052CC), size: 13),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),

@@ -107,14 +107,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 51
-APP_LATEST_VERSION_NAME = "1.3.20"
+APP_LATEST_VERSION_CODE = 52
+APP_LATEST_VERSION_NAME = "1.3.21"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Offline Conversational AI: Added smart, natural conversational replies (greetings, guidance, thank you) even without internet.\n"
-    "• Collapsible Offline Banner: Added arrow toggle to easily show or hide the offline symptoms banner.\n"
-    "• Real-Time Offline Library Sync: Live updates from admin panel to offline library and seamless offline-to-online AI brain synchronization.\n"
-    "• Pediatric & Adult OTC Badges: Clear [12+ Adult] and [<12 Kids] dosage categorization for offline home remedies."
+    "• Health Track Timer Alert Badge: Dashboard now shows a live red notification badge when a symptom check-in timer completes.\n"
+    "• Follow-Up Prompt: When the countdown finishes, Health Track automatically asks if your symptom is better now and displays a clean '1 Timer Done' indicator.\n"
+    "• Accurate Check-In Timers: Precise epoch millisecond tracking keeps 4-hour and 24-hour countdown timers exact with zero drift."
 )
 
 @app.get("/api/app-version")
