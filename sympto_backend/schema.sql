@@ -253,3 +253,13 @@ CREATE TABLE offline_symptoms (
     INDEX idx_offline_active (is_active)
 );
 
+-- TABLE: user_chat_threads (Cloud-Synced Chat Screen Conversation per Tab)
+CREATE TABLE user_chat_threads (
+    user_id INT NOT NULL,
+    chat_tab VARCHAR(20) NOT NULL DEFAULT 'self',
+    messages_json LONGTEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, chat_tab),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+

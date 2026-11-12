@@ -973,8 +973,8 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
                     child: _buildCivilStatusSelector(),
                   ),
 
-                  // --- Religion & Cultural Dietary ---
-                  _buildInputLabel('Religion & Dietary Preference'),
+                  // --- Religion ---
+                  _buildInputLabel('Religion'),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 20.0),
                     child: _buildReligionCard(),

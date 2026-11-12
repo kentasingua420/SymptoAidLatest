@@ -1701,8 +1701,10 @@ async function deleteBug(bugId) {
 // ACCOUNT DELETION REQUESTS
 // =============================================
 function isDeletionScheduled(user) {
-    return Boolean(user.delete_requested) ||
-        user.account_status === 'SCHEDULED_DELETE' ||
+    const status = String(user.account_status || '').toUpperCase();
+    return user.delete_requested === 1 ||
+        user.delete_requested === true ||
+        status === 'SCHEDULED_DELETE' ||
         Boolean(user.deletion_scheduled_at);
 }
 
@@ -1711,13 +1713,14 @@ async function fetchDeleteRequests() {
     body.innerHTML = `<tr><td colspan="5" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading requests...</td></tr>`;
 
     try {
-        const response = await fetch('/api/admin/users', {
-            headers: { 'Authorization': `Bearer ${getToken()}` }
+        const response = await fetch(`/api/admin/users?t=${Date.now()}`, {
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            cache: 'no-store'
         });
         if (response.status === 401) { logout(); return; }
         const data = await response.json();
         if (data.status === 'success') {
-            const requests = data.users.filter(isDeletionScheduled);
+            const requests = (data.users || []).filter(isDeletionScheduled);
             renderDeleteRequests(requests);
             updateDeleteBadge(requests.length);
         }
@@ -1728,13 +1731,14 @@ async function fetchDeleteRequests() {
 
 async function fetchDeleteRequestsBadgeOnly() {
     try {
-        const response = await fetch('/api/admin/users', {
-            headers: { 'Authorization': `Bearer ${getToken()}` }
+        const response = await fetch(`/api/admin/users?t=${Date.now()}`, {
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            cache: 'no-store'
         });
         if (response.status === 401) return;
         const data = await response.json();
         if (data.status === 'success') {
-            const count = data.users.filter(isDeletionScheduled).length;
+            const count = (data.users || []).filter(isDeletionScheduled).length;
             updateDeleteBadge(count);
         }
     } catch (err) { /* silent */ }

@@ -49,6 +49,25 @@ class _ChatScreenState extends State<ChatScreen> {
     return _otherControllers.putIfAbsent(qId, () => TextEditingController());
   }
 
+  bool _isNoneOption(String opt) {
+    final lower = opt.toLowerCase().trim();
+    return lower.startsWith('none') || lower.startsWith('wala');
+  }
+
+  bool _isMultiSelectQuestion(Map<String, dynamic> q) {
+    final type = (q['type'] as String? ?? '').toLowerCase().trim();
+    if (type == 'multi_select' || type == 'multiselect' || type == 'checkbox') {
+      return true;
+    }
+    final text = (q['question_text'] as String? ?? q['question'] as String? ?? '').toLowerCase();
+    return text.contains('accompanying symptom') ||
+        text.contains('other symptom') ||
+        text.contains('associated symptom') ||
+        text.contains('select all') ||
+        text.contains('iba pang sintomas') ||
+        text.contains('ubang sintomas');
+  }
+
   void _selectStandardOption(int qId, String opt) {
     setState(() {
       _otherSelectedQuestions.remove(qId);
@@ -60,8 +79,50 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  void _toggleOther(int qId) {
+  void _toggleMultiOption(int qId, String opt) {
     setState(() {
+      final raw = _quickReplyAnswers[qId];
+      final List<String> selected = raw is List
+          ? List<String>.from(raw.map((e) => e.toString()))
+          : <String>[];
+
+      if (_isNoneOption(opt)) {
+        if (selected.contains(opt)) {
+          selected.remove(opt);
+        } else {
+          selected
+            ..clear()
+            ..add(opt);
+          _otherSelectedQuestions.remove(qId);
+        }
+      } else {
+        selected.removeWhere(_isNoneOption);
+        if (selected.contains(opt)) {
+          selected.remove(opt);
+        } else {
+          selected.add(opt);
+        }
+      }
+      _quickReplyAnswers[qId] = selected;
+    });
+  }
+
+  void _toggleOther(int qId, {bool isMulti = false}) {
+    setState(() {
+      if (isMulti) {
+        if (_otherSelectedQuestions.contains(qId)) {
+          _otherSelectedQuestions.remove(qId);
+        } else {
+          _otherSelectedQuestions.add(qId);
+          final raw = _quickReplyAnswers[qId];
+          if (raw is List) {
+            final List<String> selected = List<String>.from(raw.map((e) => e.toString()));
+            selected.removeWhere(_isNoneOption);
+            _quickReplyAnswers[qId] = selected;
+          }
+        }
+        return;
+      }
       if (_otherSelectedQuestions.contains(qId)) {
         _otherSelectedQuestions.remove(qId);
         _quickReplyAnswers[qId] = null;
@@ -566,15 +627,52 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _saveMessages() async {
+  final Map<String, bool> _syncInFlight = {'self': false, 'dependent': false};
+  final Map<String, bool> _syncQueued = {'self': false, 'dependent': false};
+
+  Future<void> _syncTabToServer(int userId, String chatTab) async {
+    if (userId <= 0 || _isOffline) return;
+    if (_syncInFlight[chatTab] == true) {
+      _syncQueued[chatTab] = true;
+      return;
+    }
+    _syncInFlight[chatTab] = true;
+    try {
+      final sourceList = chatTab == 'self' ? _selfMessages : _dependentMessages;
+      final snapshot = sourceList.take(60).map((m) => m.toJson()).toList();
+      await http.post(
+        Uri.parse('$backendUrl/api/chat-messages/sync'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'user_id': userId,
+          'chat_tab': chatTab,
+          'messages': snapshot,
+        }),
+      ).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // Keep local cache; next save or open will sync cleanly
+    } finally {
+      _syncInFlight[chatTab] = false;
+      if (_syncQueued[chatTab] == true) {
+        _syncQueued[chatTab] = false;
+        _syncTabToServer(userId, chatTab);
+      }
+    }
+  }
+
+  Future<void> _saveMessages({bool syncToServer = true}) async {
     final prefs = await SharedPreferences.getInstance();
     final int userId = prefs.getInt('user_id') ?? 0;
+    final String chatTab = _selectedChatTab == 0 ? 'self' : 'dependent';
     if (_selectedChatTab == 0) {
       final String encodedData = jsonEncode(_selfMessages.map((message) => message.toJson()).toList());
       await prefs.setString('chat_history_$userId', encodedData);
     } else {
       final String encodedData = jsonEncode(_dependentMessages.map((message) => message.toJson()).toList());
       await prefs.setString('chat_history_${userId}_dependent', encodedData);
+    }
+    if (syncToServer && userId > 0) {
+      _syncTabToServer(userId, chatTab);
     }
   }
 
@@ -654,6 +752,112 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     if (mounted) setState(() {});
+
+    if (userId > 0) {
+      _syncChatThreadsFromServer(userId);
+    }
+  }
+
+  Future<void> _reconcileTabFromServer({
+    required int userId,
+    required String chatTab,
+    required bool serverExists,
+    required List<dynamic> rawServerMsgs,
+    required String? serverUpdatedAtStr,
+    required SharedPreferences prefs,
+  }) async {
+    final List<ChatMessage> targetList = chatTab == 'self' ? _selfMessages : _dependentMessages;
+    final String cacheKey = chatTab == 'self' ? 'chat_history_$userId' : 'chat_history_${userId}_dependent';
+
+    final List<ChatMessage> serverMsgs = [];
+    for (final item in rawServerMsgs) {
+      if (item is Map) {
+        try {
+          serverMsgs.add(ChatMessage.fromJson(Map<String, dynamic>.from(item)));
+        } catch (_) {}
+      }
+    }
+
+    final bool localHasRealChat = targetList.any((m) => m.isUser);
+    final bool serverHasRealChat = serverMsgs.any((m) => m.isUser);
+
+    DateTime? latestTimestamp(List<ChatMessage> msgs) {
+      DateTime? latest;
+      for (final m in msgs) {
+        if (latest == null || m.timestamp.isAfter(latest)) {
+          latest = m.timestamp;
+        }
+      }
+      return latest;
+    }
+
+    if (!localHasRealChat && serverHasRealChat) {
+      targetList
+        ..clear()
+        ..addAll(serverMsgs);
+      await prefs.setString(cacheKey, jsonEncode(targetList.map((m) => m.toJson()).toList()));
+      if (!serverExists) {
+        // Persist reconstructed legacy history into user_chat_threads for exact future restores
+        _syncTabToServer(userId, chatTab);
+      }
+    } else if (localHasRealChat && !serverExists) {
+      await _syncTabToServer(userId, chatTab);
+    } else if (localHasRealChat && serverExists) {
+      final localLatest = latestTimestamp(targetList);
+      final serverLatest = latestTimestamp(serverMsgs);
+      final serverUpdatedAt = serverUpdatedAtStr != null ? DateTime.tryParse(serverUpdatedAtStr)?.toLocal() : null;
+
+      if (!serverHasRealChat && serverUpdatedAt != null && localLatest != null && serverUpdatedAt.isAfter(localLatest.add(const Duration(seconds: 2)))) {
+        if (chatTab == 'self') {
+          _resetSelfChat(notify: false);
+        } else {
+          _resetDependentChat(notify: false);
+        }
+        await prefs.setString(cacheKey, jsonEncode(targetList.map((m) => m.toJson()).toList()));
+      } else if (serverHasRealChat && serverLatest != null && (localLatest == null || serverLatest.isAfter(localLatest.add(const Duration(seconds: 2))))) {
+        targetList
+          ..clear()
+          ..addAll(serverMsgs);
+        await prefs.setString(cacheKey, jsonEncode(targetList.map((m) => m.toJson()).toList()));
+      } else if (localLatest != null && (serverLatest == null || localLatest.isAfter(serverLatest.add(const Duration(seconds: 2))))) {
+        await _syncTabToServer(userId, chatTab);
+      }
+    }
+  }
+
+  Future<void> _syncChatThreadsFromServer(int userId) async {
+    if (userId <= 0 || _isOffline) return;
+    try {
+      final res = await http
+          .get(Uri.parse('$backendUrl/api/chat-messages/$userId'))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200 || !mounted || _isLoading) return;
+
+      final data = jsonDecode(res.body);
+      if (data is! Map || data['status'] != 'success') return;
+
+      final prefs = await SharedPreferences.getInstance();
+      await _reconcileTabFromServer(
+        userId: userId,
+        chatTab: 'self',
+        serverExists: data['self_exists'] == true,
+        rawServerMsgs: (data['self_messages'] is List) ? List<dynamic>.from(data['self_messages']) : const [],
+        serverUpdatedAtStr: data['self_updated_at']?.toString(),
+        prefs: prefs,
+      );
+      await _reconcileTabFromServer(
+        userId: userId,
+        chatTab: 'dependent',
+        serverExists: data['dependent_exists'] == true,
+        rawServerMsgs: (data['dependent_messages'] is List) ? List<dynamic>.from(data['dependent_messages']) : const [],
+        serverUpdatedAtStr: data['dependent_updated_at']?.toString(),
+        prefs: prefs,
+      );
+
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Offline or unreachable: preserve local chat cache
+    }
   }
 
   Future<void> _clearHistory({String target = 'current'}) async {
@@ -665,16 +869,22 @@ class _ChatScreenState extends State<ChatScreen> {
         : target;
 
     if (effectiveTarget == 'self') {
-      await prefs.remove('chat_history_$userId');
       _resetSelfChat();
+      await prefs.setString('chat_history_$userId', jsonEncode(_selfMessages.map((m) => m.toJson()).toList()));
+      if (userId > 0) _syncTabToServer(userId, 'self');
     } else if (effectiveTarget == 'dependent') {
-      await prefs.remove('chat_history_${userId}_dependent');
       _resetDependentChat();
+      await prefs.setString('chat_history_${userId}_dependent', jsonEncode(_dependentMessages.map((m) => m.toJson()).toList()));
+      if (userId > 0) _syncTabToServer(userId, 'dependent');
     } else if (effectiveTarget == 'both') {
-      await prefs.remove('chat_history_$userId');
-      await prefs.remove('chat_history_${userId}_dependent');
       _resetSelfChat(notify: false);
       _resetDependentChat(notify: false);
+      await prefs.setString('chat_history_$userId', jsonEncode(_selfMessages.map((m) => m.toJson()).toList()));
+      await prefs.setString('chat_history_${userId}_dependent', jsonEncode(_dependentMessages.map((m) => m.toJson()).toList()));
+      if (userId > 0) {
+        _syncTabToServer(userId, 'self');
+        _syncTabToServer(userId, 'dependent');
+      }
       if (mounted) setState(() {});
     }
 
@@ -808,7 +1018,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages.insert(0, ChatMessage(text: text, isUser: true, timestamp: DateTime.now()));
       _isLoading = true;
     });
-    _saveMessages();
+    _saveMessages(syncToServer: false);
 
     // Insert an empty AI bubble immediately — we'll fill it as tokens arrive
     final aiMessage = ChatMessage(text: '', isUser: false, timestamp: DateTime.now());
@@ -1030,6 +1240,7 @@ class _ChatScreenState extends State<ChatScreen> {
             aiMessage.logId = logId;
             if (questions.isNotEmpty) {
               _quickReplyDismissed = false;
+              _quickReplyAnswers.clear();
               _otherSelectedQuestions.clear();
               for (final c in _otherControllers.values) {
                 c.clear();
@@ -1090,6 +1301,7 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           aiMessage.text = 'Unable to connect. Please check your internet connection and try again.';
         });
+        _saveMessages();
       }
     } finally {
       if (requestId == _activeRequestId) {
@@ -3318,6 +3530,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     final q = entry.value;
                     final int qId = (q['id'] as num?)?.toInt() ?? fallbackId;
                     final String type = q['type'] as String? ?? 'multiple_choice';
+                    final bool isMulti = _isMultiSelectQuestion(q);
                     final String text = q['question_text'] as String? ?? q['question'] as String? ?? '';
                     final currentAnswer = _quickReplyAnswers[qId];
                     final bool isOtherSelected = _otherSelectedQuestions.contains(qId);
@@ -3389,9 +3602,12 @@ class _ChatScreenState extends State<ChatScreen> {
                           ],
                         ],
                       );
-                    } else if (type == 'multiple_choice') {
+                    } else if (type == 'multiple_choice' || isMulti) {
                       List<String> rawOptions = List<String>.from(q['options'] ?? []);
                       List<String> options = rawOptions.where((o) => !o.toLowerCase().startsWith('other')).toList();
+                      final List<String> multiSelected = currentAnswer is List
+                          ? List<String>.from(currentAnswer.map((e) => e.toString()))
+                          : <String>[];
 
                       inputWidget = Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3401,15 +3617,24 @@ class _ChatScreenState extends State<ChatScreen> {
                             spacing: 6,
                             runSpacing: 4,
                             children: [
-                              ...options.map((opt) => _quickChip(
-                                opt,
-                                !isOtherSelected && currentAnswer == opt,
-                                () => _selectStandardOption(qId, opt),
-                              )),
+                              ...options.map((opt) {
+                                final bool isSelected = isMulti
+                                    ? multiSelected.contains(opt)
+                                    : (!isOtherSelected && currentAnswer == opt);
+                                return _quickChip(
+                                  opt,
+                                  isSelected,
+                                  () => isMulti
+                                      ? _toggleMultiOption(qId, opt)
+                                      : _selectStandardOption(qId, opt),
+                                  isMulti: isMulti,
+                                );
+                              }),
                               _quickChip(
                                 "Other",
                                 isOtherSelected,
-                                () => _toggleOther(qId),
+                                () => _toggleOther(qId, isMulti: isMulti),
+                                isMulti: isMulti,
                               ),
                             ],
                           ),
@@ -3420,7 +3645,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: TextField(
                                 controller: _getOtherController(qId),
                                 onChanged: (val) {
-                                  _quickReplyAnswers[qId] = val.trim().isNotEmpty ? "Other: $val" : "Other";
+                                  if (!isMulti) {
+                                    _quickReplyAnswers[qId] = val.trim().isNotEmpty ? "Other: $val" : "Other";
+                                  }
                                 },
                                 decoration: InputDecoration(
                                   hintText: "Please specify (type here...)",
@@ -3451,6 +3678,13 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(text, style: const TextStyle(fontSize: 12, color: Color(0xFF0A2540), fontWeight: FontWeight.w500)),
+                          if (isMulti) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              "Select all that apply",
+                              style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600, fontStyle: FontStyle.italic),
+                            ),
+                          ],
                           const SizedBox(height: 4),
                           inputWidget,
                         ],
@@ -3474,12 +3708,24 @@ class _ChatScreenState extends State<ChatScreen> {
                           final q = questions[i];
                           final qId = (q['id'] as num?)?.toInt() ?? i;
                           final qText = q['question_text'] as String? ?? q['question'] as String? ?? 'Q${i + 1}';
+                          final bool qIsMulti = _isMultiSelectQuestion(q);
+                          final ans = _quickReplyAnswers[qId];
                           String? finalAns;
-                          if (_otherSelectedQuestions.contains(qId)) {
+                          if (qIsMulti) {
+                            final List<String> parts = ans is List
+                                ? ans.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+                                : <String>[];
+                            if (_otherSelectedQuestions.contains(qId)) {
+                              final typed = _getOtherController(qId).text.trim();
+                              parts.add(typed.isNotEmpty ? "Other: $typed" : "Other");
+                            }
+                            if (parts.isNotEmpty) {
+                              finalAns = parts.join(", ");
+                            }
+                          } else if (_otherSelectedQuestions.contains(qId)) {
                             final typed = _getOtherController(qId).text.trim();
-                            finalAns = typed.isNotEmpty ? "Other: $typed" : (_quickReplyAnswers[qId]?.toString() ?? "Other");
+                            finalAns = typed.isNotEmpty ? "Other: $typed" : (ans?.toString() ?? "Other");
                           } else {
-                            final ans = _quickReplyAnswers[qId];
                             if (ans != null && ans.toString().isNotEmpty) {
                               finalAns = ans.toString();
                             }
@@ -3524,7 +3770,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _quickChip(String label, bool selected, VoidCallback onTap) {
+  Widget _quickChip(String label, bool selected, VoidCallback onTap, {bool isMulti = false}) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -3534,7 +3780,34 @@ class _ChatScreenState extends State<ChatScreen> {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: selected ? const Color(0xFF0052CC) : Colors.grey.shade300),
         ),
-        child: Text(label, style: TextStyle(fontSize: 12, color: selected ? Colors.white : const Color(0xFF0A2540), fontWeight: selected ? FontWeight.bold : FontWeight.normal)),
+        child: isMulti
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                    size: 14,
+                    color: selected ? Colors.white : Colors.grey.shade600,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: selected ? Colors.white : const Color(0xFF0A2540),
+                      fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                ],
+              )
+            : Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: selected ? Colors.white : const Color(0xFF0A2540),
+                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                ),
+              ),
       ),
     );
   }

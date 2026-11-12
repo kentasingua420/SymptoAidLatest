@@ -77,14 +77,24 @@ def classify_gemini_error(e: Exception, model_name: str, key_index: int) -> dict
             "summary": f"Model '{model_name}' is not found or has been retired/deprecated by Google API.",
             "suggestion": f"The model '{model_name}' is no longer available. Please update models_to_try in ai_engine.py to active models (e.g. gemini-2.5-flash, gemini-2.0-flash)."
         }
-    elif "403" in err_str or "permission" in err_str.lower() or "PERMISSION_DENIED" in err_str or "api_key_invalid" in err_str.lower():
+    elif (
+        "401" in err_str
+        or "403" in err_str
+        or "unauthenticated" in err_str.lower()
+        or "permission" in err_str.lower()
+        or "PERMISSION_DENIED" in err_str
+        or "api_key_invalid" in err_str.lower()
+        or "api key not valid" in err_str.lower()
+    ):
+        is_401 = "401" in err_str or "unauthenticated" in err_str.lower() or "api key not valid" in err_str.lower()
+        code_str = "401" if is_401 else "403"
         return {
-            "error_code": "403",
-            "error_type": "PERMISSION_DENIED",
+            "error_code": code_str,
+            "error_type": "INVALID_OR_UNAUTHORIZED_KEY" if is_401 else "PERMISSION_DENIED",
             "severity": "ERROR",
-            "title": "Key Permission Denied (403)",
-            "summary": f"Google Account Key #{key_index + 1} is unauthorized, invalid, or expired.",
-            "suggestion": f"Check GEMINI_API_KEY_{key_index + 1} in your environment variables. Ensure Generative Language API is enabled in Google Cloud / AI Studio."
+            "title": f"API Key Invalid / Unauthorized ({code_str})",
+            "summary": f"Google Account Key #{key_index + 1} is invalid, expired, or lacks free-tier access ({code_str}).",
+            "suggestion": f"Replace GEMINI_API_KEY{'' if key_index == 0 else f'_{key_index + 1}'} in .env / Render environment variables with a fresh AIzaSy... key from Google AI Studio."
         }
     else:
         clean_err = err_str.replace('\n', ' ').strip()
@@ -653,9 +663,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Watery loose stools (LBM / diarrhea)", "Nausea or vomiting", "Acid reflux, heartburn, or gas (kabag)", "Fever, chills, or body weakness"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Diarrhea / LBM", "Vomiting", "Fever", "Bloating / gas (kabag)", "None, just stomach pain"]
             },
             {
                 "id": 3,
@@ -689,9 +699,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Visible swelling or warmth around joint", "Numbness, tingling, or weakness", "Cannot bear weight or walk properly", "Muscle soreness only"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Swelling", "Numbness / tingling", "Cannot bear weight", "Redness / warmth", "None, just pain"]
             },
             {
                 "id": 4,
@@ -713,9 +723,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Shooting pain down legs or buttocks (Sciatica)", "Numbness or tingling in arms/legs", "Stiff neck unable to turn head", "Muscle tightness & spasms only"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Numbness / tingling", "Stiff neck", "Leg pain (sciatica)", "Muscle spasms", "None, just muscle pain"]
             },
             {
                 "id": 3,
@@ -743,9 +753,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Nausea, vomiting, or sensitivity to light/sound", "Dizziness, eye strain, or blurred vision", "Fever or stiff neck (Seek prompt care)", "None, just head pain"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Nausea", "Dizziness", "Light sensitivity", "Fever", "None, just headache"]
             },
             {
                 "id": 3,
@@ -773,9 +783,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Chills & severe muscle/body aches", "Cough, runny nose, or sore throat", "Rashes, bleeding gums, or pain behind eyes", "None, just elevated temperature"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Chills", "Body aches", "Cough", "Headache", "None, just fever"]
             },
             {
                 "id": 3,
@@ -803,9 +813,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Runny or blocked nose (sipon)", "Fever or body chills", "Sore throat or chest soreness", "Shortness of breath or wheezing"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Runny nose (sipon)", "Fever", "Sore throat", "Shortness of breath", "None, just cough"]
             },
             {
                 "id": 3,
@@ -833,9 +843,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Fever or body chills", "Swollen painful neck lymph nodes", "Cough, runny nose, or headache", "None, just sore throat"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Fever", "Cough", "Runny nose (sipon)", "Swollen neck glands", "None, just sore throat"]
             },
             {
                 "id": 3,
@@ -869,9 +879,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Shortness of breath or difficulty breathing", "Cold sweating, dizziness, or nausea", "Fast pounding heartbeat (palpitations)", "None of these"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Shortness of breath", "Cold sweating", "Dizziness", "Nausea", "None of these"]
             },
             {
                 "id": 4,
@@ -899,9 +909,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Fever or body chills", "Throbbing headache or ear pain", "Bad taste or pus draining from gums", "Difficulty opening mouth or chewing"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Fever", "Swollen cheek", "Headache", "Ear pain", "None, just toothache"]
             },
             {
                 "id": 4,
@@ -929,9 +939,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Contact with someone who has sore eyes (Viral)", "Sneezing, runny nose, or facial itch", "Headache or fever", "None of these"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Watery / itchy eye", "Blurred vision", "Light sensitivity", "Runny nose", "None of these"]
             },
             {
                 "id": 4,
@@ -959,9 +969,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Fever or body chills", "Dizziness or spinning sensation (Vertigo)", "Swelling or tenderness behind ear", "None, just ear pain"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Fever", "Dizziness", "Muffled hearing", "Fluid draining", "None, just ear pain"]
             },
             {
                 "id": 4,
@@ -989,9 +999,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have lower stomach pressure, lower back pain, or fever?",
-                "type": "multiple_choice",
-                "options": ["Lower stomach / pelvic ache (puson)", "Lower back or flank pain with fever", "Chills or vomiting", "No other symptoms, just stinging urine"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Lower belly pain (puson)", "Lower back pain", "Fever", "Chills", "None, just burning urine"]
             },
             {
                 "id": 4,
@@ -1043,9 +1053,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 2,
-                "question_text": "Do you have any other accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Nausea, cold sweats, or vomiting", "Ringing in ears (tinnitus) or ear fullness", "Blurred vision or sudden headache", "None, just unsteady"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Nausea", "Cold sweats", "Headache", "Ringing in ears", "None, just dizzy"]
             },
             {
                 "id": 3,
@@ -1079,9 +1089,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             },
             {
                 "id": 3,
-                "question_text": "Do you have any dangerous accompanying symptoms?",
-                "type": "multiple_choice",
-                "options": ["Swelling of lips, eyes, or face (Urgent)", "Difficulty breathing or tight throat (Emergency ER)", "High fever with spreading rash", "Mild localized itch only"]
+                "question_text": "Do you have any accompanying symptoms?",
+                "type": "multi_select",
+                "options": ["Lip / face swelling", "Difficulty breathing", "Fever", "Spreading hives", "None, just mild rash"]
             },
             {
                 "id": 4,
@@ -1102,9 +1112,9 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
         },
         {
             "id": 2,
-            "question_text": "Do you have any other accompanying symptoms?",
-            "type": "multiple_choice",
-            "options": ["Fever, chills, or sweating", "Nausea, vomiting, or stomach ache", "Headache, cough, or body weakness", "None, just this discomfort"]
+            "question_text": "Do you have any accompanying symptoms?",
+            "type": "multi_select",
+            "options": ["Fever", "Headache", "Nausea", "Body weakness", "None, just this discomfort"]
         },
         {
             "id": 3,
@@ -1139,10 +1149,25 @@ def _sanitize_clarifying_questions(questions: list, symptoms_text: str = "", pre
             continue
 
         q_type = str(q.get("type") or "multiple_choice").lower().strip()
+        q_lower = q_text.lower()
         if "slider" in q_type or "scale" in q_type:
             q_type = "slider"
         elif "yes" in q_type or "boolean" in q_type or "binary" in q_type:
             q_type = "yes_no"
+        elif (
+            "multi_select" in q_type
+            or "checkbox" in q_type
+            or "multiselect" in q_type
+            or any(k in q_lower for k in [
+                "accompanying symptom",
+                "other symptom",
+                "associated symptom",
+                "select all",
+                "iba pang sintomas",
+                "ubang sintomas",
+            ])
+        ):
+            q_type = "multi_select"
         else:
             q_type = "multiple_choice"
 
@@ -2081,7 +2106,11 @@ async def call_gemini_analysis(
            3. Wound cleaning: "Have you washed the wound with soap and running water?"
            4. Pain rating: "How severe is your pain from 1-10?"
          * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
-       - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
+       - SINGLE-SYMPTOM OPTIONS & MULTI-SELECT RULE (DOCTOR-APPROVED CLINICAL ACCURACY):
+         * For any question asking about accompanying or other symptoms (e.g. "Do you have any accompanying symptoms?"), you MUST set "type": "multi_select" so the patient can check multiple symptoms at once.
+         * NEVER bundle or combine multiple symptoms into one choice (NEVER write "Chills and body aches", "Cough, sore throat, or colds", "Fever and cough", or "Nausea or vomiting"). Every option MUST be strictly ONE individual symptom (e.g., "Chills", "Body aches", "Cough", "Headache").
+         * Keep accompanying symptom options concise to avoid UI clutter: list ONLY the top 4 single symptoms plus 1 "None, just [main symptom]" option (5 options total; the mobile app automatically adds an "Other" text input for anything else).
+       - Always include 1 slider for severity / pain (1-10) and practical single-select (multiple_choice / yes_no) or multi_select options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -2183,7 +2212,7 @@ async def call_gemini_analysis(
       "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
       "clarifying_questions": [
           {{"id": 1, "question_text": "What is your measured body temperature or warmth?", "type": "multiple_choice", "options": ["Below 37.5°C (Mild)", "37.5°C - 38.5°C (Moderate)", "Above 38.5°C (High fever)", "Not measured yet"]}},
-          {{"id": 2, "question_text": "Do you have other accompanying symptoms?", "type": "multiple_choice", "options": ["Chills & body aches", "Cough or sore throat", "Rashes or vomiting", "None, just fever"]}},
+          {{"id": 2, "question_text": "Do you have any accompanying symptoms?", "type": "multi_select", "options": ["Chills", "Body aches", "Cough", "Headache", "None, just fever"]}},
           {{"id": 3, "question_text": "How many days have you had this fever?", "type": "multiple_choice", "options": ["Just started today", "1-2 days", "3 or more days"]}},
           {{"id": 4, "question_text": "Rate your overall discomfort from 1 to 10", "type": "slider", "min": 1, "max": 10}}
       ],
@@ -2256,8 +2285,14 @@ async def call_gemini_analysis(
                     elif "404" in err_str:
                         print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
                         break  
-                    elif "403" in err_str or "PERMISSION_DENIED" in err_str:
-                        print(f"[Key {client_index+1}] Key permission denied/invalid (403). Skipping entire key...")
+                    elif (
+                        "401" in err_str
+                        or "403" in err_str
+                        or "UNAUTHENTICATED" in err_str
+                        or "PERMISSION_DENIED" in err_str
+                        or "API key not valid" in err_str
+                    ):
+                        print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Skipping entire key...")
                         key_is_dead = True
                         break
                     else:
@@ -2603,7 +2638,11 @@ async def stream_gemini_analysis(
            3. Wound cleaning: "Have you washed the wound with soap and running water?"
            4. Pain rating: "How severe is your pain from 1-10?"
          * FOR ANY OTHER SYMPTOM: Always identify the most probable daily physiological triggers, accompanying signs, and clinical indicators, and ask about them directly.
-       - Always include 1 slider for severity / pain (1-10) and practical multiple-choice or yes/no options.
+       - SINGLE-SYMPTOM OPTIONS & MULTI-SELECT RULE (DOCTOR-APPROVED CLINICAL ACCURACY):
+         * For any question asking about accompanying or other symptoms (e.g. "Do you have any accompanying symptoms?"), you MUST set "type": "multi_select" so the patient can check multiple symptoms at once.
+         * NEVER bundle or combine multiple symptoms into one choice (NEVER write "Chills and body aches", "Cough, sore throat, or colds", "Fever and cough", or "Nausea or vomiting"). Every option MUST be strictly ONE individual symptom (e.g., "Chills", "Body aches", "Cough", "Headache").
+         * Keep accompanying symptom options concise to avoid UI clutter: list ONLY the top 4 single symptoms plus 1 "None, just [main symptom]" option (5 options total; the mobile app automatically adds an "Other" text input for anything else).
+       - Always include 1 slider for severity / pain (1-10) and practical single-select (multiple_choice / yes_no) or multi_select options.
        - Output these questions in the 'clarifying_questions' JSON array so Quick Reply buttons render in the mobile app.
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
@@ -2660,7 +2699,7 @@ async def stream_gemini_analysis(
       "reply": "Your empathetic, context-aware response here. Ask clarifying questions if the symptom is vague. Provide full advice if detailed.",
       "clarifying_questions": [
           {{"id": 1, "question_text": "What is your measured body temperature or warmth?", "type": "multiple_choice", "options": ["Below 37.5°C (Mild)", "37.5°C - 38.5°C (Moderate)", "Above 38.5°C (High fever)", "Not measured yet"]}},
-          {{"id": 2, "question_text": "Do you have other accompanying symptoms?", "type": "multiple_choice", "options": ["Chills & body aches", "Cough or sore throat", "Rashes or vomiting", "None, just fever"]}},
+          {{"id": 2, "question_text": "Do you have any accompanying symptoms?", "type": "multi_select", "options": ["Chills", "Body aches", "Cough", "Headache", "None, just fever"]}},
           {{"id": 3, "question_text": "How many days have you had this fever?", "type": "multiple_choice", "options": ["Just started today", "1-2 days", "3 or more days"]}},
           {{"id": 4, "question_text": "Rate your overall discomfort from 1 to 10", "type": "slider", "min": 1, "max": 10}}
       ],
@@ -2807,8 +2846,14 @@ async def stream_gemini_analysis(
                     elif "404" in err_str:
                         print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
                         break
-                    elif "403" in err_str or "PERMISSION_DENIED" in err_str:
-                        print(f"[Key {client_index+1}] Key permission denied/invalid (403). Skipping entire key...")
+                    elif (
+                        "401" in err_str
+                        or "403" in err_str
+                        or "UNAUTHENTICATED" in err_str
+                        or "PERMISSION_DENIED" in err_str
+                        or "API key not valid" in err_str
+                    ):
+                        print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Skipping entire key...")
                         key_is_dead = True
                         break
                     else:

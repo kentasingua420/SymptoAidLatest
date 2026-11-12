@@ -1430,14 +1430,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             try {
                               final prefs =
                                   await SharedPreferences.getInstance();
-                              final int? userId = prefs.getInt('user_id');
-                              final response = await http.post(
-                                Uri.parse(
-                                  '$backendUrl/api/user/request-delete',
-                                ),
-                                headers: {'Content-Type': 'application/json'},
-                                body: jsonEncode({'user_id': userId}),
-                              );
+                              final int? userId = prefs.getInt('user_id') ?? _userId;
+                              if (userId == null) {
+                                throw Exception('Missing active user ID.');
+                              }
+                              final response = await http
+                                  .post(
+                                    Uri.parse(
+                                      '$backendUrl/api/user/request-delete',
+                                    ),
+                                    headers: {'Content-Type': 'application/json'},
+                                    body: jsonEncode({'user_id': userId}),
+                                  )
+                                  .timeout(const Duration(seconds: 15));
                               if (response.statusCode == 200) {
                                 await prefs.clear();
                                 if (!mounted) return;

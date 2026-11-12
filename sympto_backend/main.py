@@ -1,4 +1,5 @@
 import json
+import math
 import re  
 import bcrypt 
 import os 
@@ -107,13 +108,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 52
-APP_LATEST_VERSION_NAME = "1.3.21"
+APP_LATEST_VERSION_CODE = 53
+APP_LATEST_VERSION_NAME = "1.3.22"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Health Track Timer Alert Badge: Dashboard now shows a live red notification badge when a symptom check-in timer completes.\n"
-    "• Follow-Up Prompt: When the countdown finishes, Health Track automatically asks if your symptom is better now and displays a clean '1 Timer Done' indicator.\n"
-    "• Accurate Check-In Timers: Precise epoch millisecond tracking keeps 4-hour and 24-hour countdown timers exact with zero drift."
+    "• Multi-Select Symptom Checkboxes: Unbundled single-symptom Quick Reply options let you check multiple accompanying symptoms plus 'Other' at the same time.\n"
+    "• Cloud Chat History Sync: Your consultation chat conversation now stays saved and restores automatically after logging out and logging back in.\n"
+    "• Profile & Account Improvements: Refined the Religion field label and improved account deletion countdown accuracy & AI key failover."
 )
 
 @app.get("/api/app-version")
@@ -742,8 +743,58 @@ def ensure_offline_symptoms_table():
         if cursor: cursor.close()
         if conn: conn.close()
 
+def _ensure_user_chat_threads_table(cursor):
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS user_chat_threads (
+            user_id INT NOT NULL,
+            chat_tab VARCHAR(20) NOT NULL DEFAULT 'self',
+            messages_json LONGTEXT NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, chat_tab)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+
+def ensure_user_chat_threads_table():
+    """Create user_chat_threads table on startup if missing."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _ensure_user_chat_threads_table(cursor)
+        conn.commit()
+    except Exception as e:
+        print(f"user_chat_threads table setup failed: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+def ensure_user_deletion_columns():
+    """Ensure account deletion tracking columns exist on the users table."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        for col_sql in [
+            "ALTER TABLE users ADD COLUMN delete_requested BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE users ADD COLUMN account_status VARCHAR(50) DEFAULT 'ACTIVE'",
+            "ALTER TABLE users ADD COLUMN deletion_scheduled_at DATETIME NULL DEFAULT NULL",
+        ]:
+            try:
+                cursor.execute(col_sql)
+                conn.commit()
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"users deletion columns check failed: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
 async def _run_startup_checks():
     try:
+        await asyncio.to_thread(ensure_user_deletion_columns)
         await asyncio.to_thread(ensure_user_activity_log_table)
         await asyncio.to_thread(ensure_user_trusted_devices_table)
         await asyncio.to_thread(ensure_user_active_sessions_table)
@@ -752,6 +803,7 @@ async def _run_startup_checks():
         await asyncio.to_thread(ensure_ai_token_usage_table)
         await asyncio.to_thread(ensure_ai_error_logs_table)
         await asyncio.to_thread(ensure_offline_symptoms_table)
+        await asyncio.to_thread(ensure_user_chat_threads_table)
         print("[DB] Background schema verifications completed successfully.")
     except Exception as e:
         print(f"[DB WARN] Background schema verification issue: {e}")
@@ -1562,15 +1614,16 @@ async def login(request: LoginRequest):
                         }
                     elif status == "SCHEDULED_DELETE" or scheduled_at is not None:
                         days_left = 15
-                        if scheduled_at:
-                            diff = (scheduled_at - datetime.now()).days
-                            days_left = max(0, diff)
+                        pht_scheduled = to_pht(scheduled_at) if scheduled_at else None
+                        if pht_scheduled:
+                            remaining_secs = (pht_scheduled - datetime.now(PHT_TIMEZONE)).total_seconds()
+                            days_left = max(0, math.ceil(remaining_secs / 86400))
                         return {
                             "status": "deletion_scheduled",
                             "user_id": user["id"],
                             "message": f"Your account is scheduled for permanent deletion in {days_left} day(s).",
                             "days_left": days_left,
-                            "deletion_scheduled_at": scheduled_at.isoformat() if scheduled_at else None
+                            "deletion_scheduled_at": pht_scheduled.isoformat() if pht_scheduled else None
                         }
                     
                     has_pin = user["pin_hash"] is not None and user["pin_hash"] != ""
@@ -1981,20 +2034,37 @@ async def deactivate_account(request: UserDeleteRequest):
 async def request_account_deletion(request: UserDeleteRequest):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         scheduled_date = datetime.now() + timedelta(days=15)
         cursor.execute(
             "UPDATE users SET delete_requested = TRUE, account_status = 'SCHEDULED_DELETE', deletion_scheduled_at = %s WHERE id = %s",
             (scheduled_date, request.user_id)
         )
-        conn.commit()
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="User not found")
+        try:
+            cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s", (request.user_id,))
+        except Exception:
+            pass
+        try:
+            cursor.execute("SELECT email FROM users WHERE id = %s", (request.user_id,))
+            urow = cursor.fetchone()
+            uemail = urow.get("email", "") if urow else ""
+            cursor.execute(
+                "INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details) VALUES (%s, %s, '', 'ACCOUNT_DELETE_REQUESTED', 'Scheduled for 15-day deletion')",
+                (request.user_id, uemail)
+            )
+        except Exception:
+            pass
+        conn.commit()
+        pht_sched = to_pht(scheduled_date)
         return {
             "status": "success",
             "message": "Account scheduled for permanent deletion in 15 days",
-            "deletion_scheduled_at": scheduled_date.isoformat()
+            "deletion_scheduled_at": pht_sched.isoformat() if pht_sched else scheduled_date.isoformat()
         }
+    except HTTPException:
+        raise
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
     finally:
@@ -3162,11 +3232,14 @@ async def get_all_users(authorization: str = Header(None)):
         for user in users:
             dates = [d for d in [user.get('created_at'), user.get('updated_at'), user.get('last_assessment')] if d]
             last_active = max(dates) if dates else None
-            user['last_active'] = last_active.isoformat() if last_active else None
-            if user.get('created_at'):
-                user['created_at'] = user['created_at'].isoformat()
-            if user.get('deletion_scheduled_at'):
-                user['deletion_scheduled_at'] = user['deletion_scheduled_at'].isoformat()
+            pht_last_active = to_pht(last_active) if last_active else None
+            pht_created = to_pht(user.get('created_at')) if user.get('created_at') else None
+            pht_deletion = to_pht(user.get('deletion_scheduled_at')) if user.get('deletion_scheduled_at') else None
+            user['last_active'] = pht_last_active.isoformat() if pht_last_active else None
+            if pht_created:
+                user['created_at'] = pht_created.isoformat()
+            if pht_deletion:
+                user['deletion_scheduled_at'] = pht_deletion.isoformat()
         return {"status": "success", "users": users}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -3184,6 +3257,10 @@ async def admin_delete_user(user_id: int, authorization: str = Header(None)):
         
         # MySQL should ideally have ON DELETE CASCADE, but to be safe we delete manually
         cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
+        try:
+            cursor.execute("DELETE FROM user_chat_threads WHERE user_id = %s", (user_id,))
+        except Exception:
+            pass
         cursor.execute("DELETE FROM doctor_prescriptions WHERE user_id = %s", (user_id,))
         cursor.execute("DELETE FROM medical_profiles WHERE user_id = %s", (user_id,))
         cursor.execute("DELETE FROM user_profiles WHERE user_id = %s", (user_id,))
@@ -3826,10 +3903,176 @@ async def delete_entire_history(user_id: int):
             cursor.execute("DELETE FROM hidden_symptom_logs WHERE user_id = %s", (user_id,))
         except Exception:
             pass
+        try:
+            cursor.execute("DELETE FROM user_chat_threads WHERE user_id = %s", (user_id,))
+        except Exception:
+            pass
         conn.commit()
         return {"status": "success", "message": "History completely erased from database."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+
+# --- CHAT CONVERSATION SYNC ENDPOINTS (Persists chat bubbles across logout/login & devices) ---
+class ChatMessagesSyncRequest(BaseModel):
+    user_id: int
+    chat_tab: str = "self"
+    messages: list[dict] = []
+
+
+def _build_chat_bubbles_from_logs(logs: list[dict], strip_dependent_tag: bool = False) -> list[dict]:
+    bubbles = []
+    for log in logs:
+        pht_created = to_pht(log.get("created_at"))
+        ts_iso = pht_created.isoformat() if pht_created else datetime.now(PHT_TIMEZONE).isoformat()
+
+        def _parse_json_list(val):
+            if not val:
+                return []
+            if isinstance(val, list):
+                return [str(x) for x in val]
+            try:
+                parsed = json.loads(val)
+                return [str(x) for x in parsed] if isinstance(parsed, list) else [str(val)]
+            except Exception:
+                return [str(val)]
+
+        sym_text = str(log.get("symptoms") or "").strip()
+        if strip_dependent_tag:
+            sym_text = re.sub(r'^\[.*?\]\s*', '', sym_text).strip()
+        ai_text = str(log.get("ai_response") or "").strip()
+        if not sym_text and not ai_text:
+            continue
+
+        # Newest-first ordering matches Flutter ListView(reverse: true): AI bubble at index 0, User at index 1
+        bubbles.append({
+            "text": ai_text,
+            "isUser": False,
+            "triageTier": log.get("triage_tier") or "UNKNOWN",
+            "severityScore": int(log.get("severity_score") or 0),
+            "otcMeds": _parse_json_list(log.get("otc_medications")),
+            "foodsToEat": _parse_json_list(log.get("foods_to_eat")),
+            "foodsToAvoid": _parse_json_list(log.get("foods_to_avoid")),
+            "lifestyleChanges": _parse_json_list(log.get("lifestyle_changes")),
+            "clarifyingQuestions": [],
+            "logId": log.get("id"),
+            "userFeedback": None,
+            "isOfflineGenerated": False,
+            "timestamp": ts_iso,
+        })
+        if sym_text:
+            bubbles.append({
+                "text": sym_text,
+                "isUser": True,
+                "triageTier": "UNKNOWN",
+                "severityScore": 0,
+                "otcMeds": [],
+                "foodsToEat": [],
+                "foodsToAvoid": [],
+                "lifestyleChanges": [],
+                "clarifyingQuestions": [],
+                "logId": None,
+                "userFeedback": None,
+                "isOfflineGenerated": False,
+                "timestamp": ts_iso,
+            })
+    return bubbles
+
+
+@app.get("/api/chat-messages/{user_id}")
+async def get_chat_messages(user_id: int):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        _ensure_user_chat_threads_table(cursor)
+        _ensure_hidden_logs_table(cursor)
+
+        cursor.execute(
+            "SELECT chat_tab, messages_json, updated_at FROM user_chat_threads WHERE user_id = %s",
+            (user_id,)
+        )
+        rows = cursor.fetchall() or []
+        by_tab = {r["chat_tab"]: r for r in rows}
+
+        def _decode_tab(tab_name: str):
+            row = by_tab.get(tab_name)
+            if not row:
+                return False, [], None
+            raw_json = row.get("messages_json") or "[]"
+            try:
+                parsed = json.loads(raw_json)
+                msgs = parsed if isinstance(parsed, list) else []
+            except Exception:
+                msgs = []
+            upd = to_pht(row.get("updated_at"))
+            return True, msgs, (upd.isoformat() if upd else None)
+
+        self_exists, self_msgs, self_upd = _decode_tab("self")
+        dep_exists, dep_msgs, dep_upd = _decode_tab("dependent")
+
+        # Legacy fallback: if user_chat_threads has never been saved yet, reconstruct from recent symptom_logs
+        if not self_exists or not dep_exists:
+            cursor.execute(
+                """SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.severity_score,
+                          sl.otc_medications, sl.foods_to_eat, sl.foods_to_avoid, sl.lifestyle_changes,
+                          sl.created_at
+                   FROM symptom_logs sl
+                   LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
+                   WHERE sl.user_id = %s AND hsl.log_id IS NULL
+                     AND sl.ai_response NOT LIKE '%Offline Assessment%'
+                     AND sl.ai_response NOT LIKE '%offline response%'
+                   ORDER BY sl.created_at DESC, sl.id DESC
+                   LIMIT 15""",
+                (user_id,)
+            )
+            recent_logs = cursor.fetchall() or []
+            if not self_exists:
+                personal_logs = [l for l in recent_logs if not str(l.get("symptoms") or "").startswith("[")][:8]
+                self_msgs = _build_chat_bubbles_from_logs(personal_logs, strip_dependent_tag=False)
+            if not dep_exists:
+                dep_logs = [l for l in recent_logs if str(l.get("symptoms") or "").startswith("[")][:8]
+                dep_msgs = _build_chat_bubbles_from_logs(dep_logs, strip_dependent_tag=True)
+
+        return {
+            "status": "success",
+            "self_exists": self_exists,
+            "dependent_exists": dep_exists,
+            "self_messages": self_msgs,
+            "dependent_messages": dep_msgs,
+            "self_updated_at": self_upd,
+            "dependent_updated_at": dep_upd,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'cursor' in locals(): cursor.close()
+        if 'conn' in locals(): conn.close()
+
+
+@app.post("/api/chat-messages/sync")
+async def sync_chat_messages(request: ChatMessagesSyncRequest):
+    tab = (request.chat_tab or "self").strip().lower()
+    if tab not in ("self", "dependent"):
+        raise HTTPException(status_code=400, detail="Invalid chat_tab. Must be 'self' or 'dependent'.")
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _ensure_user_chat_threads_table(cursor)
+        capped = (request.messages or [])[:60]
+        encoded = json.dumps(capped)
+        cursor.execute(
+            """INSERT INTO user_chat_threads (user_id, chat_tab, messages_json)
+               VALUES (%s, %s, %s)
+               ON DUPLICATE KEY UPDATE messages_json = VALUES(messages_json), updated_at = CURRENT_TIMESTAMP""",
+            (request.user_id, tab, encoded)
+        )
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
