@@ -717,7 +717,7 @@
                                 <label style="font-size:11px; font-weight:700; color:#1e40af; text-transform:uppercase;">
                                     <i class="fa-solid fa-user"></i> Adult OTC Medications (Age 12+ — One per line)
                                 </label>
-                                <textarea id="modalOtcMeds" rows="3" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <textarea id="modalOtcMeds" rows="3" oninput="updateMultiPillWarningIndicator()" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                             </div>
                             <div>
                                 <label style="font-size:11px; font-weight:700; color:#047857; text-transform:uppercase;">
@@ -725,6 +725,27 @@
                                 </label>
                                 <textarea id="modalOtcMedsKids" rows="3" placeholder="Paracetamol Pediatric Drops / Syrup (Calpol / Tempra) — Dosed by weight/age every 4–6 hrs&#10;⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to Reye's Syndrome risk." style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
                             </div>
+                        </div>
+
+                        <!-- Multi-Pill Overdose Safety Note Helper -->
+                        <div id="multiPillSafetyBanner" style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:#92400e;">
+                                    <i class="fa-solid fa-triangle-exclamation" style="color:#d97706;"></i>
+                                    <span>Multi-Pill &amp; Overdose Safety Note</span>
+                                    <span id="multiPillWarningBadge" style="font-size:11px; padding:2px 8px; border-radius:999px; background:#fef3c7; color:#92400e; font-weight:700;">Checking OTC meds...</span>
+                                </div>
+                                <button type="button" id="btnInsertPillWarning" onclick="insertMultiPillWarningNote()" style="padding:5px 10px; font-size:11.5px; font-weight:700; border-radius:6px; border:1px solid #f59e0b; background:#fff; color:#b45309; cursor:pointer;">
+                                    <i class="fa-solid fa-plus"></i> Insert Multi-Pill Warning
+                                </button>
+                            </div>
+                            <p style="margin:0; font-size:11.5px; color:#78350f; line-height:1.45;">
+                                Whenever listing <b>2 or more oral OTC pills or syrups</b> (e.g., Biogesic + Medicol/Dolfenal, or Neozep + Biogesic), always include a <code>⚠️ Note:</code> warning reminding patients <b>NEVER to combine multiple pills together</b> to prevent accidental overdose.
+                            </p>
+                            <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:#78350f; cursor:pointer; user-select:none;">
+                                <input type="checkbox" id="modalAutoMultiPillWarning" checked onchange="updateMultiPillWarningIndicator()" style="width:15px; height:15px; cursor:pointer;">
+                                <span>Auto-append multi-pill overdose warning on save if 2+ oral meds are listed without one</span>
+                            </label>
                         </div>
 
                         <!-- Home Care & Lifestyle -->

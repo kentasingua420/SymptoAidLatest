@@ -3,6 +3,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
+import 'medication_safety_service.dart';
 
 /// A local knowledge base for common symptoms.
 /// Currently contains: Fever
@@ -300,13 +301,14 @@ Based on your symptoms, you may be experiencing a **cough**, which is a natural 
         'Dextromethorphan (Robitussin DM) — For dry, tickly, or hacking cough without phlegm (suppresses coughing fits; take every 6–8 hours)',
         'Warm water with calamansi & honey — Natural soothing remedy for throat tickle and vocal strain',
         'Throat Lozenges (Strepsils / Difflam) — For accompanying raw throat pain or soreness',
+        '⚠️ Note: Match ONE oral cough medicine to your cough type (mucolytic for wet phlegm OR suppressant for dry cough) — NEVER combine wet and dry cough pills together.',
       ],
       'otcMedsKids': [
         'Carbocisteine Pediatric Syrup (Solmux / Loviscol 100mg/5mL) — For productive cough with phlegm in kids >2 yrs (take every 8 hrs)',
         'Ambroxol Pediatric Syrup (Ambrolex 15mg/5mL) — Mucolytic for wet cough in children',
         'Warm calamansi water with honey (HONEY ONLY FOR CHILDREN > 1 YEAR; NEVER give honey to infants under 1 yr due to botulism risk)',
         'Saline nasal drops + bulb syringe to clear post-nasal drip triggering the cough',
-        '⚠️ Do NOT give OTC cough suppressants (like dextromethorphan) to young children without pediatrician guidance.',
+        '⚠️ Do NOT give OTC cough suppressants (like dextromethorphan) to young children without pediatrician guidance, and do not combine multiple cough syrups together.',
       ],
       'foodsToEat': [
         'Warm chicken broth, soups, and lugaw',
@@ -363,7 +365,8 @@ Based on your symptoms, you may be experiencing the **common cold** (viral upper
         'Neozep Forte / Decolgen Forte (Phenylephrine + Paracetamol) — For clogged nose, sinus pressure, headache & mild fever (1 tablet every 6 hours)',
         'Cetirizine (Alnix / Virlix 10mg) or Loratadine (Allerta 10mg) — For clear runny nose, allergic sneezing & itchy eyes (1 tablet daily at bedtime)',
         'Saline Nasal Spray (Sterimar / Muconase) — For safe non-medicated nasal flushing to clear blocked airways',
-        'Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone; do NOT combine with Neozep/Decolgen)',
+        'Paracetamol (Biogesic 500mg) — For fever or headache (only if taking an antihistamine alone)',
+        '⚠️ Multi-Pill Overdose Warning: Neozep and Decolgen ALREADY contain Paracetamol. Do NOT combine them with Biogesic/Tempra, and never double up on multiple oral cold or allergy pills together!',
       ],
       'otcMedsKids': [
         'Saline Nasal Drops / Spray (Sterimar Baby / Muconase) — Gentle non-medicated saline drops to loosen mucus in small nasal passages',
@@ -428,6 +431,7 @@ Based on your symptoms, you may be experiencing **abdominal discomfort**, which 
         'Simethicone (Kremil-S Advance / Restime) — For trapped stomach gas, bloating, and kabag',
         'Oral Rehydration Salts (Hydrite / ORS) — For dehydration and fluid loss if accompanied by loose stools or diarrhea',
         'Buscopan (Hyoscine-N-butylbromide 10mg) — For sharp cramping or spasmodic abdominal muscle pain (1 tablet as needed)',
+        '⚠️ Note: Choose only ONE antacid option (e.g. Kremil-S OR Gaviscon) and avoid taking NSAID pain pills (Ibuprofen, Mefenamic Acid) for stomach pain. Never combine multiple oral medications unnecessarily.',
       ],
       'otcMedsKids': [
         'Oral Rehydration Salts (Hydrite / Pedialyte 45) — Essential fluid & electrolyte replenishment for loose stools or vomiting (sip slowly)',
@@ -1496,6 +1500,105 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
     };
   }
 
+  static bool _isOralMedicationOption(String medText) {
+    final lower = medText.toLowerCase();
+    const nonOralKeywords = [
+      'band-aid',
+      'bandage',
+      'gauze',
+      'antiseptic',
+      'povidone',
+      'betadine',
+      'ointment',
+      'cream',
+      'lotion',
+      'compress',
+      'saline',
+      'mouth rinse',
+      'salt water',
+      'rest in ',
+      'sterile ',
+      'humidifier',
+      'steam inhalation',
+      'probiotic',
+      'bulb syringe',
+    ];
+    if (nonOralKeywords.any(lower.contains)) return false;
+
+    final info = MedicationSafetyService.getMedicationInfo(medText);
+    return !info.isSoothingComplementary &&
+        (info.format == RemedyFormat.pill ||
+            info.format == RemedyFormat.soothingLiquid);
+  }
+
+  static bool _hasExistingMultiPillWarning(List<String> warnings) {
+    return warnings.any((w) {
+      final wl = w.toLowerCase();
+      return wl.contains('choose only one') ||
+          wl.contains('multiple') ||
+          wl.contains('combine') ||
+          wl.contains('together') ||
+          wl.contains('overdose') ||
+          wl.contains('double-dose') ||
+          wl.contains('double up') ||
+          wl.contains('do not take both');
+    });
+  }
+
+  static void _appendMultiPillSafetyWarnings({
+    required List<String> adultMeds,
+    required List<String> kidsMeds,
+    required List<String> warnings,
+  }) {
+    if (_hasExistingMultiPillWarning(warnings)) return;
+
+    final oralAdults = adultMeds.where(_isOralMedicationOption).toList();
+    bool hasParacetamolOverlap = false;
+    bool hasNsaidOverlap = false;
+
+    for (int i = 0; i < oralAdults.length; i++) {
+      for (int j = i + 1; j < oralAdults.length; j++) {
+        final interaction = MedicationSafetyService.checkInteraction(
+          activeDrug: oralAdults[i],
+          candidateDrug: oralAdults[j],
+        );
+        if (interaction.type == RemedyInteractionType.sameDrugOverdoseRisk) {
+          hasParacetamolOverlap = true;
+        } else if (interaction.type == RemedyInteractionType.nsaidOverlapRisk) {
+          hasNsaidOverlap = true;
+        }
+      }
+    }
+
+    if (hasParacetamolOverlap) {
+      warnings.add(
+        '⚠️ Multi-Pill Overdose Warning: More than one listed medicine contains Paracetamol. Choose only ONE option and NEVER combine them together to avoid liver damage or overdose.',
+      );
+      return;
+    }
+
+    if (hasNsaidOverlap) {
+      warnings.add(
+        '⚠️ Multi-NSAID Warning: Choose only ONE NSAID pain reliever above; NEVER take multiple NSAIDs together to prevent stomach bleeding or ulcers.',
+      );
+      return;
+    }
+
+    if (oralAdults.length >= 2) {
+      warnings.add(
+        '⚠️ Medication Safety Note: Choose only ONE appropriate oral medicine above at a time. NEVER combine or take multiple pills together without doctor\'s advice to avoid accidental overdose.',
+      );
+      return;
+    }
+
+    final oralKids = kidsMeds.where(_isOralMedicationOption).toList();
+    if (oralKids.length >= 2) {
+      warnings.add(
+        '⚠️ Pediatric Multi-Medicine Note: Choose only ONE appropriate pediatric syrup/drops option unless directed by a pediatrician; NEVER double-dose or combine multiple medicines together.',
+      );
+    }
+  }
+
   /// Normalizes keys from backend camelCase or snake_case into the exact schema required,
   /// displaying both Adult (12+) and Kids (<12) OTC formulations with clear labels and pregnancy/maternal contraindication safety.
   static Map<String, dynamic> _normalizeEntry(
@@ -1595,7 +1698,29 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
         replyText += '\n\n⚠️ **Maternal Safety Note:** Because you are currently $statusLabel, avoid NSAIDs (Ibuprofen, Mefenamic Acid) and oral decongestants. Always consult your OB-GYN or attending doctor before taking any medication.';
       }
     } else {
-      finalOtc = rawOtc;
+      finalOtc = List<String>.from(rawOtc);
+    }
+
+    // 3. Enforce multi-pill / overdose prevention warnings on final visible OTC meds
+    final visibleAdults = finalOtc
+        .where((m) => m.startsWith('[12+ Adult]'))
+        .map((m) => m.substring('[12+ Adult]'.length).trim())
+        .toList();
+    final visibleKids = finalOtc
+        .where((m) => m.startsWith('[<12 Kids]'))
+        .map((m) => m.substring('[<12 Kids]'.length).trim())
+        .toList();
+    final existingWarnings = finalOtc.where(isWarningItem).toList();
+    if (!_hasExistingMultiPillWarning(existingWarnings)) {
+      final autoWarnings = <String>[];
+      _appendMultiPillSafetyWarnings(
+        adultMeds: visibleAdults,
+        kidsMeds: visibleKids,
+        warnings: autoWarnings,
+      );
+      for (final w in autoWarnings) {
+        if (!finalOtc.contains(w)) finalOtc.add(w);
+      }
     }
 
     return {

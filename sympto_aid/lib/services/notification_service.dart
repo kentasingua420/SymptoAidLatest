@@ -19,6 +19,33 @@ class NotificationService {
   static const String channelDesc =
       'High-priority medical alarm that rings when your recovery interval completes.';
 
+  static const String checkInChannelId = 'sympto_checkin_v1';
+  static const String checkInChannelName = 'Recovery Check-In Reminders';
+  static const String checkInChannelDesc =
+      'Notifies you when your symptom recovery check-in timer ends.';
+
+  static bool _isInitialized = false;
+  static bool _pendingHealthTrackLaunch = false;
+
+  /// Consumes pending navigation flag when app was launched by tapping a check-in notification.
+  static bool consumePendingHealthTrackLaunch() {
+    final val = _pendingHealthTrackLaunch;
+    _pendingHealthTrackLaunch = false;
+    return val;
+  }
+
+  /// Android high-priority notification channel for symptom recovery check-in timers
+  static const AndroidNotificationChannel _androidCheckInChannel =
+      AndroidNotificationChannel(
+    checkInChannelId,
+    checkInChannelName,
+    description: checkInChannelDesc,
+    importance: Importance.max,
+    playSound: true,
+    enableVibration: true,
+    showBadge: true,
+  );
+
   /// Android high-priority notification channel
   static final AndroidNotificationChannel _androidChannel =
       AndroidNotificationChannel(
@@ -88,7 +115,7 @@ class NotificationService {
     }
 
     const androidSettings =
-        AndroidInitializationSettings('app_icon');
+        AndroidInitializationSettings('ic_stat_symptoaid');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -105,7 +132,17 @@ class NotificationService {
         initSettings,
         onDidReceiveNotificationResponse: _onNotificationTapped,
       );
+      _isInitialized = inited ?? true;
       debugPrint('NotificationService initialized successfully: $inited');
+
+      final launchDetails =
+          await _notificationsPlugin.getNotificationAppLaunchDetails();
+      final payload = launchDetails?.notificationResponse?.payload;
+      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+          (payload == 'health_track' ||
+              (payload != null && payload.startsWith('checkin:')))) {
+        _pendingHealthTrackLaunch = true;
+      }
     } catch (e) {
       debugPrint('Error during _notificationsPlugin.initialize: $e');
     }
@@ -121,6 +158,7 @@ class NotificationService {
           AndroidFlutterLocalNotificationsPlugin>();
       if (android != null) {
         await android.createNotificationChannel(_androidChannel);
+        await android.createNotificationChannel(_androidCheckInChannel);
         // Clean up legacy stale channels to prevent OS audio confusion
         for (final stale in [
           'sympto_pill_chime_v1',
@@ -197,10 +235,147 @@ class NotificationService {
 
   /// Handles notification tap, routing user directly to Health Track
   static void _onNotificationTapped(NotificationResponse response) {
-    if (response.payload == 'health_track') {
-      navigatorKey.currentState?.push(
-        MaterialPageRoute(builder: (_) => const HealthProgressScreen()),
+    final payload = response.payload;
+    if (payload == 'health_track' ||
+        (payload != null && payload.startsWith('checkin:'))) {
+      if (navigatorKey.currentState != null) {
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const HealthProgressScreen()),
+        );
+      } else {
+        _pendingHealthTrackLaunch = true;
+      }
+    }
+  }
+
+  /// Deterministic, cross-restart stable notification ID per symptomKey
+  static int checkInNotificationId(String symptomKey) {
+    int hash = 2166136261;
+    final normalized = symptomKey.toLowerCase().trim();
+    for (int i = 0; i < normalized.length; i++) {
+      hash ^= normalized.codeUnitAt(i);
+      hash = (hash * 16777619) & 0x7FFFFFFF;
+    }
+    return 10000 + (hash % 80000);
+  }
+
+  /// Schedules a system notification for when a symptom's recovery check-in timer finishes.
+  static Future<void> scheduleSymptomCheckInReminder({
+    required String symptomKey,
+    required String symptomName,
+    required String personLabel,
+    required DateTime scheduledTime,
+    required Duration interval,
+  }) async {
+    try {
+      if (!_isInitialized) {
+        await initialize();
+      }
+      final duration = scheduledTime.difference(DateTime.now());
+      if (duration.isNegative || duration.inSeconds < 2) return;
+
+      await _registerAndroidChannel();
+
+      final int id = checkInNotificationId(symptomKey);
+      final String whoTag =
+          (personLabel.isNotEmpty && personLabel != 'Myself')
+              ? ' ($personLabel)'
+              : '';
+      final String intervalStr = interval.inHours >= 24
+          ? '24h'
+          : (interval.inHours >= 1
+              ? '${interval.inHours}h'
+              : '${interval.inMinutes}m');
+
+      final String title = 'How is your $symptomName$whoTag now?';
+      final String body =
+          'Your $intervalStr recovery check-in timer has ended. Tap to open My Health Track and update how you feel.';
+
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          checkInChannelId,
+          checkInChannelName,
+          channelDescription: checkInChannelDesc,
+          importance: Importance.max,
+          priority: Priority.high,
+          playSound: true,
+          enableVibration: true,
+          channelShowBadge: true,
+          autoCancel: true,
+          category: AndroidNotificationCategory.reminder,
+          visibility: NotificationVisibility.public,
+          ticker: 'Symptom recovery check-in ready',
+          icon: 'ic_stat_symptoaid',
+          color: const Color(0xFF0052CC),
+          largeIcon: const DrawableResourceAndroidBitmap('app_icon'),
+          styleInformation: BigTextStyleInformation(
+            body,
+            contentTitle: title,
+          ),
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
       );
+
+      final tzTime = tz.TZDateTime.now(tz.local).add(duration);
+      final payload = 'checkin:$symptomKey';
+
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tzTime,
+          details,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: payload,
+        );
+      } catch (e) {
+        debugPrint('Check-in exactAllowWhileIdle failed ($e), trying alarmClock...');
+        try {
+          await _notificationsPlugin.zonedSchedule(
+            id,
+            title,
+            body,
+            tzTime,
+            details,
+            androidScheduleMode: AndroidScheduleMode.alarmClock,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: payload,
+          );
+        } catch (e2) {
+          debugPrint('Check-in alarmClock failed ($e2), trying inexactAllowWhileIdle...');
+          await _notificationsPlugin.zonedSchedule(
+            id,
+            title,
+            body,
+            tzTime,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: payload,
+          );
+        }
+      }
+      debugPrint('Scheduled check-in notification #$id for $symptomName at $scheduledTime');
+    } catch (e) {
+      debugPrint('Error scheduling symptom check-in reminder: $e');
+    }
+  }
+
+  /// Cancels the scheduled recovery check-in notification for a specific symptom.
+  static Future<void> cancelSymptomCheckInReminder(String symptomKey) async {
+    try {
+      await _notificationsPlugin.cancel(checkInNotificationId(symptomKey));
+    } catch (e) {
+      debugPrint('Error canceling symptom check-in reminder: $e');
     }
   }
 

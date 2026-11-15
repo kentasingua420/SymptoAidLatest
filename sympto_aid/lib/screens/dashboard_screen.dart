@@ -16,6 +16,7 @@ import '../services/app_update_service.dart';
 import '../services/offline_symptom_service.dart';
 import '../services/session_service.dart';
 import '../services/saved_profiles_service.dart';
+import '../services/notification_service.dart';
 import '../utils/responsive.dart';
 import '../utils/app_toast.dart';
 
@@ -52,10 +53,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadDashboardData();
     // Start active single-session monitoring
     SessionService.startMonitoring();
-    // Check for app updates right on the dashboard
+    // Check for app updates right on the dashboard, or open Health Track if launched from notification
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         AppUpdateService.checkForUpdate(context, silent: true);
+        if (NotificationService.consumePendingHealthTrackLaunch()) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const HealthProgressScreen()),
+          ).then((_) => _loadDashboardData());
+        }
       }
     });
     // Auto-check for new announcements every 30 seconds
@@ -85,7 +92,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     for (final val in _cachedActiveTimers) {
       if (val is Map) {
         final status = val['status']?.toString() ?? '';
-        if (status == 'BETTER' || status == 'SAME' || status == 'WORSE') {
+        if (status == 'INITIAL' || status == 'BETTER' || status == 'SAME' || status == 'WORSE') {
           final int? nextDueMs = (val['nextCheckInDueMs'] as num?)?.toInt();
           if (nextDueMs != null) {
             final nextDue = DateTime.fromMillisecondsSinceEpoch(nextDueMs);

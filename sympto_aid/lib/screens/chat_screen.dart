@@ -9,10 +9,12 @@ import '../models/chat_message.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/offline_symptom_service.dart';
+import '../services/medication_safety_service.dart';
 import '../services/notification_service.dart';
 import '../utils/responsive.dart';
 import '../utils/app_toast.dart';
 import 'medical_profile_screen.dart';
+import 'health_progress_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final int initialTab;
@@ -137,7 +139,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String _selectedLanguage = 'Auto Detect';
   final List<String> _languages = ['Auto Detect', 'English', 'Tagalog', 'Bisaya', 'Taglish (Tagalog & English)', 'EngBis (English & Bisaya)'];
 
-  String _aiMode = 'fast'; // 'fast' = Fast Mode (2-4s), 'deep' = Deep Clinical Mode (thorough reasoning)
+  final String _aiMode = 'deep'; // Deep Clinical Mode (thorough reasoning)
 
   bool _isOffline = false;
   Timer? _offlineLibrarySyncTimer;
@@ -162,7 +164,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _initConnectivity();
     _fetchDailyUsage();
     _initSpeech();
-    _loadAiModePreference();
     _loadRememberedDependent();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -187,23 +188,6 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
     });
-  }
-
-  Future<void> _loadAiModePreference() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (mounted) {
-      setState(() {
-        _aiMode = prefs.getString('sympto_ai_mode') ?? 'fast';
-      });
-    }
-  }
-
-  Future<void> _setAiMode(String mode) async {
-    setState(() {
-      _aiMode = mode;
-    });
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('sympto_ai_mode', mode);
   }
 
   @override
@@ -976,6 +960,103 @@ class _ChatScreenState extends State<ChatScreen> {
     _handleSubmitted(text);
   }
 
+  /// Automatically starts the Health Tracker recovery check-in timer (4h for YELLOW/RED, 24h for GREEN)
+  /// and schedules the Android OS notification right when a clinical assessment finishes,
+  /// even if the user never opens My Health Track or taps any check-in button.
+  Future<void> _autoStartSymptomCheckInTimer({
+    required int userId,
+    required String rawSymptoms,
+    required String aiResponse,
+    required String triageTier,
+    required int severityScore,
+    required List<String> otcMeds,
+  }) async {
+    if (userId <= 0) return;
+    final triageUpper = triageTier.toUpperCase().trim();
+    final bool isClinicalTier =
+        triageUpper.contains('GREEN') ||
+        triageUpper.contains('YELLOW') ||
+        triageUpper.contains('RED');
+    if (!isClinicalTier) return;
+
+    try {
+      String formattedRaw = rawSymptoms.trim();
+      if (_selectedChatTab == 1 &&
+          _activeDependent != null &&
+          !formattedRaw.startsWith('[')) {
+        final rel = (_activeDependent!['relationship'] ?? 'Dependent')
+            .toString()
+            .trim();
+        final depName =
+            (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
+                ? _activeDependent!['name'].toString().trim()
+                : 'My $rel';
+        final depAge = '${_activeDependent!['age'] ?? ''} years'.trim();
+        final depWt =
+            '${_activeDependent!['weight'] ?? ''} ${_activeDependent!['weight_unit'] ?? 'kg'}'
+                .trim();
+        formattedRaw = '[$rel: $depName, $depAge, $depWt] $formattedRaw';
+      }
+
+      final patientInfo =
+          HealthProgressScreen.parsePatientAndRawSymptom(formattedRaw);
+      final String personKey = patientInfo['personKey'] as String;
+      final String personLabel = patientInfo['personLabel'] as String;
+      final String cleanName = HealthProgressScreen.cleanSymptomDisplay(
+        formattedRaw,
+        aiResponse: aiResponse,
+      );
+      if (cleanName == 'General Check' &&
+          severityScore == 0 &&
+          otcMeds.isEmpty) {
+        return;
+      }
+
+      final String symptomKey = '${personKey}__${cleanName.toLowerCase()}';
+      final String normalizedTier = triageUpper.contains('RED')
+          ? 'RED'
+          : (triageUpper.contains('YELLOW') ? 'YELLOW' : 'GREEN');
+      final Duration interval = HealthProgressScreen.checkInIntervalForTier(
+        normalizedTier,
+        severityScore,
+      );
+      final DateTime dueAt = DateTime.now().add(interval);
+
+      // Update Dashboard active timers cache immediately so the check-in badge activates on time
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = 'med_tracker_${userId}_';
+      final rawTimers = prefs.getString('${prefix}active_timers');
+      final List<Map<String, dynamic>> timers = [];
+      if (rawTimers != null && rawTimers.isNotEmpty) {
+        final decoded = jsonDecode(rawTimers);
+        if (decoded is List) {
+          for (final entry in decoded) {
+            if (entry is Map &&
+                entry['symptomKey']?.toString() != symptomKey) {
+              timers.add(Map<String, dynamic>.from(entry));
+            }
+          }
+        }
+      }
+      timers.add({
+        'symptomKey': symptomKey,
+        'symptomName': cleanName,
+        'status': 'INITIAL',
+        'nextCheckInDueMs': dueAt.millisecondsSinceEpoch,
+      });
+      await prefs.setString('${prefix}active_timers', jsonEncode(timers));
+
+      await NotificationService.requestPermissions();
+      await NotificationService.scheduleSymptomCheckInReminder(
+        symptomKey: symptomKey,
+        symptomName: cleanName,
+        personLabel: personLabel,
+        scheduledTime: dueAt,
+        interval: interval,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _handleSubmitted(String text, {bool isAnswering = false, bool skipQuestions = false}) async {
     if (text.trim().isEmpty || _isLoading) return;
 
@@ -1062,6 +1143,95 @@ class _ChatScreenState extends State<ChatScreen> {
       } catch (_) {}
     }
 
+    // ── HEALTH TRACKER RECOVERY CHECK-IN CONTEXT (SELF OR ACTIVE DEPENDENT) ──
+    String? healthTrackerContext;
+    if (userId > 0) {
+      try {
+        final rawStates = prefs.getString('symptom_tracker_states_$userId');
+        if (rawStates != null && rawStates.isNotEmpty) {
+          final decoded = jsonDecode(rawStates);
+          if (decoded is Map) {
+            String expectedPersonKey = 'self';
+            if (_selectedChatTab == 1 && _activeDependent != null) {
+              final rel = (_activeDependent!['relationship'] ?? 'Dependent').toString().trim();
+              final depName = (_activeDependent!['name']?.toString().trim().isNotEmpty == true)
+                  ? _activeDependent!['name'].toString().trim()
+                  : 'My $rel';
+              expectedPersonKey = 'dep_${depName.toLowerCase()}_${rel.toLowerCase()}';
+            }
+
+            final now = DateTime.now();
+            final List<Map<String, dynamic>> entries = [];
+            decoded.forEach((key, val) {
+              final kStr = key.toString();
+              if (!kStr.startsWith('${expectedPersonKey}__') || val is! Map) return;
+              final status = val['status']?.toString() ?? '';
+              if (status != 'WORSE' &&
+                  status != 'BETTER' &&
+                  status != 'SAME' &&
+                  status != 'RECOVERED') {
+                return;
+              }
+              final int? lastMs = (val['lastCheckInTimeMs'] as num?)?.toInt();
+              final DateTime? lastDt = lastMs != null
+                  ? DateTime.fromMillisecondsSinceEpoch(lastMs)
+                  : (val['lastCheckInTime'] != null
+                      ? DateTime.tryParse(val['lastCheckInTime'].toString())
+                      : null);
+              if (lastDt != null && now.difference(lastDt).inDays > 7) return;
+              entries.add({
+                'sortMs': lastDt?.millisecondsSinceEpoch ?? 0,
+                'lastDt': lastDt,
+                'status': status,
+                'symptomName': val['symptomName']?.toString() ?? kStr.split('__').last,
+                'curSev': (val['overrideSeverity'] as num?)?.toInt() ?? 0,
+                'prevSev': (val['previousSeverity'] as num?)?.toInt() ?? 0,
+                'tier': val['overrideTier']?.toString() ?? 'YELLOW',
+              });
+            });
+
+            if (entries.isNotEmpty) {
+              entries.sort((a, b) => (b['sortMs'] as int).compareTo(a['sortMs'] as int));
+              final lines = <String>[];
+              for (final e in entries.take(5)) {
+                final DateTime? dt = e['lastDt'] as DateTime?;
+                String ago = 'recently';
+                if (dt != null) {
+                  final mins = now.difference(dt).inMinutes;
+                  if (mins < 2) {
+                    ago = 'just now';
+                  } else if (mins < 60) {
+                    ago = '${mins}m ago';
+                  } else if (mins < 1440) {
+                    ago = '${mins ~/ 60}h ago';
+                  } else {
+                    ago = '${mins ~/ 1440}d ago';
+                  }
+                }
+                final status = e['status'] as String;
+                final sym = e['symptomName'] as String;
+                final curSev = e['curSev'] as int;
+                final prevSev = e['prevSev'] as int;
+                final tier = e['tier'] as String;
+                String desc;
+                if (status == 'WORSE') {
+                  desc = 'Feeling Worse (severity worsened from $prevSev/10 to $curSev/10, Tier: $tier)';
+                } else if (status == 'BETTER') {
+                  desc = 'Getting Better (severity improved from $prevSev/10 to $curSev/10, Tier: $tier)';
+                } else if (status == 'SAME') {
+                  desc = 'Still the Same (severity remained at $curSev/10, Tier: $tier)';
+                } else {
+                  desc = 'Fully Recovered (marked 0/10)';
+                }
+                lines.add('- $sym: User checked in "$desc" [$ago]');
+              }
+              healthTrackerContext = lines.join('\n');
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     // ── OFFLINE INTERCEPT ────────────────────────────────────────────────────
     if (_isOffline) {
       int? offlineUserAge;
@@ -1094,12 +1264,76 @@ class _ChatScreenState extends State<ChatScreen> {
           ) ?? OfflineSymptomService.unknownOfflineResponse();
 
       String replyText = localResponse['reply'] as String? ?? '';
+      final List<String> offlineOtcMeds = List<String>.from(localResponse['otcMeds'] ?? []);
       if ((_selectedChatTab == 0 || _activeDependent == null) && activePillDrug != null) {
-        final drugLower = activePillDrug.toLowerCase();
-        final repLower = replyText.toLowerCase();
-        if ((drugLower.contains('paracetamol') || drugLower.contains('biogesic') || drugLower.contains('tempra')) &&
-            (repLower.contains('paracetamol') || repLower.contains('neozep') || repLower.contains('bioflu'))) {
-          replyText += '\n\n⚠️ **Medication Safety Warning:** You are currently tracking **$activePillDrug**. Do NOT take a second medication containing Paracetamol (such as Bioflu or Neozep) while this dose is active to prevent accidental overdose.';
+        final List<String> overdoseConflicts = [];
+        final List<String> alternativeConflicts = [];
+
+        for (final rawMed in offlineOtcMeds) {
+          final trimmedMed = rawMed.trim();
+          final trimmedLower = trimmedMed.toLowerCase();
+          if (trimmedMed.startsWith('⚠️') ||
+              trimmedMed.startsWith('🚨') ||
+              trimmedLower.startsWith('note:') ||
+              trimmedLower.startsWith('important:') ||
+              trimmedLower.startsWith('urgent:')) {
+            continue;
+          }
+
+          final cleanCandidate = trimmedMed
+              .replaceFirst(RegExp(r'^\[(12\+\s*Adult|<12\s*Kids)\]\s*', caseSensitive: false), '')
+              .trim();
+          final check = MedicationSafetyService.checkInteraction(
+            activeDrug: activePillDrug,
+            candidateDrug: cleanCandidate,
+          );
+          final candidateName = MedicationSafetyService.extractCleanName(cleanCandidate);
+
+          if (check.isDangerousOverdose) {
+            if (!overdoseConflicts.contains(candidateName)) {
+              overdoseConflicts.add(candidateName);
+            }
+          } else if (check.type == RemedyInteractionType.alternativeOption ||
+              check.type == RemedyInteractionType.sameActiveMedication) {
+            if (!alternativeConflicts.contains(candidateName)) {
+              alternativeConflicts.add(candidateName);
+            }
+          }
+        }
+
+        if (overdoseConflicts.isNotEmpty) {
+          final conflictList = overdoseConflicts.join(', ');
+          final activeInfo = MedicationSafetyService.getMedicationInfo(activePillDrug);
+          final ingredientNote = activeInfo.activeIngredients.isNotEmpty
+              ? ' (${activeInfo.activeIngredients.join(', ')})'
+              : '';
+          final warningLine =
+              '⚠️ Active Pill Overdose Warning: You are currently tracking $activePillDrug$ingredientNote. Do NOT combine it with $conflictList while your current dose timer is active to prevent overdose.';
+          replyText += '\n\n⚠️ **Medication Safety Warning:** You are currently tracking **$activePillDrug**$ingredientNote. Do NOT combine it with **$conflictList** while this dose timer is active to prevent accidental overdose.';
+          offlineOtcMeds.insert(0, warningLine);
+        } else if (alternativeConflicts.isNotEmpty) {
+          final altList = alternativeConflicts.join(', ');
+          final warningLine =
+              '⚠️ Active Medication Note: You are currently tracking $activePillDrug. Do NOT double up with $altList right now; finish your active dose window before switching.';
+          replyText += '\n\n⚠️ **Active Medication Note:** You are currently tracking **$activePillDrug**. Avoid doubling up with **$altList** during this active dosing window.';
+          offlineOtcMeds.insert(0, warningLine);
+        } else {
+          final drugLower = activePillDrug.toLowerCase();
+          final combinedLower = '${replyText.toLowerCase()} ${offlineOtcMeds.join(' ').toLowerCase()}';
+          if ((drugLower.contains('paracetamol') ||
+                  drugLower.contains('biogesic') ||
+                  drugLower.contains('tempra') ||
+                  drugLower.contains('bioflu') ||
+                  drugLower.contains('neozep')) &&
+              (combinedLower.contains('paracetamol') ||
+                  combinedLower.contains('neozep') ||
+                  combinedLower.contains('bioflu') ||
+                  combinedLower.contains('decolgen'))) {
+            final warningLine =
+                '⚠️ Active Pill Safety Warning: You are currently tracking $activePillDrug. Do NOT take a second medicine containing Paracetamol while this dose is active to avoid overdose.';
+            replyText += '\n\n⚠️ **Medication Safety Warning:** You are currently tracking **$activePillDrug**. Do NOT take a second medication containing Paracetamol (such as Bioflu, Decolgen, or Neozep) while this dose is active to prevent accidental overdose.';
+            offlineOtcMeds.insert(0, warningLine);
+          }
         }
       }
 
@@ -1109,7 +1343,7 @@ class _ChatScreenState extends State<ChatScreen> {
         timestamp: DateTime.now(),
         triageTier: localResponse['triageTier'] as String? ?? 'UNKNOWN',
         severityScore: (localResponse['severityScore'] as num?)?.toInt() ?? 0,
-        otcMeds: List<String>.from(localResponse['otcMeds'] ?? []),
+        otcMeds: offlineOtcMeds,
         foodsToEat: List<String>.from(localResponse['foodsToEat'] ?? []),
         foodsToAvoid: List<String>.from(localResponse['foodsToAvoid'] ?? []),
         lifestyleChanges: List<String>.from(localResponse['lifestyleChanges'] ?? []),
@@ -1149,6 +1383,14 @@ class _ChatScreenState extends State<ChatScreen> {
           foodsToAvoid: aiOfflineMsg.foodsToAvoid,
           lifestyleChanges: aiOfflineMsg.lifestyleChanges,
         );
+        await _autoStartSymptomCheckInTimer(
+          userId: userId,
+          rawSymptoms: offlineSymptomsText,
+          aiResponse: aiOfflineMsg.text,
+          triageTier: aiOfflineMsg.triageTier,
+          severityScore: aiOfflineMsg.severityScore,
+          otcMeds: aiOfflineMsg.otcMeds,
+        );
       }
       return;
     }
@@ -1164,6 +1406,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'history': pastSymptoms,
           'language_preference': _selectedLanguage,
           'active_medication': (_selectedChatTab == 1 || _activeDependent != null) ? null : activeMedicationContext,
+          'health_tracker_summary': ?healthTrackerContext,
           'ai_mode': _aiMode,
           'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
           'is_answering_questions': isAnsweringQuestions,
@@ -1249,6 +1492,18 @@ class _ChatScreenState extends State<ChatScreen> {
           });
 
           final bool isSocial = data['is_social'] == true;
+
+          // ── AUTO-START HEALTH TRACKER RECOVERY TIMER & OS NOTIFICATION ──
+          if (!isSocial && questions.isEmpty) {
+            await _autoStartSymptomCheckInTimer(
+              userId: userId,
+              rawSymptoms: text,
+              aiResponse: fullReply,
+              triageTier: triage,
+              severityScore: severity,
+              otcMeds: otc,
+            );
+          }
 
           // ── AUTO-RESOLVE MED TRACKER ONLY ON TRUE SYMPTOM RESOLUTION (NEVER WIPE ACTIVE COUNTDOWN) ──
           if (!isSocial) {
@@ -2041,7 +2296,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildAiModeSelector() {
     final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
-    final isFast = _aiMode == 'fast';
     return Container(
       width: double.infinity,
       padding: EdgeInsets.symmetric(horizontal: 14, vertical: isKeyboardOpen ? 3 : 6),
@@ -2053,105 +2307,42 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(2.5),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Tooltip(
-                  message: 'Fast Mode: Instant replies for common symptoms and quick health questions.',
-                  triggerMode: TooltipTriggerMode.longPress,
-                  preferBelow: false,
-                  child: GestureDetector(
-                    onTap: () => _setAiMode('fast'),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isFast ? const Color(0xFF0052CC) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: isFast
-                            ? [
-                                BoxShadow(
-                                  color: const Color(0xFF0052CC).withOpacity(0.2),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                )
-                              ]
-                            : [],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.bolt_rounded,
-                            size: 13,
-                            color: isFast ? Colors.white : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Fast',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: isFast ? Colors.white : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
+          Tooltip(
+            message: 'Deep Clinical: Thorough medical reasoning, history checks, and drug safety analysis.',
+            triggerMode: TooltipTriggerMode.longPress,
+            preferBelow: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF7C3AED),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF7C3AED).withOpacity(0.2),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  )
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.psychology_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
+                  SizedBox(width: 4),
+                  Text(
+                    'Deep Clinical',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
                     ),
                   ),
-                ),
-                Tooltip(
-                  message: 'Deep Clinical: Thorough medical reasoning, history checks, and drug safety analysis.',
-                  triggerMode: TooltipTriggerMode.longPress,
-                  preferBelow: false,
-                  child: GestureDetector(
-                    onTap: () => _setAiMode('deep'),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: !isFast ? const Color(0xFF7C3AED) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: !isFast
-                            ? [
-                                BoxShadow(
-                                  color: const Color(0xFF7C3AED).withOpacity(0.2),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                )
-                              ]
-                            : [],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.psychology_rounded,
-                            size: 13,
-                            color: !isFast ? Colors.white : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Deep Clinical',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: !isFast ? Colors.white : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const Spacer(),

@@ -3,6 +3,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
@@ -19,9 +20,9 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
+  static const MethodChannel _browserChannel = MethodChannel('com.example.sympto_aid/browser');
   List<dynamic> _historyLogs = [];
   bool _isLoading = true;
-  bool _isDownloading = false;
 
   @override
   void initState() {
@@ -253,36 +254,45 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
-  Future<void> _downloadMedicalReport() async {
-    setState(() {
-      _isDownloading = true;
-    });
-
+  Future<void> _downloadMedicalReport(int logId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final int? userId = prefs.getInt('user_id');
 
       if (userId == null) throw Exception("User ID not found");
 
-      // Uses your global backendUrl from constants.dart
-      final url = Uri.parse('$backendUrl/api/export-report/$userId');
+      // Single-consultation prescription PDF URL
+      final url = Uri.parse('$backendUrl/api/export-report/$userId?log_id=$logId');
+
+      // On Android, open the system browser chooser so the user's chosen browser
+      // automatically downloads the PDF directly to the phone's Downloads folder.
+      if (Platform.isAndroid) {
+        try {
+          await _browserChannel.invokeMethod('openUrlInBrowserChooser', {
+            'url': url.toString(),
+          });
+          return;
+        } on MissingPluginException {
+          // Fall back to direct HTTP download + viewer below if native channel is unavailable
+        }
+      }
+
       final response = await http.get(url);
 
       if (response.statusCode == 200) {
         final directory = await getApplicationDocumentsDirectory();
-        final filePath = '${directory.path}/SymptoCheck_Report_$userId.pdf';
+        final filePath = '${directory.path}/SymptoAid_Report_${userId}_$logId.pdf';
 
         final file = File(filePath);
         await file.writeAsBytes(response.bodyBytes);
 
-        // Native open dialog
         await OpenFile.open(filePath);
       } else {
         if (mounted) {
           AppToast.showError(
             context,
             title: 'Download Failed',
-            message: 'Failed to download report from server.',
+            message: 'Failed to download prescription PDF from server.',
           );
         }
       }
@@ -293,12 +303,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
           title: 'Download Error',
           message: 'Error downloading report: $e',
         );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isDownloading = false;
-        });
       }
     }
   }
@@ -381,13 +385,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final tier = (log['triage_tier'] ?? 'GREEN').toString();
     final tierColor = _getTierColor(tier);
     final severityScore = log['severity_score'] != null ? log['severity_score'].toString() : null;
+    final int? logId = log['id'] is int ? log['id'] as int : int.tryParse(log['id']?.toString() ?? '');
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        return Container(
+        bool isDownloadingPdf = false;
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return Container(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.88,
           ),
@@ -590,8 +598,53 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ],
                 ),
               ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    top: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: (isDownloadingPdf || logId == null)
+                          ? null
+                          : () async {
+                              setModalState(() => isDownloadingPdf = true);
+                              await _downloadMedicalReport(logId);
+                              if (modalCtx.mounted) {
+                                setModalState(() => isDownloadingPdf = false);
+                              }
+                            },
+                      icon: isDownloadingPdf
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf_rounded, size: 20),
+                      label: Text(
+                        isDownloadingPdf ? 'Generating PDF...' : 'Download Prescription PDF',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: const Color(0xFF0A2540),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
+        );
+          },
         );
       },
     );
@@ -1042,37 +1095,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ],
                 ),
               ),
-      bottomNavigationBar: _historyLogs.isNotEmpty
-          ? SafeArea(
-              child: ResponsiveCenter(
-                maxWidth: 720,
-                heightFactor: 1.0,
-                padding: const EdgeInsets.all(16.0),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                  onPressed: _isDownloading ? null : _downloadMedicalReport,
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    backgroundColor: const Color(0xFF0A2540),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: _isDownloading
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Text(
-                          "Download Medical Record",
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                  ),
-                ),
-              ),
-            )
-          : null,
     );
   }
 }

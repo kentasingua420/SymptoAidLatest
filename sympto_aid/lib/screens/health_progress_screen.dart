@@ -70,19 +70,17 @@ class _TrackedSymptomItem {
 
   bool get isRecovered => checkInStatus == 'RECOVERED' || currentSeverity == 0;
 
-  /// True when a running check-in timer ('BETTER', 'SAME', 'WORSE') has finished counting down to 00:00:00.
+  /// True when a running check-in timer ('INITIAL', 'BETTER', 'SAME', 'WORSE') has finished counting down to 00:00:00.
   bool get isTimerFinished {
-    if (isRecovered) return false;
-    if (checkInStatus == 'BETTER' || checkInStatus == 'SAME' || checkInStatus == 'WORSE') {
-      return !DateTime.now().isBefore(nextCheckInDue);
-    }
-    return false;
+    if (isRecovered || checkInStatus == 'EARLY_CHECKIN') return false;
+    return !DateTime.now().isBefore(nextCheckInDue);
   }
 
-  /// True when the system should show the 4 check-in choices ("How is your symptom now?")
+  /// True when the system should show the 4 check-in choices ("How is your symptom now?").
+  /// Automatically waits for the initial 4h/24h timer to finish unless the user taps Early Check-In.
   bool get isQuestionActive {
     if (isRecovered) return false;
-    if (checkInStatus == 'INITIAL') return true;
+    if (checkInStatus == 'EARLY_CHECKIN') return true;
     return !DateTime.now().isBefore(nextCheckInDue);
   }
 
@@ -91,6 +89,15 @@ class _TrackedSymptomItem {
 
 class HealthProgressScreen extends StatefulWidget {
   const HealthProgressScreen({super.key});
+
+  static Duration checkInIntervalForTier(String tier, int severity) =>
+      _HealthProgressScreenState._getCheckInIntervalForTier(tier, severity);
+
+  static Map<String, dynamic> parsePatientAndRawSymptom(String rawSymptoms) =>
+      _HealthProgressScreenState._parsePatientAndRawSymptom(rawSymptoms);
+
+  static String cleanSymptomDisplay(String raw, {String aiResponse = ''}) =>
+      _HealthProgressScreenState._cleanSymptomDisplay(raw, aiResponse: aiResponse);
 
   @override
   State<HealthProgressScreen> createState() => _HealthProgressScreenState();
@@ -194,7 +201,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   /// Option 1 Check-In Interval:
   /// - Moderate / High (`YELLOW` or `RED`): every 4 hours
   /// - Mild (`GREEN`): once a day (every 24 hours)
-  Duration _getCheckInIntervalForTier(String tier, int severity) {
+  static Duration _getCheckInIntervalForTier(String tier, int severity) {
     final upper = tier.toUpperCase();
     if (upper.contains('RED') || upper.contains('YELLOW')) {
       return const Duration(hours: 4);
@@ -247,6 +254,10 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         return 'Still the Same';
       case 'WORSE':
         return 'Feeling Worse';
+      case 'EARLY_CHECKIN':
+        return 'Early Check-In';
+      case 'INITIAL':
+        return 'Initial Recovery Timer';
       default:
         return 'Awaiting Check-In';
     }
@@ -646,7 +657,8 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     final List<Map<String, dynamic>> activeTimers = [];
     for (final item in _activeSymptoms) {
       if (!item.isRecovered &&
-          (item.checkInStatus == 'BETTER' ||
+          (item.checkInStatus == 'INITIAL' ||
+           item.checkInStatus == 'BETTER' ||
            item.checkInStatus == 'SAME' ||
            item.checkInStatus == 'WORSE')) {
         activeTimers.add({
@@ -707,10 +719,39 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     return c;
   }
 
-  /// Handles check-in choices ('RECOVERED', 'BETTER', 'SAME', 'WORSE') and 'UNDO' (when user mispresses).
+  /// Handles check-in choices ('RECOVERED', 'BETTER', 'SAME', 'WORSE'), 'EARLY_CHECKIN', and 'UNDO' (when user mispresses).
   /// Note: 'RECOVERED' keeps the symptom in the tracker (0/10 • Recovered). Deletion is done via Long-Press -> Confirm Delete.
   Future<void> _handleSymptomCheckIn(_TrackedSymptomItem item, String action) async {
     final now = DateTime.now();
+
+    if (action == 'EARLY_CHECKIN') {
+      final keptSeverity = item.currentSeverity > 0 ? item.currentSeverity : item.initialSeverity;
+      final keptTier = item.currentTier;
+
+      _savedSymptomStates[item.symptomKey] = {
+        'status': 'EARLY_CHECKIN',
+        'symptomName': item.symptomName,
+        'overrideLogId': item.latestLogId,
+        'overrideSeverity': keptSeverity,
+        'overrideTier': keptTier,
+        'previousSeverity': keptSeverity,
+        'previousTier': keptTier,
+        'lastCheckInTime': now.toIso8601String(),
+        'lastCheckInTimeMs': now.millisecondsSinceEpoch,
+        'nextCheckInDue': now.toIso8601String(),
+        'nextCheckInDueMs': now.millisecondsSinceEpoch,
+      };
+
+      setState(() {
+        item.checkInStatus = 'EARLY_CHECKIN';
+        item.nextCheckInDue = now;
+        _counts = _computeCountsFromActive(_activeSymptoms);
+      });
+
+      await _persistSymptomStates();
+      await NotificationService.cancelSymptomCheckInReminder(item.symptomKey);
+      return;
+    }
 
     if (action == 'UNDO') {
       // Restore previous severity & tier and immediately re-open the 4 choices
@@ -718,7 +759,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       final restoredTier = item.previousTier.isNotEmpty ? item.previousTier : item.currentTier;
 
       _savedSymptomStates[item.symptomKey] = {
-        'status': 'INITIAL',
+        'status': 'EARLY_CHECKIN',
         'symptomName': item.symptomName,
         'overrideLogId': item.latestLogId,
         'overrideSeverity': restoredSeverity,
@@ -734,12 +775,13 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       setState(() {
         item.currentSeverity = restoredSeverity;
         item.currentTier = restoredTier;
-        item.checkInStatus = 'INITIAL';
+        item.checkInStatus = 'EARLY_CHECKIN';
         item.nextCheckInDue = now;
         _counts = _computeCountsFromActive(_activeSymptoms);
       });
 
       await _persistSymptomStates();
+      await NotificationService.cancelSymptomCheckInReminder(item.symptomKey);
       return;
     }
 
@@ -775,6 +817,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
       });
 
       await _persistSymptomStates();
+      await NotificationService.cancelSymptomCheckInReminder(item.symptomKey);
 
       if (!mounted) return;
       AppToast.showSuccess(
@@ -829,10 +872,18 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     });
 
     await _persistSymptomStates();
+    await NotificationService.cancelSymptomCheckInReminder(item.symptomKey);
 
-    // Schedule gentle background check-in notification (Option 1: 4h for Yellow/Red, 24h for Green)
+    // Request permissions & schedule OS background check-in notification (4h for Yellow/Red, 24h for Green)
     try {
       await NotificationService.requestPermissions();
+      await NotificationService.scheduleSymptomCheckInReminder(
+        symptomKey: item.symptomKey,
+        symptomName: item.symptomName,
+        personLabel: item.personLabel,
+        scheduledTime: nextDue,
+        interval: nextInterval,
+      );
     } catch (_) {}
 
     if (!mounted) return;
@@ -993,6 +1044,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
     });
 
     await _persistSymptomStates();
+    await NotificationService.cancelSymptomCheckInReminder(item.symptomKey);
 
     if (mounted) {
       AppToast.showInfo(
@@ -1475,6 +1527,21 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
         _activeSymptoms = activeList;
       });
       _persistSymptomStates();
+      // Ensure any running check-in timers have their OS notifications armed
+      for (final item in activeList) {
+        if (!item.isRecovered &&
+            !item.isQuestionActive &&
+            item.nextCheckInDue.isAfter(DateTime.now())) {
+          final interval = _getCheckInIntervalForTier(item.currentTier, item.currentSeverity);
+          NotificationService.scheduleSymptomCheckInReminder(
+            symptomKey: item.symptomKey,
+            symptomName: item.symptomName,
+            personLabel: item.personLabel,
+            scheduledTime: item.nextCheckInDue,
+            interval: interval,
+          );
+        }
+      }
     }
   }
 
@@ -2427,7 +2494,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Recorded: ${_checkInStatusDisplayLabel(item.checkInStatus)}',
+                                      item.checkInStatus == 'INITIAL'
+                                          ? 'Auto Recovery Timer Running (${item.currentTier.toUpperCase().contains("GREEN") ? "24h" : "4h"})'
+                                          : 'Recorded: ${_checkInStatusDisplayLabel(item.checkInStatus)}',
                                       style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w800,
@@ -2435,9 +2504,11 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                       ),
                                     ),
                                     const SizedBox(height: 3),
-                                    const Text(
-                                      'Once the timer reaches 00:00:00, the system will automatically ask how you feel again.',
-                                      style: TextStyle(
+                                    Text(
+                                      item.checkInStatus == 'INITIAL'
+                                          ? 'Your symptom is being tracked automatically. When the timer reaches 00:00:00, you will receive a notification asking how you feel.'
+                                          : 'Once the timer reaches 00:00:00, the system will automatically ask how you feel again.',
+                                      style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF64748B),
                                         fontWeight: FontWeight.w500,
@@ -2499,13 +2570,22 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                           SizedBox(
                             width: double.infinity,
                             child: OutlinedButton.icon(
-                              onPressed: () => onAction('UNDO'),
-                              icon: const Icon(Icons.undo_rounded, size: 15),
-                              label: const FittedBox(
+                              onPressed: () => onAction(
+                                item.checkInStatus == 'INITIAL' ? 'EARLY_CHECKIN' : 'UNDO',
+                              ),
+                              icon: Icon(
+                                item.checkInStatus == 'INITIAL'
+                                    ? Icons.edit_calendar_rounded
+                                    : Icons.undo_rounded,
+                                size: 15,
+                              ),
+                              label: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'Mispressed? Change Answer',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  item.checkInStatus == 'INITIAL'
+                                      ? 'Update Early? Check In Now'
+                                      : 'Mispressed? Change Answer',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                                 ),
                               ),
                               style: OutlinedButton.styleFrom(
@@ -2583,7 +2663,9 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                                     const SizedBox(height: 3),
                                     Text(
                                       item.isTimerFinished
-                                          ? 'Timer finished! (Previously: ${_checkInStatusDisplayLabel(item.checkInStatus)}) • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} timer'
+                                          ? (item.checkInStatus == 'INITIAL'
+                                              ? 'Auto ${item.currentTier == "GREEN" ? "24h" : "4h"} check-in timer finished! Please update how you feel.'
+                                              : 'Timer finished! (Previously: ${_checkInStatusDisplayLabel(item.checkInStatus)}) • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} timer')
                                           : 'Select an option below • Starts a ${item.currentTier == "GREEN" ? "24h" : "4h"} check-in timer',
                                       style: TextStyle(
                                         fontSize: 11.5,

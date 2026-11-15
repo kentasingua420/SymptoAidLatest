@@ -1896,10 +1896,11 @@ async def call_gemini_analysis(
     history_text: str, 
     language_preference: str,
     active_medication: Optional[str] = None,
-    ai_mode: str = "fast",
+    ai_mode: str = "deep",
     chat_history: Optional[list] = None,
     is_answering_questions: Optional[bool] = None,
-    skip_questions: Optional[bool] = False
+    skip_questions: Optional[bool] = False,
+    health_tracker_summary: Optional[str] = None
 ) -> dict:
     p = profile or {}
     prof_name = p.get('full_name', '')
@@ -2000,6 +2001,11 @@ async def call_gemini_analysis(
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
     active_tracker_text = active_medication if active_medication else "None currently running."
+    health_tracker_text = (
+        health_tracker_summary.strip()
+        if health_tracker_summary and health_tracker_summary.strip()
+        else "No Health Tracker check-ins recorded yet."
+    )
 
     is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
 
@@ -2026,7 +2032,8 @@ async def call_gemini_analysis(
          * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
          * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
-         * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
+         * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked "Feeling Worse", EXPLICITLY acknowledge that worsening update right away (asking how their fever/symptom is now and advising clinic/doctor care if it continues worsening).
+         * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
         """
     elif is_turn_2:
@@ -2137,6 +2144,9 @@ async def call_gemini_analysis(
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
 
+    PATIENT HEALTH TRACKER RECOVERY CHECK-INS (LIVE SYMPTOM PROGRESSION):
+    {health_tracker_text}
+
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
     {chat_thread_context}
@@ -2144,7 +2154,9 @@ async def call_gemini_analysis(
     LOCAL ML PREDICTION: {predicted_disease}
 
     CRITICAL INSTRUCTIONS:
-    1. ALWAYS read the PATIENT RECENT HISTORY LOGS and ACTIVE PILL TRACKER first before responding.
+    1. ALWAYS read the PATIENT HEALTH TRACKER RECOVERY CHECK-INS, PATIENT RECENT HISTORY LOGS, and ACTIVE PILL TRACKER first before responding.
+       - WORSENING CHECK-IN ALERT ("Feeling Worse"): If PATIENT HEALTH TRACKER RECOVERY CHECK-INS reports that the patient pressed "Feeling Worse" for any symptom (for example Fever getting worse), YOU MUST explicitly notice and reference it in your reply! Ask about the worsening trend / warning signs and clearly advise timely doctor or clinic/RHU evaluation if symptoms keep escalating or do not improve, escalating triage appropriately (YELLOW or RED when red flags or severe progression apply).
+       - RECOVERY / PERSISTENCE CHECK-INS: If marked "Getting Better", encourage continued rest/hydration; if marked "Still the Same", advise monitoring closely or seeing a doctor if persisting beyond 48–72 hours.
     2. BREVITY & CONCISENESS RULE (CRUCIAL):
        - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
        - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
@@ -2452,10 +2464,11 @@ async def stream_gemini_analysis(
     history_text: str, 
     language_preference: str,
     active_medication: Optional[str] = None,
-    ai_mode: str = "fast",
+    ai_mode: str = "deep",
     chat_history: Optional[list] = None,
     is_answering_questions: Optional[bool] = None,
-    skip_questions: Optional[bool] = False
+    skip_questions: Optional[bool] = False,
+    health_tracker_summary: Optional[str] = None
 ):
     """
     Async generator that streams the AI reply token by token.
@@ -2557,6 +2570,11 @@ async def stream_gemini_analysis(
     prof_allergies = p.get('allergies', 'None')
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
+    health_tracker_text = (
+        health_tracker_summary.strip()
+        if health_tracker_summary and health_tracker_summary.strip()
+        else "No Health Tracker check-ins recorded yet."
+    )
 
     is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
 
@@ -2582,7 +2600,8 @@ async def stream_gemini_analysis(
          * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
          * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
-         * If the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
+         * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked "Feeling Worse", EXPLICITLY acknowledge that worsening update right away (asking how their fever/symptom is now and advising clinic/doctor care if it continues worsening).
+         * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
         """
     elif is_turn_2:
@@ -2655,6 +2674,9 @@ async def stream_gemini_analysis(
 
     PATIENT PROFILE: Name: {prof_name}, Gender: {prof_gender}, Civil Status: {prof_civil_status}, Religion: {prof_religion}, Location (PH): {prof_location}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}
 
+    PATIENT HEALTH TRACKER RECOVERY CHECK-INS (LIVE SYMPTOM PROGRESSION):
+    {health_tracker_text}
+
     PATIENT RECENT HISTORY LOGS (Last 5 Entries):
     {history_text}
     {chat_thread_context}
@@ -2662,7 +2684,8 @@ async def stream_gemini_analysis(
     LOCAL ML PREDICTION: {predicted_disease}
 
     CRITICAL INSTRUCTIONS:
-    1. ALWAYS read the PATIENT RECENT HISTORY LOGS first before responding.
+    1. ALWAYS read the PATIENT HEALTH TRACKER RECOVERY CHECK-INS and PATIENT RECENT HISTORY LOGS first before responding.
+       - WORSENING CHECK-IN ALERT ("Feeling Worse"): If PATIENT HEALTH TRACKER RECOVERY CHECK-INS reports "Feeling Worse" for any symptom, explicitly notice it in your reply, ask about worsening signs, and advise doctor/clinic evaluation if escalating.
     2. BREVITY & CONCISENESS RULE (CRUCIAL):
        - Keep your "reply" text SHORT, COMPACT, and TO THE POINT (2 to 4 sentences maximum).
        - Never write long medical essays or overwhelming walls of text. Users who are unwell or in pain want direct, actionable guidance.
@@ -2931,6 +2954,119 @@ def sanitize_clinical_reply(reply: str) -> str:
     return clean_text.strip()
 
 
+def ensure_offline_multi_pill_warning(otc_meds: list, is_kids: bool = False) -> list:
+    """
+    Ensures offline OTC medication lists include a clear multiple-pill / overdose prevention
+    warning whenever 2 or more oral medications (or overlapping Paracetamol/NSAID drugs)
+    are listed without an existing anti-combine safety note.
+    """
+    items = [str(m).strip() for m in (otc_meds or []) if str(m).strip()]
+    if not items:
+        return items
+
+    def _is_warning(line: str) -> bool:
+        low = line.lower()
+        return (
+            line.startswith("⚠️")
+            or line.startswith("🚨")
+            or low.startswith("note:")
+            or low.startswith("important:")
+            or low.startswith("urgent:")
+        )
+
+    warnings = [m for m in items if _is_warning(m)]
+    already_warned = any(
+        any(
+            phrase in w.lower()
+            for phrase in (
+                "choose only one",
+                "multiple",
+                "combine",
+                "together",
+                "overdose",
+                "double-dose",
+                "double up",
+                "do not take both",
+            )
+        )
+        for w in warnings
+    )
+    if already_warned:
+        return items
+
+    non_oral_keywords = (
+        "band-aid",
+        "bandage",
+        "gauze",
+        "antiseptic",
+        "povidone",
+        "betadine",
+        "ointment",
+        "cream",
+        "lotion",
+        "compress",
+        "saline",
+        "nasal spray",
+        "mouth rinse",
+        "salt water",
+        "gargle",
+        "lozenge",
+        "strepsils",
+        "difflam",
+        "vaporub",
+        "vicks",
+        "balm",
+        "hydrite",
+        "pedialyte",
+        "oral rehydration",
+        "ors",
+        "calamansi",
+        "honey",
+        "ginger",
+        "salabat",
+        "rest in ",
+        "sterile ",
+        "humidifier",
+        "steam inhalation",
+        "probiotic",
+        "bulb syringe",
+    )
+
+    oral_meds = [
+        m for m in items
+        if not _is_warning(m) and not any(kw in m.lower() for kw in non_oral_keywords)
+    ]
+
+    if len(oral_meds) < 2:
+        return items
+
+    if is_kids:
+        return items + [
+            "⚠️ Pediatric Multi-Medicine Note: Choose only ONE appropriate pediatric syrup/drops option unless directed by a pediatrician; NEVER double-dose or combine multiple medicines together."
+        ]
+
+    paracetamol_terms = (
+        "paracetamol", "acetaminophen", "biogesic", "bioflu", "neozep",
+        "decolgen", "alaxan", "tuseran", "tempra", "calpol", "panadol", "rexidol",
+    )
+    nsaid_terms = (
+        "ibuprofen", "advil", "medicol", "alaxan", "mefenamic",
+        "ponstan", "dolfenal", "gardan", "naproxen", "flanax", "aspirin", "celecoxib",
+    )
+
+    para_count = sum(1 for m in oral_meds if any(t in m.lower() for t in paracetamol_terms))
+    nsaid_count = sum(1 for m in oral_meds if any(t in m.lower() for t in nsaid_terms))
+
+    if para_count >= 2:
+        warning = "⚠️ Multi-Pill Overdose Warning: Multiple medicines above contain Paracetamol. Choose only ONE option and NEVER combine them together to avoid liver damage or overdose."
+    elif nsaid_count >= 2:
+        warning = "⚠️ Multi-NSAID Warning: Choose only ONE NSAID pain reliever above; NEVER take multiple NSAIDs together to prevent stomach bleeding or ulcers."
+    else:
+        warning = "⚠️ Medication Safety Note: Choose only ONE appropriate oral medicine above at a time. NEVER combine or take multiple pills together without doctor's advice to avoid accidental overdose."
+
+    return items + [warning]
+
+
 async def draft_offline_symptom(symptom_name: str) -> dict:
     """
     Uses Gemini to draft an evidence-based clinical knowledge base entry for an offline symptom,
@@ -2989,8 +3125,9 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
         "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring cup or dropper."
       * MANDATORY PURPOSE-SPECIFIC LABELS: Do NOT list bare medicine names. Every single medicine MUST have an explicit purpose label:
         Format: "[Brand / Generic (Strength or Form)] — For [Specific Purpose] (Dosing & timing instructions)"
-      * MANDATORY ANTI-OVERLAP WARNING: When 2 or more pain relievers or fever reducers are listed in "otc_meds", append:
-        "⚠️ Note: Choose only ONE pain reliever above; NEVER combine or take multiple pain relievers together to avoid overdose!"
+      * MANDATORY MULTI-PILL & OVERDOSE WARNING: Whenever 2 or more oral OTC options (pills, tablets, capsules, or oral syrups — such as pain relievers, fever reducers, cold/decongestant tablets, cough medicines, antihistamines, or antacids) are listed in "otc_meds", you MUST append a clear warning line starting with "⚠️ Note:":
+        "⚠️ Note: Choose only ONE appropriate oral medicine above at a time; NEVER combine or take multiple pills together without doctor's advice to avoid overdose!"
+      * If "otc_meds_kids" lists 2 or more oral pediatric syrups/drops, also include a note reminding caregivers not to combine multiple pediatric medicines together without pediatrician guidance.
     - KEYWORDS: Provide 8 to 15 lowercase keywords in English, Tagalog, and colloquial slang (e.g. for Stiff Neck: "stiff neck", "neck pain", "sore neck", "leeg", "paninigas ng leeg", "masakit leeg", "ngalay leeg").
     - TRIAGE TIER: Must be strictly one of: "GREEN", "YELLOW", "RED" (Default to "GREEN" for standard self-care / mild symptoms; only use "YELLOW" if clinic visit needed or "RED" if emergency).
     - CLARIFYING QUESTIONS: Always leave as an empty list []. Offline symptoms provide immediate, complete guidance without back-and-forth interactive questions.
@@ -3099,6 +3236,8 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
         "Paracetamol Pediatric Oral Suspension / Drops (Calpol / Tempra) — Dosed strictly by child's weight & age every 4–6 hours as needed",
         "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring dropper or cup."
     ])
+    data["otc_meds"] = ensure_offline_multi_pill_warning(data.get("otc_meds", []), is_kids=False)
+    data["otc_meds_kids"] = ensure_offline_multi_pill_warning(data.get("otc_meds_kids", []), is_kids=True)
     data.setdefault("foods_to_eat", ["Water and clear fluids", "Soft nutritious meals"])
     data.setdefault("foods_to_avoid", ["Excessive caffeine", "Alcohol", "Very spicy foods"])
     data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])

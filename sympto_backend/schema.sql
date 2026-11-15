@@ -65,12 +65,13 @@ CREATE TABLE symptom_logs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
--- TABLE: hidden_symptom_logs (Hides consultations from user view while preserving AI memory)
+-- TABLE: hidden_symptom_logs (User-Hidden Consultation Records — preserves AI memory)
 CREATE TABLE hidden_symptom_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     log_id INT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (user_id, log_id),
+    UNIQUE KEY unique_hidden_log (user_id, log_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (log_id) REFERENCES symptom_logs(id) ON DELETE CASCADE
 );
@@ -92,22 +93,26 @@ CREATE TABLE doctor_prescriptions (
 -- TABLE: announcements
 CREATE TABLE announcements (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    admin_id INT NULL,
     title VARCHAR(255) NOT NULL,
     message TEXT NOT NULL,
     type VARCHAR(50) DEFAULT 'info',
     is_active BOOLEAN DEFAULT TRUE,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE SET NULL
 );
 
 -- TABLE: bug_reports
 CREATE TABLE bug_reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
+    admin_id INT NULL,
     description TEXT NOT NULL,
     image_path VARCHAR(255) NULL,
     status VARCHAR(50) DEFAULT 'UNSOLVED',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE SET NULL
 );
 
 -- TABLE: user_trusted_devices (Device-Based 2FA)
@@ -149,6 +154,7 @@ CREATE TABLE admin_trusted_devices (
 -- TABLE: ai_token_usage (AI Token & Request Quota Tracking)
 CREATE TABLE ai_token_usage (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
     key_index INT NOT NULL DEFAULT 0,
     model_name VARCHAR(100) NOT NULL,
     prompt_tokens INT NOT NULL DEFAULT 0,
@@ -158,12 +164,14 @@ CREATE TABLE ai_token_usage (
     status VARCHAR(50) DEFAULT 'SUCCESS',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_ai_usage_created (created_at),
-    INDEX idx_ai_usage_key (key_index)
+    INDEX idx_ai_usage_key (key_index),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- TABLE: offline_symptoms (Admin-managed OTA Offline Clinical Knowledge Base)
 CREATE TABLE offline_symptoms (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    admin_id INT NULL,
     symptom_name VARCHAR(150) NOT NULL,
     slug VARCHAR(100) UNIQUE NOT NULL,
     keywords JSON NOT NULL,
@@ -181,12 +189,14 @@ CREATE TABLE offline_symptoms (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_offline_slug (slug),
-    INDEX idx_offline_active (is_active)
+    INDEX idx_offline_active (is_active),
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE SET NULL
 );
 
 -- TABLE: user_active_sessions (Single Active Session & Concurrent Login Enforcement)
 CREATE TABLE user_active_sessions (
-    user_id INT PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT UNIQUE NOT NULL,
     device_id VARCHAR(255) NOT NULL,
     device_name VARCHAR(255) NULL DEFAULT 'Mobile Device',
     session_token VARCHAR(255) NOT NULL,
@@ -198,6 +208,7 @@ CREATE TABLE user_active_sessions (
 -- TABLE: ai_error_logs (Live AI Model Errors, Rate Limits & Diagnostic Log)
 CREATE TABLE ai_error_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
     user_email VARCHAR(255) DEFAULT 'Anonymous',
     symptoms TEXT,
     model_name VARCHAR(100) NOT NULL,
@@ -214,6 +225,7 @@ CREATE TABLE ai_error_logs (
     INDEX idx_ai_error_created (created_at),
     INDEX idx_ai_error_model (model_name),
     INDEX idx_ai_error_code (error_code),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- TABLE: user_activity_logs (User Account & Profile Security Audit Log)
@@ -230,36 +242,14 @@ CREATE TABLE user_activity_logs (
     INDEX idx_activity_name (activity)
 );
 
--- TABLE: offline_symptoms (Offline Knowledge Base & Clinical Guidelines)
-CREATE TABLE offline_symptoms (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    symptom_name VARCHAR(150) NOT NULL,
-    slug VARCHAR(100) UNIQUE NOT NULL,
-    keywords JSON NOT NULL,
-    reply TEXT NOT NULL,
-    triage_tier VARCHAR(20) NOT NULL DEFAULT 'GREEN',
-    severity_score INT NOT NULL DEFAULT 4,
-    otc_meds JSON NOT NULL,
-    otc_meds_kids JSON NULL,
-    foods_to_eat JSON NOT NULL,
-    foods_to_avoid JSON NOT NULL,
-    lifestyle_changes JSON NOT NULL,
-    clarifying_questions JSON NOT NULL,
-    medical_source VARCHAR(255) DEFAULT 'Philippine DOH & WHO Clinical Guidelines',
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_offline_slug (slug),
-    INDEX idx_offline_active (is_active)
-);
-
 -- TABLE: user_chat_threads (Cloud-Synced Chat Screen Conversation per Tab)
 CREATE TABLE user_chat_threads (
+    id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     chat_tab VARCHAR(20) NOT NULL DEFAULT 'self',
     messages_json LONGTEXT NOT NULL,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (user_id, chat_tab),
+    UNIQUE KEY unique_user_chat_tab (user_id, chat_tab),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 

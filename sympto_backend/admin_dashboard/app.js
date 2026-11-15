@@ -2019,6 +2019,101 @@ function openOfflineModal(symptomData = null) {
         document.getElementById('modalClarifyingQuestions').value = '[]';
         document.getElementById('modalMedicalSource').value = 'Philippine DOH & WHO Clinical Guidelines';
     }
+    const autoPillEl = document.getElementById('modalAutoMultiPillWarning');
+    if (autoPillEl) autoPillEl.checked = true;
+    updateMultiPillWarningIndicator();
+}
+
+function _isOtcWarningLine(line) {
+    const low = line.toLowerCase();
+    return line.startsWith('⚠️') || line.startsWith('🚨') || low.startsWith('note:') || low.startsWith('important:') || low.startsWith('urgent:');
+}
+
+function _hasMultiPillWarningLine(lines) {
+    return lines.filter(_isOtcWarningLine).some(w => {
+        const wl = w.toLowerCase();
+        return ['choose only one', 'multiple', 'combine', 'together', 'overdose', 'double-dose', 'double up', 'do not take both'].some(p => wl.includes(p));
+    });
+}
+
+function _getOralOtcMeds(lines) {
+    const nonOral = [
+        'band-aid', 'bandage', 'gauze', 'antiseptic', 'povidone', 'betadine', 'ointment',
+        'cream', 'lotion', 'compress', 'saline', 'nasal spray', 'mouth rinse', 'salt water',
+        'gargle', 'lozenge', 'strepsils', 'difflam', 'vaporub', 'vicks', 'balm', 'hydrite',
+        'pedialyte', 'oral rehydration', 'ors', 'calamansi', 'honey', 'ginger', 'salabat',
+        'rest in ', 'sterile ', 'humidifier', 'steam inhalation', 'probiotic', 'bulb syringe'
+    ];
+    return lines.filter(line => {
+        if (!line || _isOtcWarningLine(line)) return false;
+        const low = line.toLowerCase();
+        return !nonOral.some(k => low.includes(k));
+    });
+}
+
+function _buildSuggestedPillWarning(oralMeds) {
+    const paraTerms = ['paracetamol', 'acetaminophen', 'biogesic', 'bioflu', 'neozep', 'decolgen', 'alaxan', 'tuseran', 'tempra', 'calpol', 'panadol', 'rexidol'];
+    const nsaidTerms = ['ibuprofen', 'advil', 'medicol', 'alaxan', 'mefenamic', 'ponstan', 'dolfenal', 'gardan', 'naproxen', 'flanax', 'aspirin', 'celecoxib'];
+    const paraCount = oralMeds.filter(m => paraTerms.some(t => m.toLowerCase().includes(t))).length;
+    const nsaidCount = oralMeds.filter(m => nsaidTerms.some(t => m.toLowerCase().includes(t))).length;
+
+    if (paraCount >= 2) {
+        return '⚠️ Multi-Pill Overdose Warning: Multiple medicines above contain Paracetamol. Choose only ONE option and NEVER combine them together to avoid liver damage or overdose.';
+    }
+    if (nsaidCount >= 2) {
+        return '⚠️ Multi-NSAID Warning: Choose only ONE NSAID pain reliever above; NEVER take multiple NSAIDs together to prevent stomach bleeding or ulcers.';
+    }
+    return '⚠️ Medication Safety Note: Choose only ONE appropriate oral medicine above at a time. NEVER combine or take multiple pills together without doctor\'s advice to avoid accidental overdose.';
+}
+
+function updateMultiPillWarningIndicator() {
+    const textarea = document.getElementById('modalOtcMeds');
+    const badge = document.getElementById('multiPillWarningBadge');
+    const btn = document.getElementById('btnInsertPillWarning');
+    const autoCheck = document.getElementById('modalAutoMultiPillWarning');
+    if (!textarea || !badge) return;
+
+    const lines = textarea.value.split('\n').map(s => s.trim()).filter(Boolean);
+    const oralMeds = _getOralOtcMeds(lines);
+    const hasWarning = _hasMultiPillWarningLine(lines);
+    const autoEnabled = autoCheck ? autoCheck.checked : true;
+
+    if (hasWarning) {
+        badge.textContent = '✓ Multi-Pill Warning Included';
+        badge.style.background = '#dcfce7';
+        badge.style.color = '#166534';
+        if (btn) btn.style.display = 'none';
+    } else if (oralMeds.length >= 2) {
+        if (autoEnabled) {
+            badge.textContent = `⚠ ${oralMeds.length} Oral Meds — Auto-Warning on Save`;
+            badge.style.background = '#fef3c7';
+            badge.style.color = '#92400e';
+        } else {
+            badge.textContent = `⚠ Missing Warning (${oralMeds.length} Oral Meds)`;
+            badge.style.background = '#fee2e2';
+            badge.style.color = '#991b1b';
+        }
+        if (btn) btn.style.display = 'inline-flex';
+    } else {
+        badge.textContent = 'Optional (< 2 Oral Meds)';
+        badge.style.background = '#e2e8f0';
+        badge.style.color = '#475569';
+        if (btn) btn.style.display = 'inline-flex';
+    }
+}
+
+function insertMultiPillWarningNote() {
+    const textarea = document.getElementById('modalOtcMeds');
+    if (!textarea) return;
+    const lines = textarea.value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (_hasMultiPillWarningLine(lines)) {
+        updateMultiPillWarningIndicator();
+        return;
+    }
+    const oralMeds = _getOralOtcMeds(lines);
+    const warningLine = _buildSuggestedPillWarning(oralMeds);
+    textarea.value = lines.length > 0 ? `${lines.join('\n')}\n${warningLine}` : warningLine;
+    updateMultiPillWarningIndicator();
 }
 
 function closeOfflineModal() {
@@ -2115,6 +2210,7 @@ async function draftSymptomWithAi() {
         if (draft.otc_meds_kids && document.getElementById('modalOtcMedsKids')) {
             document.getElementById('modalOtcMedsKids').value = Array.isArray(draft.otc_meds_kids) ? draft.otc_meds_kids.join('\n') : '';
         }
+        updateMultiPillWarningIndicator();
         if (draft.lifestyle_changes) document.getElementById('modalLifestyleChanges').value = Array.isArray(draft.lifestyle_changes) ? draft.lifestyle_changes.join('\n') : '';
         if (draft.foods_to_eat) document.getElementById('modalFoodsToEat').value = Array.isArray(draft.foods_to_eat) ? draft.foods_to_eat.join('\n') : '';
         if (draft.foods_to_avoid) document.getElementById('modalFoodsToAvoid').value = Array.isArray(draft.foods_to_avoid) ? draft.foods_to_avoid.join('\n') : '';
@@ -2195,6 +2291,9 @@ async function handleOfflineFormSubmit(event) {
         }
     }
 
+    const autoPillWarningEl = document.getElementById('modalAutoMultiPillWarning');
+    const autoPillWarning = autoPillWarningEl ? autoPillWarningEl.checked : true;
+
     const payload = {
         symptom_name: symptomName,
         slug: slug,
@@ -2209,7 +2308,8 @@ async function handleOfflineFormSubmit(event) {
         foods_to_eat: foodsToEat,
         foods_to_avoid: foodsToAvoid,
         clarifying_questions: clarifyingQuestions,
-        medical_source: medicalSource
+        medical_source: medicalSource,
+        auto_pill_warning: autoPillWarning
     };
 
     const saveBtn = document.getElementById('btnSaveOfflineSymptom');
