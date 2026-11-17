@@ -888,46 +888,101 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Future<void> _permanentlyDeleteAllHistory() async {
+  Future<void> _permanentlyDeleteAllHistory({String target = 'current'}) async {
     final prefs = await SharedPreferences.getInstance();
     final int? userId = prefs.getInt('user_id');
 
     if (userId == null) return;
 
+    final String effectiveTarget = target == 'current'
+        ? (_selectedChatTab == 0 ? 'self' : 'dependent')
+        : target;
+
     try {
-      final url = Uri.parse('$backendUrl/api/history/$userId');
+      final url = Uri.parse('$backendUrl/api/history/$userId?scope=$effectiveTarget');
       final response = await http.delete(url);
 
       if (response.statusCode == 200 && mounted) {
-        await prefs.remove('chat_history_$userId'); // Wipe local cache
-        await prefs.remove('chat_history_${userId}_dependent'); // Wipe local dependent cache
-        await prefs.remove('cached_history_$userId'); // Wipe cached history
-        await prefs.remove('symptom_tracker_states_$userId'); // Wipe active symptom tracker states
-        await prefs.remove('offline_sync_queue');   // Wipe queued offline logs
+        // Always refresh cached history so Medical History screen reflects the deleted records
+        await prefs.remove('cached_history_$userId');
 
-        // Completely reset and wipe active Health Track / Pill Tracker
-        final prefix = 'med_tracker_${userId}_';
-        for (final key in prefs.getKeys().toList()) {
-          if (key.startsWith(prefix)) {
-            await prefs.remove(key);
-          }
+        final String keyPrefixToRemove = effectiveTarget == 'self' ? 'self__' : 'dep_';
+
+        // Filter symptom_tracker_states_$userId so only the targeted tab's tracker states are removed
+        final rawStates = prefs.getString('symptom_tracker_states_$userId');
+        if (rawStates != null && rawStates.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawStates);
+            if (decoded is Map) {
+              decoded.removeWhere((k, _) => k.toString().startsWith(keyPrefixToRemove));
+              await prefs.setString('symptom_tracker_states_$userId', jsonEncode(decoded));
+            }
+          } catch (_) {}
         }
-        await prefs.setString('${prefix}status', 'IDLE');
 
-        // Cancel any pending dose alarms and notifications
-        try {
-          await NotificationService.cancelAllDoseReminders();
-        } catch (_) {}
+        // Filter active_timers so only the targeted tab's recovery check-in timers are removed
+        final prefix = 'med_tracker_${userId}_';
+        final rawTimers = prefs.getString('${prefix}active_timers');
+        if (rawTimers != null && rawTimers.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawTimers);
+            if (decoded is List) {
+              final remainingTimers = decoded.where((entry) {
+                if (entry is Map) {
+                  final sk = entry['symptomKey']?.toString() ?? '';
+                  return !sk.startsWith(keyPrefixToRemove);
+                }
+                return true;
+              }).toList();
+              await prefs.setString('${prefix}active_timers', jsonEncode(remainingTimers));
+            }
+          } catch (_) {}
+        }
 
-        _resetSelfChat(notify: false);
-        _resetDependentChat(notify: false);
+        if (effectiveTarget == 'self') {
+          await prefs.remove('chat_history_$userId');
+          for (final key in prefs.getKeys().toList()) {
+            if (key.startsWith(prefix) && key != '${prefix}active_timers') {
+              await prefs.remove(key);
+            }
+          }
+          await prefs.setString('${prefix}status', 'IDLE');
+          try {
+            await NotificationService.cancelAllDoseReminders();
+          } catch (_) {}
+          _resetSelfChat(notify: false);
+          await prefs.setString('chat_history_$userId', jsonEncode(_selfMessages.map((m) => m.toJson()).toList()));
+        } else if (effectiveTarget == 'dependent') {
+          await prefs.remove('chat_history_${userId}_dependent');
+          _resetDependentChat(notify: false);
+          await prefs.setString('chat_history_${userId}_dependent', jsonEncode(_dependentMessages.map((m) => m.toJson()).toList()));
+        } else {
+          await prefs.remove('chat_history_$userId');
+          await prefs.remove('chat_history_${userId}_dependent');
+          await prefs.remove('symptom_tracker_states_$userId');
+          await prefs.remove('offline_sync_queue');
+          for (final key in prefs.getKeys().toList()) {
+            if (key.startsWith(prefix)) {
+              await prefs.remove(key);
+            }
+          }
+          await prefs.setString('${prefix}status', 'IDLE');
+          try {
+            await NotificationService.cancelAllDoseReminders();
+          } catch (_) {}
+          _resetSelfChat(notify: false);
+          _resetDependentChat(notify: false);
+        }
+
         if (mounted) setState(() {});
 
         if (!mounted) return;
+        final String tabTitle = effectiveTarget == 'dependent' ? '"For Dependent / Family"' : '"For Myself"';
+        final String preservedTitle = effectiveTarget == 'dependent' ? '"For Myself"' : '"For Dependent / Family"';
         AppToast.showSuccess(
           context,
           title: 'Records Erased',
-          message: 'All consultation records and Health Track data permanently erased.',
+          message: 'All $tabTitle chat, Medical History & Health Track records erased ($preservedTitle preserved).',
         );
       }
     } catch (e) {
@@ -1878,10 +1933,11 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
-            tooltip: 'Clear Chat',
+            tooltip: 'Clear or Delete Chat',
             onPressed: () {
               final bool isDepTab = _selectedChatTab == 1;
               final String tabLabel = isDepTab ? 'For Dependent / Family' : 'For Myself';
+              final String otherTabLabel = isDepTab ? 'For Myself' : 'For Dependent / Family';
               final String target = isDepTab ? 'dependent' : 'self';
 
               showDialog(
@@ -1902,17 +1958,118 @@ class _ChatScreenState extends State<ChatScreen> {
                           child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626), size: 22),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            "Clear Chat?",
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: Color(0xFF0A2540)),
+                            'Reset "$tabLabel"',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540)),
                           ),
                         ),
                       ],
                     ),
-                    content: Text(
-                      'Are you sure you want to clear the "$tabLabel" chat screen?\n\nYour Medical History and Health Track records will stay safe.',
-                      style: const TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Choose how you want to clear "$tabLabel" ($otherTabLabel will not be affected):',
+                          style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
+                        ),
+                        const SizedBox(height: 14),
+                        ElevatedButton.icon(
+                          onPressed: () async {
+                            Navigator.pop(dialogContext);
+                            await _clearHistory(target: target);
+                          },
+                          icon: const Icon(Icons.cleaning_services_rounded, size: 17),
+                          label: const Text(
+                            "Clear Chat Screen Only",
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0052CC),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Keeps your Medical History & Health Track safe.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            Navigator.pop(dialogContext);
+                            final bool? confirmFull = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                backgroundColor: Colors.white,
+                                surfaceTintColor: Colors.transparent,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                title: const Row(
+                                  children: [
+                                    Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 24),
+                                    SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Confirm Full Delete',
+                                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0A2540)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                content: Text(
+                                  'This will permanently erase all "$tabLabel" chat messages, Medical History records from the database, and active Health Track timers.\n\nYour "$otherTabLabel" chat and history will remain safe.',
+                                  style: const TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text(
+                                      'Cancel',
+                                      style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                  ElevatedButton.icon(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    icon: const Icon(Icons.delete_forever_rounded, size: 17),
+                                    label: const Text('Yes, Full Delete', style: TextStyle(fontWeight: FontWeight.w800)),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFDC2626),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmFull == true) {
+                              await _permanentlyDeleteAllHistory(target: target);
+                            }
+                          },
+                          icon: const Icon(Icons.delete_forever_rounded, size: 18, color: Color(0xFFDC2626)),
+                          label: const Text(
+                            "Full Delete (Chat, History & Track)",
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFFDC2626)),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFFFCA5A5), width: 1.4),
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Permanently deletes "$tabLabel" records only.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFFDC2626)),
+                        ),
+                      ],
                     ),
                     actions: [
                       TextButton(
@@ -1920,20 +2077,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: const Text(
                           "Cancel",
                           style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          Navigator.pop(dialogContext);
-                          await _clearHistory(target: target);
-                        },
-                        icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                        label: const Text("Yes, Clear", style: TextStyle(fontWeight: FontWeight.w800)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFDC2626),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
                     ],

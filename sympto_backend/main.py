@@ -110,13 +110,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 55
-APP_LATEST_VERSION_NAME = "1.3.24"
+APP_LATEST_VERSION_CODE = 56
+APP_LATEST_VERSION_NAME = "1.3.25"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
+    "• Tab-Specific Clear & Full Delete in Chat: Choose between clearing the chat screen only or permanently deleting chat, Medical History, and Health Track records for the active tab (For Myself or For Dependent) without affecting the other tab.\n"
     "• Emergency (RED) Triage Safety Protocol: Consultations assessed as RED (Emergency) strictly withhold Over-the-Counter (OTC) medications and immediately refer patients to an Emergency Room (ER) or licensed physician.\n"
-    "• Verified Gmail Registration (@gmail.com): Standardized account registration and email verification exclusively for valid Gmail accounts.\n"
-    "• Cloud Database Connection Resilience: Automatic MySQL connection health checks and auto-reconnect after extended idle periods."
+    "• Verified Gmail Registration (@gmail.com): Standardized account registration and email verification exclusively for valid Gmail accounts."
 )
 
 @app.get("/api/app-version")
@@ -3898,21 +3898,74 @@ async def get_history(user_id: int):
 
 # --- COMPLETE DATABASE DELETE ENDPOINT ---
 @app.delete("/api/history/{user_id}")
-async def delete_entire_history(user_id: int):
+async def delete_entire_history(user_id: int, scope: str = "all"):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
-        try:
-            cursor.execute("DELETE FROM hidden_symptom_logs WHERE user_id = %s", (user_id,))
-        except Exception:
-            pass
-        try:
-            cursor.execute("DELETE FROM user_chat_threads WHERE user_id = %s", (user_id,))
-        except Exception:
-            pass
+        _ensure_user_chat_threads_table(cursor)
+        _ensure_hidden_logs_table(cursor)
+
+        clean_scope = (scope or "all").strip().lower()
+
+        if clean_scope == "self":
+            try:
+                cursor.execute(
+                    """DELETE hsl FROM hidden_symptom_logs hsl
+                       INNER JOIN symptom_logs sl ON hsl.log_id = sl.id
+                       WHERE hsl.user_id = %s AND (sl.symptoms IS NULL OR sl.symptoms NOT LIKE '[%')""",
+                    (user_id,),
+                )
+            except Exception:
+                pass
+            cursor.execute(
+                "DELETE FROM symptom_logs WHERE user_id = %s AND (symptoms IS NULL OR symptoms NOT LIKE '[%')",
+                (user_id,),
+            )
+            try:
+                cursor.execute(
+                    """INSERT INTO user_chat_threads (user_id, chat_tab, messages_json, updated_at)
+                       VALUES (%s, 'self', '[]', CURRENT_TIMESTAMP)
+                       ON DUPLICATE KEY UPDATE messages_json = '[]', updated_at = CURRENT_TIMESTAMP""",
+                    (user_id,),
+                )
+            except Exception:
+                pass
+        elif clean_scope == "dependent":
+            try:
+                cursor.execute(
+                    """DELETE hsl FROM hidden_symptom_logs hsl
+                       INNER JOIN symptom_logs sl ON hsl.log_id = sl.id
+                       WHERE hsl.user_id = %s AND sl.symptoms LIKE '[%'""",
+                    (user_id,),
+                )
+            except Exception:
+                pass
+            cursor.execute(
+                "DELETE FROM symptom_logs WHERE user_id = %s AND symptoms LIKE '[%'",
+                (user_id,),
+            )
+            try:
+                cursor.execute(
+                    """INSERT INTO user_chat_threads (user_id, chat_tab, messages_json, updated_at)
+                       VALUES (%s, 'dependent', '[]', CURRENT_TIMESTAMP)
+                       ON DUPLICATE KEY UPDATE messages_json = '[]', updated_at = CURRENT_TIMESTAMP""",
+                    (user_id,),
+                )
+            except Exception:
+                pass
+        else:
+            cursor.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,))
+            try:
+                cursor.execute("DELETE FROM hidden_symptom_logs WHERE user_id = %s", (user_id,))
+            except Exception:
+                pass
+            try:
+                cursor.execute("DELETE FROM user_chat_threads WHERE user_id = %s", (user_id,))
+            except Exception:
+                pass
+
         conn.commit()
-        return {"status": "success", "message": "History completely erased from database."}
+        return {"status": "success", "scope": clean_scope, "message": "History erased from database."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database error: {e}")
     finally:
