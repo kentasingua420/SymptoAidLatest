@@ -875,16 +875,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         } else if (step == 2) {
                           final allowedDomains = [
                             'gmail.com',
-                            'yahoo.com',
-                            'outlook.com',
-                            'hotmail.com',
-                            'icloud.com',
                           ];
                           final atParts = newEmail.toLowerCase().split('@');
                           if (atParts.length != 2 || atParts[0].isEmpty || !allowedDomains.contains(atParts[1])) {
                             setStateDialog(() {
                               isLoading = false;
-                              message = 'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.';
+                              message = 'Only valid Gmail (@gmail.com) email addresses are supported.';
                             });
                             return;
                           }

@@ -1620,14 +1620,20 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
     has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
     has_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
 
-    if not recs.get("otc_medications"):
+    if "RED" in tier:
+        # Strict Clinical Rule: For RED (Emergency) triage, NEVER recommend any Over-the-Counter (OTC) medications.
+        # Always instruct the patient/caregiver to seek immediate Emergency Room (ER) or Doctor/Specialist care.
         if is_pediatric:
-            if "RED" in tier:
-                recs["otc_medications"] = [
-                    "URGENT: Bring the child immediately to the nearest emergency room or pediatrician for emergency assessment.",
-                    "Paracetamol Infant Drops or Syrup (Calpol / Tempra) at 10-15 mg/kg may be given for comfort while seeking urgent care if advised by doctor."
-                ]
-            elif has_fever or has_headache:
+            recs["otc_medications"] = [
+                "🚨 Urgent Medical Referral Only: Do NOT administer Over-the-Counter (OTC) medications for emergency (RED) symptoms. Bring the child immediately to the nearest Hospital Emergency Room (ER) or Pediatrician for urgent specialist care."
+            ]
+        else:
+            recs["otc_medications"] = [
+                "🚨 Urgent Medical Referral Only: Do NOT self-medicate with Over-the-Counter (OTC) drugs for emergency (RED) symptoms. Proceed immediately to the nearest Hospital Emergency Room (ER) or consult a licensed physician/medical specialist."
+            ]
+    elif not recs.get("otc_medications"):
+        if is_pediatric:
+            if has_fever or has_headache:
                 recs["otc_medications"] = [
                     "Paracetamol Oral Suspension (Calpol / Tempra Drops 100mg/mL for infants, or Syrup 120mg/5mL or 250mg/5mL for children) dosed strictly at 10-15 mg/kg per dose every 4-6 hours (use calibrated syringe/dropper provided).",
                     "Cool water sponge bath on forehead and neck to help bring down temperature naturally.",
@@ -1658,11 +1664,6 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                     "Paracetamol Oral Suspension (Calpol / Tempra) dosed strictly at 10-15 mg/kg per dose if discomfort occurs.",
                     "Consult pediatrician before starting any new pediatric medication."
                 ]
-        elif "RED" in tier:
-            recs["otc_medications"] = [
-                "Prioritize immediate emergency hospital or clinic evaluation before taking unprescribed medication.",
-                "Paracetamol 500mg (Biogesic) may be considered for temporary pain/fever relief while seeking urgent care if safe for you."
-            ]
         elif has_dizzy:
             recs["otc_medications"] = [
                 "Meclizine HCl (Bonamine) 25mg for dizziness, vertigo, or motion discomfort (consult doctor if pregnant)",
@@ -2071,7 +2072,7 @@ async def call_gemini_analysis(
          a) Direct clinical impression/explanation and reassurance in "reply".
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED") strictly following the clinical rules above.
          c) In "recommendations", you MUST populate ALL fields with concrete, practical guidance:
-            * "otc_medications": List specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
+            * "otc_medications": For GREEN or YELLOW tier, list specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." CRITICAL RED TIER RULE: If "triage_tier" is "RED" (Emergency), DO NOT recommend any Over-the-Counter (OTC) medications or pills; instead, output ONLY an urgent referral instructing the patient to go immediately to a Hospital Emergency Room (ER) or consult a licensed doctor/medical specialist.
             * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
             * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
             * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
@@ -2616,7 +2617,7 @@ async def stream_gemini_analysis(
          a) Direct clinical impression/explanation and reassurance in "reply". (NOTE: For "Kabuhi" / "Gikabuhi" caused by skipped meals or coffee on empty stomach, advise immediate light food/biscuit/warm soup and NEVER say "avoid lying down after eating"!).
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED").
          c) In "recommendations", you MUST populate ALL 4 fields with concrete, practical guidance:
-            * "otc_medications": List specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). If RED tier emergency, advise urgent hospital care while stating safe immediate comfort measures.
+            * "otc_medications": For GREEN or YELLOW tier, list specific Philippine pharmacy brands with dosage context (e.g. Paracetamol (Biogesic) 500mg, Medicol Advance 200mg-400mg, Alaxan FR, Solmux, Neozep, Kremil-S, Bonamine). CRITICAL RED TIER RULE: If "triage_tier" is "RED" (Emergency), DO NOT recommend any Over-the-Counter (OTC) medications or pills; instead, output ONLY an urgent referral instructing the patient to go immediately to a Hospital Emergency Room (ER) or consult a licensed doctor/medical specialist.
             * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
             * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
             * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
@@ -3231,13 +3232,21 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     
     data.setdefault("triage_tier", "MONITOR")
     data.setdefault("severity_score", 4)
-    data.setdefault("otc_meds", ["Paracetamol (500mg every 4–6 hours as needed)"])
-    data.setdefault("otc_meds_kids", [
-        "Paracetamol Pediatric Oral Suspension / Drops (Calpol / Tempra) — Dosed strictly by child's weight & age every 4–6 hours as needed",
-        "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring dropper or cup."
-    ])
-    data["otc_meds"] = ensure_offline_multi_pill_warning(data.get("otc_meds", []), is_kids=False)
-    data["otc_meds_kids"] = ensure_offline_multi_pill_warning(data.get("otc_meds_kids", []), is_kids=True)
+    if str(data.get("triage_tier", "")).upper().strip() == "RED":
+        data["otc_meds"] = [
+            "🚨 Urgent Medical Referral Only: Do NOT self-medicate with Over-the-Counter (OTC) drugs for emergency (RED) symptoms. Proceed immediately to the nearest Hospital Emergency Room (ER) or consult a licensed physician/medical specialist."
+        ]
+        data["otc_meds_kids"] = [
+            "🚨 Urgent Medical Referral Only: Do NOT administer Over-the-Counter (OTC) medications for emergency (RED) symptoms. Bring the child immediately to the nearest Hospital Emergency Room (ER) or Pediatrician."
+        ]
+    else:
+        data.setdefault("otc_meds", ["Paracetamol (500mg every 4–6 hours as needed)"])
+        data.setdefault("otc_meds_kids", [
+            "Paracetamol Pediatric Oral Suspension / Drops (Calpol / Tempra) — Dosed strictly by child's weight & age every 4–6 hours as needed",
+            "⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to the risk of fatal Reye's Syndrome. Always use a calibrated measuring dropper or cup."
+        ])
+        data["otc_meds"] = ensure_offline_multi_pill_warning(data.get("otc_meds", []), is_kids=False)
+        data["otc_meds_kids"] = ensure_offline_multi_pill_warning(data.get("otc_meds_kids", []), is_kids=True)
     data.setdefault("foods_to_eat", ["Water and clear fluids", "Soft nutritious meals"])
     data.setdefault("foods_to_avoid", ["Excessive caffeine", "Alcohol", "Very spicy foods"])
     data.setdefault("lifestyle_changes", ["Rest in a comfortable environment", "Monitor symptoms"])

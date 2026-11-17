@@ -26,10 +26,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   static const List<String> _allowedDomains = [
     'gmail.com',
-    'yahoo.com',
-    'outlook.com',
-    'hotmail.com',
-    'icloud.com',
   ];
 
   @override
@@ -137,7 +133,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _showFloatingFeedback(
         context,
         title: 'Unsupported Email Provider',
-        message: 'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.',
+        message: 'Only valid Gmail (@gmail.com) email addresses are supported.',
         icon: Icons.mark_email_unread_rounded,
         accentColor: const Color(0xFFEF4444),
       );
@@ -752,7 +748,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Only Gmail, Yahoo, Outlook, Hotmail, or iCloud email addresses are allowed.',
+                  'Only valid Gmail (@gmail.com) email addresses are supported.',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
@@ -837,7 +833,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const Icon(Icons.verified_user_outlined, size: 13, color: Color(0xFF64748B)),
             const SizedBox(width: 5),
             Text(
-              'Allowed: Gmail, Yahoo, Outlook, Hotmail, iCloud',
+              'Supported: @gmail.com',
               style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w500),
             ),
           ],

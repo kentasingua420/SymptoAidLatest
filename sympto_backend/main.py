@@ -110,13 +110,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 54
-APP_LATEST_VERSION_NAME = "1.3.23"
+APP_LATEST_VERSION_CODE = 55
+APP_LATEST_VERSION_NAME = "1.3.24"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Auto Health Recovery Timers & Reminders: Starting OTC symptom guidance automatically begins 4h/24h recovery check-in timers with phone notifications and AI context sync.\n"
-    "• Prescription PDF Export & Direct Browser Download: Export individual consultation records as clean prescription sheets and download directly through your chosen browser.\n"
-    "• Multi-Pill Overdose Prevention: Stronger safety alerts across Offline Mode, Active Pill Tracker, and Admin Offline Symptom Library to prevent combining overlapping oral medicines."
+    "• Emergency (RED) Triage Safety Protocol: Consultations assessed as RED (Emergency) strictly withhold Over-the-Counter (OTC) medications and immediately refer patients to an Emergency Room (ER) or licensed physician.\n"
+    "• Verified Gmail Registration (@gmail.com): Standardized account registration and email verification exclusively for valid Gmail accounts.\n"
+    "• Cloud Database Connection Resilience: Automatic MySQL connection health checks and auto-reconnect after extended idle periods."
 )
 
 @app.get("/api/app-version")
@@ -1182,10 +1182,6 @@ async def deliver_email(to_email: str, subject: str, html_body: str, plain_text:
 # --- ALLOWED REGISTRATION EMAIL DOMAINS ---
 ALLOWED_EMAIL_DOMAINS = {
     "gmail.com",
-    "yahoo.com",
-    "outlook.com",
-    "hotmail.com",
-    "icloud.com"
 }
 
 def validate_allowed_email_domain(email: str, field_name: str = "Email") -> str:
@@ -1200,7 +1196,7 @@ def validate_allowed_email_domain(email: str, field_name: str = "Email") -> str:
     if domain not in ALLOWED_EMAIL_DOMAINS:
         raise HTTPException(
             status_code=400,
-            detail="Only Gmail, Yahoo, Outlook, Hotmail, and iCloud email addresses are allowed for registration."
+            detail="Only valid Gmail (@gmail.com) email addresses are supported."
         )
     return clean
 

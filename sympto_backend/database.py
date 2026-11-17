@@ -24,6 +24,7 @@ def _init_db_pool():
             "user": DB_USER,
             "password": DB_PASSWORD,
             "database": DB_NAME,
+            "connection_timeout": 10,
         }
         
         # Enable SSL for cloud database providers (like TiDB Cloud, Aiven, etc.)
@@ -39,6 +40,11 @@ def _init_db_pool():
     return db_pool
 
 def get_db_connection():
-    """Returns a connection from the MySQL connection pool."""
+    """Returns a connection from the MySQL connection pool, reconnecting if stale."""
     pool = _init_db_pool()
-    return pool.get_connection()
+    conn = pool.get_connection()
+    try:
+        conn.ping(reconnect=True, attempts=2, delay=1)
+    except Exception:
+        pass
+    return conn

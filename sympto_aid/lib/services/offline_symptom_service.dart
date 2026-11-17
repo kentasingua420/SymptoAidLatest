@@ -606,14 +606,10 @@ Any bite or scratch from an animal (dog, cat, stray animal, or bat) requires **i
       'triageTier': 'RED',
       'severityScore': 9,
       'otcMeds': [
-        'Povidone-Iodine (Betadine 10% Solution) — For immediate topical disinfection of the bite/scratch area',
-        'Paracetamol (Biogesic 500mg) — For pain relief (1 tablet every 4–6 hours as needed)',
-        '⚠️ URGENT: Proceed directly to an Animal Bite Treatment Center (ABTC) or Hospital ER for Rabies Post-Exposure Prophylaxis (PEP) & Tetanus shot!',
+        '🚨 Urgent Medical Referral Only: Do NOT self-medicate with Over-the-Counter (OTC) drugs. Proceed directly to an Animal Bite Treatment Center (ABTC) or Hospital ER for Rabies Post-Exposure Prophylaxis (PEP) & Tetanus evaluation!',
       ],
       'otcMedsKids': [
-        'Povidone-Iodine (Betadine Solution) — Apply after washing wound thoroughly with soap and water',
-        'Paracetamol Pediatric Suspension (Calpol / Tempra) — For pain relief dosed by weight',
-        '🚨 Take the child to an Emergency Room or Animal Bite Treatment Center immediately!',
+        '🚨 Urgent Medical Referral Only: Do NOT self-medicate the child with Over-the-Counter (OTC) drugs. Take the child to an Emergency Room or Animal Bite Treatment Center (ABTC) immediately!',
       ],
       'foodsToEat': [
         'Warm, nutrient-dense broth or soup to maintain energy while seeking medical care',
@@ -1721,6 +1717,12 @@ Thank you for clarifying your symptoms. Your responses align with common non-urg
       for (final w in autoWarnings) {
         if (!finalOtc.contains(w)) finalOtc.add(w);
       }
+    }
+
+    if (normalizedTier == 'RED') {
+      finalOtc = [
+        '🚨 Urgent Medical Referral Only: Do NOT self-medicate with Over-the-Counter (OTC) drugs for emergency (RED) symptoms. Proceed immediately to the nearest Hospital Emergency Room (ER) or consult a licensed physician/medical specialist.',
+      ];
     }
 
     return {

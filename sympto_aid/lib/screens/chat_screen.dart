@@ -1265,7 +1265,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       String replyText = localResponse['reply'] as String? ?? '';
       final List<String> offlineOtcMeds = List<String>.from(localResponse['otcMeds'] ?? []);
-      if ((_selectedChatTab == 0 || _activeDependent == null) && activePillDrug != null) {
+      final bool isOfflineRed = localResponse['triageTier']?.toString().toUpperCase().contains('RED') ?? false;
+      if ((_selectedChatTab == 0 || _activeDependent == null) && activePillDrug != null && !isOfflineRed) {
         final List<String> overdoseConflicts = [];
         final List<String> alternativeConflicts = [];
 
@@ -1447,7 +1448,11 @@ class _ChatScreenState extends State<ChatScreen> {
         final triage = data['triage_tier']?.toString() ?? 'UNKNOWN';
         final severity = (data['severity_score'] as num?)?.toInt() ?? 0;
         final rawOtc = recs['otc_medications'];
-        final otc = (rawOtc is List) ? rawOtc.map((e) => e.toString()).toList() : <String>[];
+        final List<String> otc = triage.toUpperCase().contains('RED')
+            ? <String>[
+                '🚨 Urgent Medical Referral Only: Do NOT self-medicate with Over-the-Counter (OTC) drugs for emergency (RED) symptoms. Proceed immediately to the nearest Hospital Emergency Room (ER) or consult a licensed physician/medical specialist.',
+              ]
+            : ((rawOtc is List) ? rawOtc.map((e) => e.toString()).toList() : <String>[]);
         final rawFoodsEat = recs['foods_to_eat'];
         final foodsEat = (rawFoodsEat is List) ? rawFoodsEat.map((e) => e.toString()).toList() : <String>[];
         final rawFoodsAvoid = recs['foods_to_avoid'];
@@ -4280,7 +4285,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 const Divider(height: 1, color: Color(0xFFF5F8FC)),
                 const SizedBox(height: 12),
                 if (message.otcMeds.isNotEmpty)
-                  _buildRecommendationCard(title: "OTC Medications", icon: Icons.medication_outlined, items: message.otcMeds, color: Colors.blue.shade700),
+                  _buildRecommendationCard(
+                    title: message.triageTier.toUpperCase().contains('RED')
+                        ? "Urgent Medical Referral (No OTC)"
+                        : "OTC Medications",
+                    icon: message.triageTier.toUpperCase().contains('RED')
+                        ? Icons.local_hospital_rounded
+                        : Icons.medication_outlined,
+                    items: message.otcMeds,
+                    color: message.triageTier.toUpperCase().contains('RED')
+                        ? const Color(0xFFDC2626)
+                        : Colors.blue.shade700,
+                  ),
                 if (message.foodsToEat.isNotEmpty || message.foodsToAvoid.isNotEmpty)
                   _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
                 if (message.lifestyleChanges.isNotEmpty)
@@ -4320,6 +4336,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ...items.map((item) {
             final trimmed = item.trim();
             final isWarning = trimmed.startsWith('⚠️') || 
+                              trimmed.startsWith('🚨') ||
                               trimmed.toLowerCase().startsWith('note:') || 
                               trimmed.toLowerCase().startsWith('important:');
 
