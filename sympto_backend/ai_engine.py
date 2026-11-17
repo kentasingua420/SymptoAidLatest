@@ -35,12 +35,12 @@ print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation.")
 
 _current_key_cursor = 0
 
-# Active Google Gemini flash models in rotation order
+# Active Google Gemini flash models in rotation order (benchmarked for fast response & multi-key support)
 ACTIVE_MODELS_LIST = [
     "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-3.8-flash",
-    "gemini-flash-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-flash-lite-latest",
 ]
 
 # --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
@@ -96,6 +96,15 @@ def classify_gemini_error(e: Exception, model_name: str, key_index: int) -> dict
             "summary": f"Google Account Key #{key_index + 1} is invalid, expired, or lacks free-tier access ({code_str}).",
             "suggestion": f"Replace GEMINI_API_KEY{'' if key_index == 0 else f'_{key_index + 1}'} in .env / Render environment variables with a fresh AIzaSy... key from Google AI Studio."
         }
+    elif isinstance(e, (asyncio.TimeoutError, TimeoutError)) or "timeout" in err_str.lower() or "timed out" in err_str.lower():
+        return {
+            "error_code": "408",
+            "error_type": "API_TIMEOUT",
+            "severity": "WARNING",
+            "title": "Request Timed Out (408)",
+            "summary": f"Model '{model_name}' did not respond within the timeout window and was skipped.",
+            "suggestion": "Automatic failover switched immediately to the next fast Flash model so the mobile app does not time out."
+        }
     else:
         clean_err = err_str.replace('\n', ' ').strip()
         if len(clean_err) > 180:
@@ -105,7 +114,7 @@ def classify_gemini_error(e: Exception, model_name: str, key_index: int) -> dict
             "error_type": "API_EXCEPTION",
             "severity": "ERROR",
             "title": "API Request Error",
-            "summary": f"Error calling '{model_name}': {clean_err}",
+            "summary": f"Error calling '{model_name}': {clean_err or type(e).__name__}",
             "suggestion": "Inspect the raw error traceback in View Details for connection, parameter, or formatting issues."
         }
 
@@ -2252,65 +2261,86 @@ async def call_gemini_analysis(
     if isinstance(profile, dict):
         user_identifier = profile.get("email") or profile.get("full_name") or "Mobile Patient"
 
+    MAX_TOTAL_AI_SECONDS = 38.0
+    deadline = t0 + MAX_TOTAL_AI_SECONDS
+
     for offset in range(num_clients):
+        if time.time() >= deadline:
+            break
         client_index = (start_cursor + offset) % num_clients
         api_client = gemini_clients[client_index]
         key_is_dead = False
         for model_name in models_to_try:
+            remaining_budget = deadline - time.time()
+            if remaining_budget < 3.0:
+                break
+
+            is_fallback_attempt = len(attempted_diagnostic_errors) > 0
             cfg_kwargs = {"response_mime_type": "application/json"}
-            if ai_mode == "deep" and any(v in model_name for v in ["3.8", "3.7", "3.6", "3.5", "2.5"]):
+            if (
+                ai_mode == "deep"
+                and not is_social_chat
+                and not is_fallback_attempt
+                and any(v in model_name for v in ["3.5", "3.1", "2.5"])
+            ):
                 cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
             current_config = types.GenerateContentConfig(**cfg_kwargs)
 
-            for attempt in range(2):
-                try:
-                    response = await api_client.aio.models.generate_content(
+            per_call_timeout = min(
+                remaining_budget,
+                16.0 if (ai_mode == "deep" and not is_social_chat and not is_fallback_attempt) else 10.0,
+            )
+
+            try:
+                response = await asyncio.wait_for(
+                    api_client.aio.models.generate_content(
                         model=model_name,
                         contents=prompt,
-                        config=current_config
-                    )
-                    break  
-                except Exception as e:
-                    last_error = e
-                    diag = classify_gemini_error(e, model_name, client_index)
-                    err_event = {
-                        "id": str(uuid.uuid4())[:8],
-                        "user_prompt": symptoms_text,
-                        "user_email": user_identifier,
-                        "model_name": model_name,
-                        "key_index": client_index,
-                        "raw_error": str(e),
-                        "status": "FAILED",
-                        "recovered_by": None,
-                        "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
-                        **diag
-                    }
-                    attempted_diagnostic_errors.append(err_event)
+                        config=current_config,
+                    ),
+                    timeout=per_call_timeout,
+                )
+            except Exception as e:
+                last_error = e
+                diag = classify_gemini_error(e, model_name, client_index)
+                raw_msg = str(e).strip() or f"{type(e).__name__} after {per_call_timeout:.1f}s"
+                err_event = {
+                    "id": str(uuid.uuid4())[:8],
+                    "user_prompt": symptoms_text,
+                    "user_email": user_identifier,
+                    "model_name": model_name,
+                    "key_index": client_index,
+                    "raw_error": raw_msg,
+                    "status": "FAILED",
+                    "recovered_by": None,
+                    "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+                    **diag
+                }
+                attempted_diagnostic_errors.append(err_event)
 
-                    err_str = str(e)
-                    if "503" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next model immediately...")
-                        break
-                    elif "429" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} rate limited (429), trying next key/model...")
-                        await asyncio.sleep(0.5)
-                        break  
-                    elif "404" in err_str:
-                        print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
-                        break  
-                    elif (
-                        "401" in err_str
-                        or "403" in err_str
-                        or "UNAUTHENTICATED" in err_str
-                        or "PERMISSION_DENIED" in err_str
-                        or "API key not valid" in err_str
-                    ):
-                        print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Skipping entire key...")
-                        key_is_dead = True
-                        break
-                    else:
-                        print(f"[Key {client_index+1}] {model_name} error: {e}, trying next model...")
-                        break  
+                err_str = raw_msg
+                if isinstance(e, (asyncio.TimeoutError, TimeoutError)) or "timed out" in err_str.lower():
+                    print(f"[Key {client_index+1}] {model_name} timed out after {per_call_timeout:.1f}s, trying next model...")
+                elif "503" in err_str:
+                    print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next model immediately...")
+                elif "429" in err_str:
+                    print(f"[Key {client_index+1}] {model_name} rate limited (429), trying next key/model...")
+                    await asyncio.sleep(0.3)
+                elif "404" in err_str:
+                    print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
+                elif (
+                    "401" in err_str
+                    or "403" in err_str
+                    or "UNAUTHENTICATED" in err_str
+                    or "PERMISSION_DENIED" in err_str
+                    or "API key not valid" in err_str
+                    or "free tier is not available" in err_str.lower()
+                ):
+                    print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Skipping entire key...")
+                    key_is_dead = True
+                else:
+                    print(f"[Key {client_index+1}] {model_name} error: {raw_msg}, trying next model...")
+
             if key_is_dead:
                 break
             if response:
@@ -3176,9 +3206,12 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
         for model_name in models_to_try:
             for attempt in range(2):
                 try:
-                    response = await api_client.aio.models.generate_content(
-                        model=model_name,
-                        contents=prompt
+                    response = await asyncio.wait_for(
+                        api_client.aio.models.generate_content(
+                            model=model_name,
+                            contents=prompt
+                        ),
+                        timeout=18.0,
                     )
                     break
                 except Exception as e:
