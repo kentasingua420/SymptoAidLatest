@@ -1415,7 +1415,7 @@ def _enforce_accurate_clinical_triage(
     red_flag_patterns = [
         # Cardiopulmonary / Airway
         r'radiates to arm, jaw, or back',
-        r'radiates to (?:left )?arm',
+        r'radiat(?:es?|ing)\s+to\s+(?:the\s+|my\s+|your\s+)?(?:left\s+|right\s+)?(?:arm|jaw|back|shoulder)',
         r'shortness of breath or difficulty breathing',
         r'difficulty breathing or tight throat',
         r'unable to breathe',
@@ -1467,9 +1467,15 @@ def _enforce_accurate_clinical_triage(
     # - Facial cellulitis / dental abscess with systemic fever or trismus
     if "swollen cheek or face" in ans_lower and ("fever or body chills" in ans_lower or "difficulty opening mouth" in ans_lower or sev >= 8):
         has_true_red_flag = True
-    # - Chest pain with cold sweat, exertion, or fast pounding heartbeat at high severity
+    # - Chest pain with crushing tightness, radiating pain, breathing difficulty, cold sweat, exertion, or fast pounding heartbeat
     if bool(re.search(r'\b(chest|dibdib|dughan)\b', ctx_lower)) and (
-        "cold sweating, dizziness, or nausea" in ans_lower
+        bool(
+            re.search(
+                r'\b(crushing|squeezing|shortness of breath|difficulty breathing|trouble breathing)\b',
+                ctx_lower,
+            )
+        )
+        or "cold sweating, dizziness, or nausea" in ans_lower
         or ("at rest, with fast pounding heartbeat" in ans_lower and sev >= 7)
         or ("started during physical activity" in ans_lower and sev >= 7)
     ):
