@@ -18,7 +18,7 @@
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=35">
+    <link rel="stylesheet" href="style.css?v=36">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
@@ -680,8 +680,13 @@
                                 <input type="text" id="modalSymptomSlug" placeholder="e.g. toothache" required style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; margin-top:4px;">
                             </div>
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Trigger Keywords (Comma-separated)</label>
-                                <input type="text" id="modalSymptomKeywords" placeholder="toothache, ngipin, masakit ngipin, dental pain" required style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; margin-top:4px;">
+                                <div class="offline-field-header">
+                                    <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Trigger Keywords (Comma-separated)</label>
+                                    <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalSymptomKeywords', 'Trigger Keywords (Comma-separated)', 'Separate English and Tagalog symptom trigger words with commas.')">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                    </button>
+                                </div>
+                                <input type="text" id="modalSymptomKeywords" placeholder="toothache, ngipin, masakit ngipin, dental pain" required style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;">
                             </div>
                         </div>
 
@@ -707,23 +712,38 @@
 
                         <!-- Clinical Assessment Reply (Markdown) -->
                         <div>
-                            <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Clinical Assessment Text (Markdown)</label>
-                            <textarea id="modalReply" rows="6" placeholder="**Toothache — Offline Assessment**\n\nExplanation of causes and self-care..." required style="width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; margin-top:4px; font-family:monospace; line-height:1.5;"></textarea>
+                            <div class="offline-field-header">
+                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Clinical Assessment Text (Markdown)</label>
+                                <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalReply', 'Clinical Assessment Text (Markdown)', 'Review and verify the complete offline clinical guidance drafted for patients.')">
+                                    <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                </button>
+                            </div>
+                            <textarea id="modalReply" rows="6" placeholder="**Toothache — Offline Assessment**\n\nExplanation of causes and self-care..." required style="width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; font-family:monospace; line-height:1.5;"></textarea>
                         </div>
 
                         <!-- Dual OTC Medications: Adult (12+) vs Kids (< 12) -->
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#1e40af; text-transform:uppercase;">
-                                    <i class="fa-solid fa-user"></i> Adult OTC Medications (Age 12+ — One per line)
-                                </label>
-                                <textarea id="modalOtcMeds" rows="3" oninput="updateMultiPillWarningIndicator()" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <div class="offline-field-header">
+                                    <label style="font-size:11px; font-weight:700; color:#1e40af; text-transform:uppercase;">
+                                        <i class="fa-solid fa-user"></i> Adult OTC Medications (Age 12+ — One per line)
+                                    </label>
+                                    <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalOtcMeds', 'Adult OTC Medications (Age 12+ — One per line)', 'List one adult OTC medicine per line. Multi-pill safety checks update automatically on Apply.')">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                    </button>
+                                </div>
+                                <textarea id="modalOtcMeds" rows="3" oninput="updateMultiPillWarningIndicator()" placeholder="Paracetamol (Biogesic 500mg) — For mild pain or fever (every 4–6 hrs)&#10;Mefenamic Acid (Dolfenal 500mg) — For acute pain (with meals)&#10;⚠️ Note: Choose only ONE pain reliever above; never combine together!" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;"></textarea>
                             </div>
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#047857; text-transform:uppercase;">
-                                    <i class="fa-solid fa-child"></i> Kids OTC Medications (&lt; 12 yrs — Pediatric Syrups/Drops)
-                                </label>
-                                <textarea id="modalOtcMedsKids" rows="3" placeholder="Paracetamol Pediatric Drops / Syrup (Calpol / Tempra) — Dosed by weight/age every 4–6 hrs&#10;⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to Reye's Syndrome risk." style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <div class="offline-field-header">
+                                    <label style="font-size:11px; font-weight:700; color:#047857; text-transform:uppercase;">
+                                        <i class="fa-solid fa-child"></i> Kids OTC Medications (&lt; 12 yrs — Pediatric Syrups/Drops)
+                                    </label>
+                                    <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalOtcMedsKids', 'Kids OTC Medications (< 12 yrs — Pediatric Syrups/Drops)', 'List one pediatric syrup/drop guidance entry per line (never recommend Aspirin for children).')">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                    </button>
+                                </div>
+                                <textarea id="modalOtcMedsKids" rows="3" placeholder="Paracetamol Pediatric Drops / Syrup (Calpol / Tempra) — Dosed by weight/age every 4–6 hrs&#10;⚠️ Pediatric Safety Warning: NEVER give Aspirin to children due to Reye's Syndrome risk." style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;"></textarea>
                             </div>
                         </div>
 
@@ -750,19 +770,34 @@
 
                         <!-- Home Care & Lifestyle -->
                         <div>
-                            <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Home Care &amp; Lifestyle (One per line)</label>
-                            <textarea id="modalLifestyleChanges" rows="2" placeholder="Rest as much as possible&#10;Apply cold compress&#10;Warm salt water rinse" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                            <div class="offline-field-header">
+                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Home Care &amp; Lifestyle (One per line)</label>
+                                <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalLifestyleChanges', 'Home Care & Lifestyle (One per line)', 'List one actionable home care or recovery instruction per line.')">
+                                    <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                </button>
+                            </div>
+                            <textarea id="modalLifestyleChanges" rows="2" placeholder="Rest as much as possible&#10;Apply cold compress&#10;Warm salt water rinse" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;"></textarea>
                         </div>
 
                         <!-- Foods to Eat & Avoid -->
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Foods to Eat (One per line)</label>
-                                <textarea id="modalFoodsToEat" rows="3" placeholder="Water and clear fluids&#10;Soft warm soup or lugaw" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <div class="offline-field-header">
+                                    <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Foods to Eat (One per line)</label>
+                                    <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalFoodsToEat', 'Foods to Eat (One per line)', 'List one recommended food or drink per line.')">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                    </button>
+                                </div>
+                                <textarea id="modalFoodsToEat" rows="3" placeholder="Water and clear fluids&#10;Soft warm soup or lugaw" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;"></textarea>
                             </div>
                             <div>
-                                <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Foods to Avoid (One per line)</label>
-                                <textarea id="modalFoodsToAvoid" rows="3" placeholder="Very cold or sugary drinks&#10;Hard, crunchy snacks" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; margin-top:4px;"></textarea>
+                                <div class="offline-field-header">
+                                    <label style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">Foods to Avoid (One per line)</label>
+                                    <button type="button" class="btn-full-view" onclick="openOfflineFieldFullView('modalFoodsToAvoid', 'Foods to Avoid (One per line)', 'List one food or drink to avoid per line.')">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Full View
+                                    </button>
+                                </div>
+                                <textarea id="modalFoodsToAvoid" rows="3" placeholder="Very cold or sugary drinks&#10;Hard, crunchy snacks" style="width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;"></textarea>
                             </div>
                         </div>
 
@@ -787,6 +822,38 @@
                             </button>
                         </div>
                     </form>
+                </div>
+            </div>
+
+            <!-- ===== FULL VIEW MINI-MODAL FOR OFFLINE SYMPTOM FIELDS ===== -->
+            <div id="offlineFieldFullViewModal" onclick="if (event.target === this) closeOfflineFieldFullView();" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); backdrop-filter:blur(4px); z-index:10050; align-items:center; justify-content:center; padding:20px;">
+                <div style="background:#ffffff; border-radius:16px; width:100%; max-width:820px; max-height:88vh; box-shadow:0 25px 50px -12px rgba(0,0,0,0.3); border:1px solid #e2e8f0; display:flex; flex-direction:column; overflow:hidden;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:18px 24px; border-bottom:1px solid #e2e8f0; background:#f8fafc;">
+                        <div>
+                            <h3 id="fullViewFieldTitle" style="font-size:16px; font-weight:800; color:#0f172a; margin:0; display:flex; align-items:center; gap:8px;">
+                                Full View
+                            </h3>
+                            <p id="fullViewFieldHint" style="font-size:12px; color:#64748b; margin:4px 0 0 0;">Review and edit clearly in full view, then click Apply Changes.</p>
+                        </div>
+                        <button type="button" onclick="closeOfflineFieldFullView()" style="border:none; background:transparent; font-size:24px; line-height:1; color:#94a3b8; cursor:pointer; padding:2px 6px; border-radius:6px;" onmouseover="this.style.color='#0f172a'" onmouseout="this.style.color='#94a3b8'">&times;</button>
+                    </div>
+
+                    <div style="padding:20px 24px; flex:1; display:flex; flex-direction:column; gap:10px; overflow-y:auto;">
+                        <textarea id="fullViewFieldTextarea" oninput="updateOfflineFieldFullViewMeta()" style="width:100%; min-height:360px; max-height:58vh; padding:16px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:14px; line-height:1.65; color:#0f172a; background:#f8fafc; resize:none; outline:none; box-sizing:border-box;"></textarea>
+                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b;">
+                            <span><i class="fa-regular fa-lightbulb" style="color:#0284c7;"></i> You can read and edit directly here before applying back to the form.</span>
+                            <span id="fullViewFieldMeta" style="font-weight:600; color:#475569;">0 lines • 0 characters</span>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end; gap:10px; padding:14px 24px; border-top:1px solid #e2e8f0; background:#ffffff;">
+                        <button type="button" onclick="closeOfflineFieldFullView()" style="padding:9px 18px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#475569; font-weight:600; cursor:pointer; font-size:13px;">
+                            Cancel
+                        </button>
+                        <button type="button" id="btnApplyFieldFullView" onclick="applyOfflineFieldFullView()" class="btn-primary" style="background:#0284c7; padding:9px 20px; font-size:13px;">
+                            <i class="fa-solid fa-check"></i> Apply Changes
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -980,6 +1047,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=35"></script>
+    <script src="app.js?v=36"></script>
 </body>
 </html>

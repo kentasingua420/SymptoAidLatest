@@ -2116,7 +2116,89 @@ function insertMultiPillWarningNote() {
     updateMultiPillWarningIndicator();
 }
 
+let activeFullViewFieldId = null;
+
+function openOfflineFieldFullView(fieldId, title, hint = '') {
+    const sourceEl = document.getElementById(fieldId);
+    const modal = document.getElementById('offlineFieldFullViewModal');
+    const titleEl = document.getElementById('fullViewFieldTitle');
+    const hintEl = document.getElementById('fullViewFieldHint');
+    const editor = document.getElementById('fullViewFieldTextarea');
+    if (!sourceEl || !modal || !editor) return;
+
+    activeFullViewFieldId = fieldId;
+    if (titleEl) titleEl.textContent = title;
+    if (hintEl) hintEl.textContent = hint || 'Review and edit clearly in full view, then click Apply Changes.';
+
+    editor.value = sourceEl.value || '';
+    editor.placeholder = sourceEl.placeholder || '';
+    editor.style.fontFamily = (fieldId === 'modalReply')
+        ? "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+        : "'Inter', sans-serif";
+
+    updateOfflineFieldFullViewMeta();
+    modal.style.display = 'flex';
+    setTimeout(() => {
+        editor.focus();
+        editor.setSelectionRange(editor.value.length, editor.value.length);
+    }, 30);
+}
+
+function updateOfflineFieldFullViewMeta() {
+    const editor = document.getElementById('fullViewFieldTextarea');
+    const metaEl = document.getElementById('fullViewFieldMeta');
+    if (!editor || !metaEl) return;
+
+    const val = editor.value || '';
+    const charCount = val.length;
+    if (activeFullViewFieldId === 'modalSymptomKeywords') {
+        const kwCount = val.split(/[,\n]/).map(s => s.trim()).filter(Boolean).length;
+        metaEl.textContent = `${kwCount} keyword${kwCount !== 1 ? 's' : ''} • ${charCount} characters`;
+    } else {
+        const lines = val.split('\n').map(s => s.trim()).filter(Boolean).length;
+        metaEl.textContent = `${lines} non-empty line${lines !== 1 ? 's' : ''} • ${charCount} characters`;
+    }
+}
+
+function applyOfflineFieldFullView() {
+    if (!activeFullViewFieldId) {
+        closeOfflineFieldFullView();
+        return;
+    }
+    const sourceEl = document.getElementById(activeFullViewFieldId);
+    const editor = document.getElementById('fullViewFieldTextarea');
+    if (sourceEl && editor) {
+        let updatedVal = editor.value;
+        if (activeFullViewFieldId === 'modalSymptomKeywords') {
+            updatedVal = updatedVal
+                .split(/[,\n]/)
+                .map(s => s.trim())
+                .filter(Boolean)
+                .join(', ');
+        }
+        sourceEl.value = updatedVal;
+        sourceEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    closeOfflineFieldFullView();
+}
+
+function closeOfflineFieldFullView() {
+    const modal = document.getElementById('offlineFieldFullViewModal');
+    if (modal) modal.style.display = 'none';
+    activeFullViewFieldId = null;
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const fullViewModal = document.getElementById('offlineFieldFullViewModal');
+        if (fullViewModal && fullViewModal.style.display === 'flex') {
+            closeOfflineFieldFullView();
+        }
+    }
+});
+
 function closeOfflineModal() {
+    closeOfflineFieldFullView();
     const modal = document.getElementById('offlineSymptomModal');
     if (modal) modal.style.display = 'none';
 }
