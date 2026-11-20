@@ -110,13 +110,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 56
-APP_LATEST_VERSION_NAME = "1.3.25"
+APP_LATEST_VERSION_CODE = 57
+APP_LATEST_VERSION_NAME = "1.3.26"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Tab-Specific Clear & Full Delete in Chat: Choose between clearing the chat screen only or permanently deleting chat, Medical History, and Health Track records for the active tab (For Myself or For Dependent) without affecting the other tab.\n"
-    "• Emergency (RED) Triage Safety Protocol: Consultations assessed as RED (Emergency) strictly withhold Over-the-Counter (OTC) medications and immediately refer patients to an Emergency Room (ER) or licensed physician.\n"
-    "• Verified Gmail Registration (@gmail.com): Standardized account registration and email verification exclusively for valid Gmail accounts."
+    "• Continuous Doctor Follow-Up Memory: Follow-up replies, adherence updates, and care questions continue naturally without repeating already-answered Quick Reply surveys.\n"
+    "• Prior OTC & Home Care Recall: SymptoAid remembers your previous severity, recommended OTC medications, and lifestyle plan across turns with accurate Philippine time awareness.\n"
+    "• Improved Bisaya & Multi-Language Continuity: Prevents unexpected Tagalog switches during Bisaya conversations and polishes warm thank-you/greeting responses."
 )
 
 @app.get("/api/app-version")
@@ -4422,6 +4422,32 @@ async def check_symptoms(request: SymptomRequest):
                 pass
         return (" | " + " | ".join(parts)) if parts else ""
 
+    now_pht = datetime.now(PHT_TIMEZONE)
+
+    def _format_relative_pht_time(pht_dt: Optional[datetime]) -> str:
+        if not pht_dt:
+            return "Unknown Date"
+        try:
+            delta_sec = int((now_pht - pht_dt).total_seconds())
+            time_str = pht_dt.strftime("%I:%M %p")
+            date_iso = pht_dt.strftime("%Y-%m-%d")
+            if delta_sec < 0 or delta_sec < 600:
+                mins = max(1, delta_sec // 60) if delta_sec >= 60 else 0
+                ago = "just now" if mins == 0 else f"{mins} min(s) ago"
+                return f"JUST NOW ({ago}, Today {time_str})"
+            if pht_dt.date() == now_pht.date():
+                hrs = delta_sec // 3600
+                if hrs >= 1:
+                    return f"EARLIER TODAY ({hrs} hr(s) ago, Today {time_str})"
+                mins = delta_sec // 60
+                return f"EARLIER TODAY ({mins} mins ago, Today {time_str})"
+            days_diff = (now_pht.date() - pht_dt.date()).days
+            if days_diff == 1:
+                return f"YESTERDAY ({date_iso} {time_str})"
+            return f"{days_diff} DAYS AGO ({date_iso} {time_str})"
+        except Exception:
+            return pht_dt.strftime("%Y-%m-%d %I:%M %p")
+
     # Handle Dependent Consultation Override & Isolated Medical History
     active_medication_context = request.active_medication
     dependent_tag = ""
@@ -4465,12 +4491,12 @@ async def check_symptoms(request: SymptomRequest):
             dep_history_lines = []
             for log in dep_logs[:5]:
                 pht_ca = to_pht(log.get('created_at'))
-                date_str = pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "Recent"
+                date_str = _format_relative_pht_time(pht_ca)
                 sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
                 offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
                 plan_str = _format_prior_plan(log)
-                dep_history_lines.append(f"- Date: {date_str} | {offline_tag}Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}{plan_str}")
-            history_text = f"PRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
+                dep_history_lines.append(f"- Logged: {date_str} | {offline_tag}Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}{plan_str}")
+            history_text = f"CURRENT TIME (PHT): {now_pht.strftime('%Y-%m-%d %I:%M %p')}\nPRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
         else:
             history_text = f"Consultation initiated by {caregiver_name} on behalf of {rel} ({dep_name}, Age: {dep_age}, Wt: {dep_weight}). This is {dep_name}'s first recorded consultation."
 
@@ -4482,11 +4508,11 @@ async def check_symptoms(request: SymptomRequest):
             history_lines = []
             for log in user_logs[:5]:
                 pht_ca = to_pht(log.get('created_at'))
-                date_str = pht_ca.strftime("%Y-%m-%d") if pht_ca else "Unknown Date"
+                date_str = _format_relative_pht_time(pht_ca)
                 offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
                 plan_str = _format_prior_plan(log)
-                history_lines.append(f"- Date: {date_str} | {offline_tag}Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}{plan_str}")
-            history_text = "\n".join(history_lines)
+                history_lines.append(f"- Logged: {date_str} | {offline_tag}Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}{plan_str}")
+            history_text = f"CURRENT TIME (PHT): {now_pht.strftime('%Y-%m-%d %I:%M %p')}\n" + "\n".join(history_lines)
         else:
             history_text = "No prior personal history logged by this patient."
 

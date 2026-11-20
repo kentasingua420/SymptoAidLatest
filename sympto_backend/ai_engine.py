@@ -2203,7 +2203,7 @@ async def call_gemini_analysis(
       - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
       - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
       - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
-      - NEVER use ancient words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), or "pahimangno" (use "pahinumdom" or "bantayi kini").
+      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" (use "pahinumdom" or "bantayi kini"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
       - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
@@ -2284,22 +2284,47 @@ async def call_gemini_analysis(
     """
 
     if is_social_chat:
-        conversational_diagnosis_rule = f"""
-    4. CONVERSATIONAL DIAGNOSIS RULE - DYNAMIC CASUAL / SOCIAL INTERACTION:
-       - The user sent a casual greeting, gratitude, or conversational remark (\"{symptoms_text}\").
+        if social_cat == "gratitude":
+            conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - PATIENT GRATITUDE / THANK YOU (WARM CLOSURE):
+       - The patient just thanked you (\"{symptoms_text}\") after receiving guidance or chatting.
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking medical clarifying questions! Set \"clarifying_questions\": [].
+       - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
+       - Set \"triage_tier\": \"MONITOR\" and \"severity_score\": 0.
+       - CRITICAL RULES FOR THANK-YOU REPLIES:
+         * DO NOT greet them as if they just arrived on a new day! NEVER say \"Salamat sa pag-update\", \"Kumusta man ang imong adlaw?\", or \"unsa na kaha ang pamati nimo karon?\".
+         * NEVER invent or guess dates like \"kagahapon\" / \"yesterday\"! Check the exact timestamp in PATIENT RECENT HISTORY LOGS (e.g. JUST NOW vs YESTERDAY).
+         * Reply warmly and concisely (1 to 2 short sentences maximum): say \"You're welcome!\" / \"Walay sapayan, {prof_display_name}!\" / \"Walang anuman, {prof_display_name}!\" matching the conversation language, briefly wish them good rest and recovery, and remind them you are always here anytime they need help.
+            """
+        elif social_cat == "closure":
+            conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - PATIENT FAREWELL / GOODBYE:
+       - The patient said goodbye or take care (\"{symptoms_text}\").
+       - STRICT LIMIT: Set \"clarifying_questions\": [], empty \"recommendations\", \"triage_tier\": \"MONITOR\", \"severity_score\": 0.
+       - Reply warmly in 1 to 2 short sentences wishing \"{prof_display_name}\" rest and safety in their conversation language. Do NOT ask new check-in questions or invent timestamps.
+            """
+        else:
+            conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - DYNAMIC CASUAL GREETING:
+       - The user sent a greeting (\"{symptoms_text}\").
        - THIS IS NOT A MEDICAL SYMPTOM INTAKE. DO NOT diagnose any illness, medical disease, or medical emergency.
        - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking medical clarifying questions! Set \"clarifying_questions\": [].
        - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
        - Set \"triage_tier\": \"MONITOR\" and \"severity_score\": 0.
+       - STRICT TIME HONESTY RULE: ALWAYS read the exact relative timestamp label in PATIENT RECENT HISTORY LOGS (`JUST NOW`, `EARLIER TODAY`, `YESTERDAY`, `X DAYS AGO`).
+         * NEVER say \"kagahapon\" / \"yesterday\" unless the log EXPLICITLY says `YESTERDAY`!
+         * If the log says `JUST NOW` (minutes ago), do NOT pretend days have passed — simply greet warmly and ask if they have any follow-up questions or other concerns.
+         * If the log says `EARLIER TODAY`, say \"ganina\" / \"kanina\" / \"earlier today\".
+         * Only say \"kagahapon\" / \"yesterday\" when the log explicitly states `YESTERDAY`.
        - In your \"reply\" (1 to 2 sentences maximum):
          * ALWAYS include and greet the user by their display name (\"{prof_display_name}\")! For example: \"Hello, {prof_display_name}!\", \"Yow, {prof_display_name}!\", or \"Kamusta, {prof_display_name}!\".
-         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind — keeping the established language of RECENT CONVERSATION TRANSCRIPT).
+         * Respond warmly, naturally, and conversationally, matching the established language of RECENT CONVERSATION TRANSCRIPT.
          * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
-         * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked "Feeling Worse", EXPLICITLY acknowledge that worsening update right away (asking how their fever/symptom is now and advising clinic/doctor care if it continues worsening).
-         * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
-         * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
-        """
+         * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked \"Feeling Worse\", EXPLICITLY acknowledge that worsening update right away.
+         * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}) from EARLIER TODAY or YESTERDAY/older, briefly check in on how it feels now.
+         * Warmly ask how you can help them with their health today.
+            """
     elif followup_mode == "chat":
         conversational_diagnosis_rule = f"""
     4. CONVERSATIONAL DIAGNOSIS RULE - CONTINUOUS DOCTOR FOLLOW-UP (STRICT ZERO SURVEY / CLARIFYING QUESTIONS):
@@ -2308,7 +2333,7 @@ async def call_gemini_analysis(
        - STRICT LIMIT: You are STRICTLY FORBIDDEN from outputting Quick Reply clarifying questions! Set \"clarifying_questions\": [] (MUST BE EMPTY).
        - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}} (DO NOT dump duplicate OTC/food/lifestyle cards unless this is a brand-new assessment).
        - Set \"triage_tier\": \"MONITOR\" and \"severity_score\": 0.
-       - ALWAYS read PATIENT RECENT HISTORY LOGS (including Prior OTC & Prior Home Care) AND RECENT CONVERSATION TRANSCRIPT (including what SymptoAid AI just asked!) before replying.
+       - ALWAYS read PATIENT RECENT HISTORY LOGS (including Prior OTC, Prior Home Care, AND exact relative timestamps like JUST NOW / EARLIER TODAY / YESTERDAY) AND RECENT CONVERSATION TRANSCRIPT (including what SymptoAid AI just asked!) before replying. NEVER say \"kagahapon\" / \"yesterday\" unless the log explicitly says YESTERDAY!
        - Respond naturally like a real, caring clinic doctor in 2 to 3 short sentences following the exact scenario that fits the patient's message:
          * SCENARIO A — Lifestyle / Rest / Action Update (e.g. \"wala sako nag lift kg weight\", \"I stopped lifting weights\", \"nagpahulay ra ko\"):
            -> Praise/validate their positive step (e.g. giving the affected area a break helps it heal).
@@ -2882,7 +2907,7 @@ async def stream_gemini_analysis(
       - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
       - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
       - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
-      - NEVER use ancient words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), or "pahimangno" (use "pahinumdom" or "bantayi kini").
+      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" (use "pahinumdom" or "bantayi kini"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
       - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
