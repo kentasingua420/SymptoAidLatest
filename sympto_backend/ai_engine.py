@@ -271,32 +271,37 @@ def extract_symptom_features(text: str):
     return np.array([features])
 
 TAGALOG_WORDS = {
-    'ang', 'mga', 'ng', 'sa', 'ay', 'kung', 'dahil', 'kasi', 'hindi', 'meron', 'mayroon',
-    'wala', 'nito', 'dito', 'niyan', 'diyan', 'noon', 'doon', 'nandoon', 'nandito',
+    'ay', 'dahil', 'kasi', 'hindi', 'meron', 'mayroon',
+    'nito', 'dito', 'niyan', 'diyan', 'noon', 'doon', 'nandoon', 'nandito',
     'ano', 'sino', 'bakit', 'paano', 'kailan', 'nasaan', 'saan', 'alin',
-    'kamusta', 'kumusta', 'opo', 'po', 'salamat', 'naman', 'talaga', 'sobra', 'sobrang',
-    'masakit', 'sumasakit', 'kumikirot', 'lagnat', 'nilalagnat', 'inuubo', 'sipon',
+    'opo', 'po', 'naman', 'talaga', 'sobra', 'sobrang',
+    'masakit', 'sumasakit', 'kumikirot', 'lagnat', 'nilalagnat', 'inuubo',
     'sinisipon', 'nahihilo', 'hilo', 'gamot', 'uminom', 'inumin', 'pakiramdam',
-    'maramdaman', 'tiyan', 'leeg', 'likod', 'dibdib', 'ulo', 'katawan', 'bata',
-    'matanda', 'buntis', 'baka', 'kailangan', 'dapat', 'pwede', 'maaari',
-    'subalit', 'ngunit', 'pero', 'tatae', 'pagduduwal', 'nagsusuka', 'suka',
+    'maramdaman', 'leeg', 'likod', 'dibdib', 'katawan', 'bata',
+    'matanda', 'buntis', 'baka', 'kailangan', 'maaari',
+    'subalit', 'ngunit', 'tatae', 'pagduduwal', 'nagsusuka',
     'pababa', 'pataas', 'araw', 'gabi', 'kahapon', 'ngayon', 'bukas', 'simula',
-    'akong', 'kanyang', 'aming', 'inyong', 'nilang'
+    'aking', 'kanyang', 'aming', 'iyong', 'nilang', 'rin', 'din', 'sakin',
+    'namamaga', 'lumala', 'nararamdaman', 'sumunod', 'sinunod', 'pagkatapos',
+    'maligo', 'pahinga', 'nagpahinga', 'maayos', 'medyo', 'ganun', 'ganon'
 }
 
 BISAYA_WORDS = {
-    'unsa', 'ngano', 'kanus-a', 'diin', 'asa', 'giunsa', 'pila', 'tagpila', 'kinsa',
-    'naa', 'naay', 'aduna', 'dili', 'ayaw', 'walay', 'nako', 'nimo', 'niya', 'namo',
-    'ninyo', 'nila', 'akoa', 'akong', 'imoha', 'imong', 'iyaha', 'iyang', 'amoa',
-    'among', 'inyoha', 'inyong', 'ilaha', 'ilang', 'kini', 'kani', 'niini', 'niana',
+    'unsa', 'unsay', 'ngano', 'kanus-a', 'diin', 'asa', 'giunsa', 'pila', 'tagpila', 'kinsa',
+    'naa', 'naay', 'aduna', 'dili', 'ayaw', 'walay', 'nako', 'nakog', 'kog', 'nimo', 'niya', 'namo',
+    'nila', 'akoa', 'akong', 'imoha', 'imong', 'iyaha', 'iyang', 'amoa',
+    'among', 'inyoha', 'ilaha', 'ilang', 'kini', 'kani', 'niini', 'niana',
     'kadto', 'dinhi', 'diri', 'diha', 'didto', 'kaayo', 'gyud', 'jud', 'pud', 'pod',
     'sad', 'bitaw', 'lagi', 'intawon', 'hilanat', 'gihilantan', 'hilantan', 'giubo',
     'kahuot', 'hangak', 'kasukaon', 'kalibanga', 'panuhot', 'tul-an', 'liog', 'bukobuko',
-    'tiil', 'hawak', 'labad', 'pamati', 'gibati', 'karon', 'kagahapon', 'gahapon',
+    'tiil', 'hawak', 'labad', 'pamati', 'gibati', 'karon', 'kagahapon', 'gahapon', 'kagabii', 'ganina',
     'kabuhi', 'gikabuhi', 'kabuhion', 'ginakabuhi',
-    'ugma', 'motumar', 'tambal', 'tambalan', 'mainom', 'paimna', 'nagsugod', 'sugod',
-    'tungod', 'apan', 'lami', 'hilabihan', 'daghang', 'panahon', 'buhat', 'kulang',
-    'gaw', 'unya', 'ug', 'og'
+    'ugma', 'motumar', 'tambal', 'tambalan', 'mainom', 'paimna', 'niinom', 'nakainom',
+    'nagsugod', 'sugod', 'tungod', 'apan', 'lami', 'hilabihan', 'daghang', 'panahon', 'buhat', 'buhaton', 'kulang',
+    'gaw', 'unya', 'ug', 'og', 'kay', 'sako', 'alsa', 'bug-at', 'gamay', 'gihapon',
+    'maayo', 'maulian', 'nagpahulay', 'pahulay', 'nihubag', 'hubag', 'nisamot', 'niubos', 'nibutan',
+    'sunda', 'nasunod', 'gisunod', 'nya', 'dayon', 'tudlo', 'dughan', 'tutunlan', 'kamot',
+    'nalang', 'ra', 'ngipon', 'palihug', 'bag-o', 'bisan', 'paminaw'
 }
 
 ENGLISH_WORDS = {
@@ -305,7 +310,7 @@ ENGLISH_WORDS = {
     'but', 'his', 'by', 'from', 'they', 'we', 'say', 'her', 'she', 'or', 'an', 'will',
     'my', 'one', 'all', 'would', 'there', 'their', 'what', 'so', 'up', 'out', 'if',
     'about', 'who', 'get', 'which', 'go', 'me', 'when', 'make', 'can', 'cannot', 'cant',
-    'like', 'time', 'no', 'just', 'him', 'know', 'take', 'taking', 'people', 'into',
+    'like', 'time', 'no', 'yes', 'just', 'him', 'know', 'take', 'taking', 'took', 'people', 'into',
     'year', 'your', 'good', 'some', 'could', 'them', 'see', 'other', 'than', 'then',
     'now', 'look', 'only', 'come', 'its', 'over', 'think', 'also', 'back', 'after',
     'use', 'two', 'how', 'our', 'work', 'first', 'well', 'way', 'even', 'new', 'want',
@@ -313,42 +318,83 @@ ENGLISH_WORDS = {
     'felt', 'fever', 'feverish', 'cough', 'coughing', 'cold', 'colds', 'headache',
     'throat', 'sore', 'pain', 'stomach', 'ache', 'aches', 'started', 'today', 'yesterday',
     'scale', 'severe', 'severity', 'breathing', 'breathe', 'nose', 'nasal', 'congestion',
-    'experience', 'experiencing', 'symptoms', 'symptom', 'medicine', 'pill', 'pills',
-    'body', 'head', 'chest', 'arm', 'leg', 'hours', 'sleep', 'swollen', 'rash', 'vomit',
+    'experience', 'experiencing', 'symptoms', 'symptom', 'medicine', 'meds', 'pill', 'pills',
+    'body', 'head', 'chest', 'arm', 'leg', 'wrist', 'hand', 'hours', 'sleep', 'swollen', 'rash', 'vomit',
     'vomiting', 'nausea', 'dizzy', 'dizziness', 'diarrhea', 'flu', 'sick', 'doctor', 'doc',
-    'questions', 'question', 'answers', 'answer', 'such', 'difficulty', 'hard', 'relief'
+    'questions', 'question', 'answers', 'answer', 'such', 'difficulty', 'hard', 'relief',
+    'followed', 'follow', 'stopped', 'stop', 'lifting', 'lift', 'weight', 'weights',
+    'better', 'worse', 'worsening', 'improving', 'improved', 'still', 'didnt', "didn't",
+    'rest', 'resting', 'shower', 'exercise', 'should', 'okay'
 }
 
-def detect_user_language(text: str) -> str:
-    tokens = re.findall(r"[a-zA-Z'-]+", text.lower())
+def _detect_single_text_language(text: str) -> Optional[str]:
+    tokens = re.findall(r"[a-zA-Z'-]+", (text or "").lower())
     if not tokens:
-        return "English"
+        return None
 
     en_matches = sum(1 for w in tokens if w in ENGLISH_WORDS)
     tl_matches = sum(1 for w in tokens if w in TAGALOG_WORDS)
     ceb_matches = sum(1 for w in tokens if w in BISAYA_WORDS)
 
-    # If English words dominate, return English or code-switched English
-    if en_matches >= 2 and en_matches > tl_matches and en_matches > ceb_matches:
-        if ceb_matches > tl_matches and ceb_matches >= 2 and ceb_matches >= en_matches * 0.35:
-            return "Bisaya-English mix"
-        if tl_matches >= 2 and tl_matches >= en_matches * 0.35:
-            return "Taglish"
-        if ceb_matches >= 2 and ceb_matches >= en_matches * 0.35:
-            return "Bisaya-English mix"
-        return "English"
+    if en_matches == 0 and tl_matches == 0 and ceb_matches == 0:
+        return None
 
-    if tl_matches > ceb_matches and tl_matches >= 1:
-        if en_matches >= 2 and en_matches >= tl_matches * 0.35:
-            return "Taglish"
-        return "Tagalog"
-
+    # Strong Bisaya / Tagalog check even when mixed with a few English loanwords (e.g. "wala sako nag lift kg weight")
     if ceb_matches > tl_matches and ceb_matches >= 1:
-        if en_matches >= 2 and en_matches >= ceb_matches * 0.35:
+        if en_matches >= 2 and en_matches >= ceb_matches * 0.6:
             return "Bisaya-English mix"
         return "Bisaya"
 
-    return "English"
+    if tl_matches > ceb_matches and tl_matches >= 1:
+        if en_matches >= 2 and en_matches >= tl_matches * 0.6:
+            return "Taglish"
+        return "Tagalog"
+
+    if en_matches >= 1 and en_matches > tl_matches and en_matches > ceb_matches:
+        return "English"
+
+    if ceb_matches > 0:
+        return "Bisaya"
+    if tl_matches > 0:
+        return "Tagalog"
+    return None
+
+
+def detect_user_language(
+    text: str,
+    chat_history: Optional[list] = None,
+    recent_dialogue: Optional[list] = None,
+) -> str:
+    direct = _detect_single_text_language(text)
+
+    # Check if the current message is ultra-short or ambiguous (e.g. "hello", "ok", "wala", "oo", "yes")
+    # If so, inherit the established language from recent user messages in the conversation thread
+    clean_tokens = re.findall(r"[a-zA-Z'-]+", (text or "").lower())
+    is_ambiguous_short = (
+        direct is None
+        or (len(clean_tokens) <= 2 and all(w in {"hello", "hi", "hey", "ok", "okay", "oo", "wala", "yes", "no", "sige", "thanks", "thank", "you", "po"} for w in clean_tokens))
+    )
+
+    if not is_ambiguous_short and direct is not None:
+        return direct
+
+    # Scan recent user messages (most recent first) to preserve conversation language continuity
+    candidate_texts: list[str] = []
+    if recent_dialogue:
+        for turn in reversed(recent_dialogue):
+            if isinstance(turn, dict) and turn.get("role") == "user" and turn.get("text"):
+                candidate_texts.append(str(turn["text"]))
+    if chat_history:
+        for h in reversed(chat_history):
+            if h and str(h).strip():
+                candidate_texts.append(str(h))
+
+    for prev_msg in candidate_texts:
+        prev_lang = _detect_single_text_language(prev_msg)
+        if prev_lang:
+            return prev_lang
+
+    return direct or "English"
 
 def sanitize_display_name(raw_name: str) -> str:
     """Cleans raw usernames and removes email domains so users are called by their clean display name."""
@@ -1287,6 +1333,176 @@ def is_answering_clarifying_questions(
     return False
 
 
+_SYMPTOM_DOMAIN_PATTERNS = {
+    "fever": r'\b(fever|feverish|lagnat|nilalagnat|hilanat|gihilantan|hilantan|chills|giniginaw)\b',
+    "cough_cold": r'\b(cough|coughing|ubo|inuubo|giubo|cold|colds|sipon|sinisipon|sip-on|phlegm|plema|runny nose|sneezing|congestion)\b',
+    "headache": r'\b(headache|migraine|ulo|labad|head pain|head hurts)\b',
+    "stomach_gi": r'\b(stomach|tiyan|tummy|belly|diarrhea|lbm|kalibanga|nagtatae|tatae|vomit|vomiting|nagsusuka|suka|nausea|sikmura|sinisikmura|acid|heartburn|bloated|kabag|food poison)\b',
+    "kabuhi": r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi|pitik-pitik)\b',
+    "throat": r'\b(throat|lalamunan|tutunlan|tonsil|tonsils|tonsillitis|sore throat|swallow|lunok)\b',
+    "tooth": r'\b(tooth|teeth|toothache|toothurt|ngipin|ngipon|gums|bagang|cavity)\b',
+    "chest_heart": r'\b(chest|dibdib|dughan|palpitation|palpitations|heartburn|paninikip)\b',
+    "breathing": r'\b(breath|breathing|shortness of breath|wheezing|hingal|hangak|hapo|kahuot|iginhawa|huminga)\b',
+    "eye": r'\b(eye|eyes|mata|sore eyes|red eye|blurry vision)\b',
+    "ear": r'\b(ear|ears|earache|tainga|tenga|dalunggan)\b',
+    "urinary": r'\b(uti|urine|urinary|ihi|umihi|pantog)\b',
+    "menstrual": r'\b(period|regla|mens|menstruation|dysmenorrhea|puson)\b',
+    "skin_rash": r'\b(rash|rashes|itch|itching|kati|nangangati|pantal|hives|allergy|allergic)\b',
+    "dizziness": r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b',
+    "wound": r'\b(wound|wounds|sugat|cut|cuts|hiwa|scrape|gasgas|bleed|bleeding)\b',
+    "animal_bite": r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|kagat|kalmot|kinagat|kinalmot|rabies)\b',
+    "wrist_hand_arm": r'\b(wrist|pulso|hand|kamot|finger|fingers|tudlo|daliri|arm|bukton|elbow|siko|forearm)\b',
+    "foot_leg_knee": r'\b(foot|feet|paa|tiil|leg|binti|ankle|knee|tuhod|heel|calf)\b',
+    "back_neck_shoulder": r'\b(back|likod|bukobuko|neck|leeg|liog|shoulder|balikat|hawak|spine)\b',
+}
+
+
+def _extract_symptom_domains(text: str) -> set:
+    """Extracts canonical clinical symptom/body-part domains present in text."""
+    t = (text or "").lower()
+    domains = set()
+    for domain, pat in _SYMPTOM_DOMAIN_PATTERNS.items():
+        if re.search(pat, t):
+            domains.add(domain)
+    return domains
+
+
+def classify_conversational_followup(
+    symptoms_text: str,
+    history_text: str = "",
+    chat_history: Optional[list] = None,
+    recent_dialogue: Optional[list] = None,
+    is_social_chat: bool = False,
+    is_turn_2: bool = False,
+) -> str:
+    """
+    Classifies whether the user's message is a conversational follow-up on a prior consultation
+    rather than a brand-new symptom intake.
+    Returns:
+      - "chat"     : Casual follow-up / adherence check / non-adherence / improving / care question (0 clarifying questions, 0 duplicate logs)
+      - "escalate" : Follow-up reporting worsening or new warning signs on an existing symptom (0 clarifying questions, updated clinical advice)
+      - ""         : Brand-new symptom intake (proceed to Step 1 Clarifying Questions)
+    """
+    if is_social_chat or is_turn_2:
+        return ""
+
+    text = (symptoms_text or "").strip()
+    if not text:
+        return ""
+    t_lower = text.lower()
+
+    # 1. Require prior consultation history or active chat context
+    hist_lower = (history_text or "").lower()
+    has_logged_history = bool(
+        hist_lower.strip()
+        and "no prior" not in hist_lower
+        and "first recorded consultation" not in hist_lower
+    )
+    has_dialogue = bool(recent_dialogue and len(recent_dialogue) >= 2)
+    has_chat_history = bool(chat_history and any(str(h).strip() for h in chat_history))
+    if not (has_logged_history or has_dialogue or has_chat_history):
+        return ""
+
+    # 2. Gather prior clinical domains from recent history logs + recent dialogue
+    prior_chunks = [history_text or ""]
+    if recent_dialogue:
+        prior_chunks.extend(str(m.get("text", "")) for m in recent_dialogue[-6:] if isinstance(m, dict))
+    if chat_history:
+        prior_chunks.extend(str(h) for h in chat_history[-4:] if h)
+    prior_domains = _extract_symptom_domains("\n".join(prior_chunks))
+    current_domains = _extract_symptom_domains(text)
+
+    # 3. Never treat true life-threatening red flags as casual follow-up chat
+    emergency_red_flag_pats = [
+        r'\b(crushing|squeezing)\b.*\b(chest|dibdib|dughan)\b',
+        r'\b(chest|dibdib|dughan)\b.*\b(radiat|left arm|shortness of breath|difficulty breathing|cold sweat)\b',
+        r'\b(shortness of breath|difficulty breathing|unable to breathe|gasping for air|lisod iginhawa|nahihirapan huminga|kinakapos ng hininga)\b',
+        r'\b(vomiting blood|blood in vomit|blood in stool|black tarry|bleeding gums|fainting|loss of consciousness|seizure|convulsion|slurred speech|paralysis|sudden vision loss)\b',
+        r'\b(deep gaping|still bleeding|unstoppable bleeding)\b',
+        r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|kinagat|rabies)\b',
+    ]
+    has_emergency_red_flag = any(re.search(p, t_lower) for p in emergency_red_flag_pats)
+    if has_emergency_red_flag:
+        if current_domains and current_domains.issubset(prior_domains):
+            return "escalate"
+        return ""
+
+    # 4. Detect follow-up intent signals
+    # 4a. Adherence / non-adherence / action update / medication status
+    adherence_or_action_pats = [
+        r'\b(followed|follow|nasunod|gisunod|sunda|sinunod|sumunod|didnt follow|didn\'t follow|did not follow|wala nako nasunod|wala ko nasunod|wala niya|hindi ko nasunod|hindi ko sinunod)\b',
+        r'\b(niinom|nakainom|uminom|took|taken|taking|inom|didnt take|didn\'t take|did not take|wala ko niinom|wala pa ko niinom|hindi ako uminom|hindi uminom)\b',
+        r'\b(nagpahulay|pahulay|rested|resting|took a break|stopped|stop|paused|nag-rest|nagpahinga|pahinga|applied|nag-apply|ice pack|warm compress|cold compress)\b',
+        r'\b(wala sako|wala sa ko|wala ko nag|dili una|di una|nag-lift|nag lift|nag alsa|nag-alsa|lifting|weights|weight)\b',
+    ]
+    has_adherence_or_action = any(re.search(p, t_lower) for p in adherence_or_action_pats)
+
+    # 4b. Recovery / progress status
+    progress_pats = [
+        r'\b(better|improving|improved|relieved|gone|healed|okay na|ok na|maayo na|maayo-ayo|niubos|nibutan|nawala|medyo okay|medyo ok|gumaan|bumuti|gumaling|lumipas)\b',
+        r'\b(still|gihapon|pa rin|pa gihapon|same|pareho|parehas|no change|walay kausaban|wala nagbag-o|not improving|no improvement|wala ni-epekto|wala niepekto|hindi umepekto)\b',
+    ]
+    has_progress_marker = any(re.search(p, t_lower) for p in progress_pats)
+
+    # 4c. Follow-up care / lifestyle inquiry questions
+    care_question_pats = [
+        r'\b(pwede ba|puwede ba|can i|should i|is it okay|is it safe|ok ra ba|okay ra ba|maayo ba|dapat ba|kailangan ba)\b',
+        r'\b(pila ka adlaw|ilang araw|how many days|how long should|when can i|kanus-a ko|kailan ako|unsay buhaton|ano gagawin|what should i do next|unsa sunod)\b',
+    ]
+    has_care_question = any(re.search(p, t_lower) for p in care_question_pats)
+
+    # 4d. Worsening / new local warning signs
+    worsening_pats = [
+        r'\b(worse|worsening|worsened|getting worse|nisamot|samot|mas nisakit|mas sakit|lumala|lalong sumakit|mas masakit)\b',
+        r'\b(nihubag|hubag|namamaga|swollen|swelling|namamanhid|manhid|numb|numbness|tingling|tusok-tusok)\b',
+        r'\b(dili na malihok|cant move|can\'t move|cannot move|hindi maigalaw|sakit gihapon kaayo|still very painful|still hurts a lot)\b',
+    ]
+    has_worsening = any(re.search(p, t_lower) for p in worsening_pats)
+
+    # 5. Check for brand-new unrelated symptom domains
+    new_domains = current_domains - prior_domains
+    if new_domains:
+        # Exception: user explaining WHY they skipped a med (e.g. "wala ko niinom og medicol kay dali mag-acid akong tiyan")
+        is_med_side_effect_reason = has_adherence_or_action and bool(
+            re.search(r'\b(kay|because|kasi|dahil|due to)\b', t_lower)
+        )
+        if not is_med_side_effect_reason:
+            return ""
+
+    # 6. If current message mentions a symptom domain that WAS in prior history,
+    # distinguish a FRESH new-episode intake (e.g. "I have a mild fever and headache since this morning")
+    # from a FOLLOW-UP update on the prior episode.
+    if current_domains:
+        has_any_followup_signal = (
+            has_adherence_or_action
+            or has_progress_marker
+            or has_care_question
+            or has_worsening
+        )
+        if not has_any_followup_signal:
+            return ""
+        if has_worsening:
+            return "escalate"
+        return "chat"
+
+    # 7. No symptom domain mentioned at all (e.g. "wala sako nag lift kg weight", "Yes, I followed them.",
+    # "wala nako nasunod", "niinom na kog biogesic", "okay na gamay", "pwede ba ko maligo?"):
+    # Check it's not a vague brand-new symptom complaint like "I feel sick" or "masakit katawan ko"
+    vague_new_complaint = bool(
+        re.search(
+            r'\b(i feel sick|i am sick|feeling unwell|not feeling well|lain akong pamati|masama pakiramdam|masakit ang katawan|body ache|body aches|sakit akong lawas)\b',
+            t_lower,
+        )
+    )
+    if vague_new_complaint and not (has_adherence_or_action or has_progress_marker or has_care_question):
+        return ""
+
+    if has_worsening:
+        return "escalate"
+
+    return "chat"
+
+
 def _extract_user_slider_severity(symptoms_text: str) -> Optional[int]:
     """Extracts the exact 1-10 pain/severity score chosen by the user on the Quick Reply slider."""
     if not symptoms_text:
@@ -1916,7 +2132,8 @@ async def call_gemini_analysis(
     chat_history: Optional[list] = None,
     is_answering_questions: Optional[bool] = None,
     skip_questions: Optional[bool] = False,
-    health_tracker_summary: Optional[str] = None
+    health_tracker_summary: Optional[str] = None,
+    recent_dialogue: Optional[list] = None
 ) -> dict:
     p = profile or {}
     prof_name = p.get('full_name', '')
@@ -1956,17 +2173,22 @@ async def call_gemini_analysis(
     full_symptom_context = f"{prior_session_text}\n{symptoms_text}".strip() if prior_session_text else symptoms_text
     features = extract_symptom_features(full_symptom_context)
     predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
-    detected_language = detect_user_language(symptoms_text)
+    detected_language = detect_user_language(
+        symptoms_text,
+        chat_history=chat_history,
+        recent_dialogue=recent_dialogue,
+    )
     
     language_instruction = f"Strict Language Rule: The user explicitly selected {language_preference}. You MUST reply entirely in {language_preference}."
     if language_preference == "Auto Detect":
         language_instruction = f"""
-    Strict Language Rule: You MUST match the language and tone of the user's input. (DETECTED: {detected_language})
+    Strict Language Rule: You MUST match the language and tone of the user's input and ongoing conversation thread. (DETECTED: {detected_language})
+    - NEVER randomly switch from Bisaya to Tagalog (or vice versa) mid-conversation!
     - If the user types in English (or answers survey questions in English), you MUST reply entirely in English. NEVER reply in Tagalog or Bisaya if the user communicated in English.
     - If the user types in a mix of Tagalog and English (Taglish), reply in natural Taglish.
     - If the user types in a mix of Bisaya and Tagalog (Bisalog), reply in natural Bisalog.
     - If the user types in a mix of Bisaya and English, reply in natural everyday Bisaya-English mix (Everyday Bislish).
-    - If the user types in Cebuano (Bisaya), reply in NATURAL, MODERN EVERYDAY CEBUANO (BISAYA).
+    - If the user types in Cebuano (Bisaya), reply in NATURAL, MODERN EVERYDAY CEBUANO (BISAYA). Avoid slipping Tagalog words like "kaya", "ngayon", "iyong", "hindi", or "paki-sagot" into Bisaya replies!
     - If the user types purely in Tagalog, reply entirely in Tagalog.
     - If the user types purely in English, reply entirely in English.
 
@@ -1976,7 +2198,8 @@ async def call_gemini_analysis(
     * NO INVENTED TRANSLATIONS: NEVER invent or coin strange literal translations from English. If a Cebuano word is uncertain, use familiar clinical loanwords alongside clear Cebuano (e.g. "magpa-checkup", "clinic", "dehydrated").
     * CLINICAL SAFETY: Preserve medical accuracy and never simplify away critical warnings, medication dosages, or red-flag emergency advice.
     * BANNED TRANSLATION MISTAKES & HALLUCINATIONS (STRICT):
-      - NEVER say "nasubo ko nga nadungog" or "nasubo ko" for symptoms or illness (e.g. "Nasubo ko nga nadungog nga gihilantan ka"). "Subo" means mourning, deep sorrow, or grief like someone died! NEVER make dramatic customer service apologies. ALWAYS acknowledge naturally like a friendly clinic nurse or doctor: "Sabton nako nga gihilantan ka karon...", "Pasensya kaayo nga gihilantan ka...", or jump directly to the evaluation: "Aron matabangan ka sa hustong paagi, palihug tubaga kining mga pangutana sa ubos...".
+      - NEVER say "nasubo ko nga nadungog" or "nasubo ko" for symptoms or illness (e.g. "Nasubo ko nga nadungog nga gihilantan ka"). "Subo" means mourning, deep sorrow, or grief like someone died! NEVER make dramatic customer service apologies. ALWAYS acknowledge naturally like a friendly clinic nurse or doctor: "Nakasabot ko nga gihilantan ka karon...", "Pasensya kaayo nga gihilantan ka...", or jump directly to the evaluation: "Aron matabangan ka sa hustong paagi, palihug tubaga kining mga pangutana sa ubos...".
+      - NEVER say "Sabton nako..." (awkward literal phrasing). Use "Nakasabot ko..." instead.
       - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
       - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
       - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
@@ -2024,10 +2247,35 @@ async def call_gemini_analysis(
     )
 
     is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
+    followup_mode = classify_conversational_followup(
+        symptoms_text=symptoms_text,
+        history_text=history_text,
+        chat_history=chat_history,
+        recent_dialogue=recent_dialogue,
+        is_social_chat=is_social_chat,
+        is_turn_2=is_turn_2,
+    )
 
-    # Format session chat history thread if present
+    # Format full alternating conversation transcript (Patient + SymptoAid AI) if available; fallback to user-only chat_history
     chat_thread_context = ""
-    if chat_history:
+    if recent_dialogue:
+        dialogue_lines = []
+        for turn in recent_dialogue[-6:]:
+            if not isinstance(turn, dict):
+                continue
+            role_lbl = "Patient" if turn.get("role") == "user" else "SymptoAid AI"
+            turn_txt = str(turn.get("text", "")).strip()
+            if turn_txt:
+                if len(turn_txt) > 320:
+                    turn_txt = turn_txt[:317] + "..."
+                dialogue_lines.append(f"- {role_lbl}: \"{turn_txt}\"")
+        if dialogue_lines:
+            chat_thread_context = (
+                "\n    RECENT CONVERSATION TRANSCRIPT (Both Patient and SymptoAid AI messages):\n    "
+                + "\n    ".join(dialogue_lines)
+                + "\n    "
+            )
+    if not chat_thread_context and chat_history:
         formatted_history = "\n".join([f"- Prior user message: \"{h}\"" for h in chat_history if h and str(h).strip()])
         if formatted_history:
             chat_thread_context = f"""
@@ -2042,15 +2290,49 @@ async def call_gemini_analysis(
        - THIS IS NOT A MEDICAL SYMPTOM INTAKE. DO NOT diagnose any illness, medical disease, or medical emergency.
        - STRICT LIMIT: You are STRICTLY FORBIDDEN from asking medical clarifying questions! Set \"clarifying_questions\": [].
        - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}}.
-       - Set \"triage_tier\": \"GREEN\" and \"severity_score\": 0.
+       - Set \"triage_tier\": \"MONITOR\" and \"severity_score\": 0.
        - In your \"reply\" (1 to 2 sentences maximum):
          * ALWAYS include and greet the user by their display name (\"{prof_display_name}\")! For example: \"Hello, {prof_display_name}!\", \"Yow, {prof_display_name}!\", or \"Kamusta, {prof_display_name}!\".
-         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind).
+         * Respond warmly, naturally, and conversationally, directly matching the user's greeting, vibe, and tone (e.g., if they say \"yow\" or \"sup\", match that friendly informal energy with their name; if they say \"good morning\", be warm and polite; if Tagalog or Bisaya, reply naturally in kind — keeping the established language of RECENT CONVERSATION TRANSCRIPT).
          * NEVER output raw email domains like \"@gmail.com\". Always use their clean name \"{prof_display_name}\".
          * If this is an active Dependent consultation for {prof_name} ({p.get('relationship', 'Dependent')}), warmly acknowledge the caregiver and check how {prof_name} is doing.
          * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked "Feeling Worse", EXPLICITLY acknowledge that worsening update right away (asking how their fever/symptom is now and advising clinic/doctor care if it continues worsening).
          * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
+        """
+    elif followup_mode == "chat":
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - CONTINUOUS DOCTOR FOLLOW-UP (STRICT ZERO SURVEY / CLARIFYING QUESTIONS):
+       - The patient is continuing an ongoing conversation or giving a follow-up update/question about their ALREADY-ASSESSED condition (\"{symptoms_text}\").
+       - DO NOT restart a symptom intake survey! The patient ALREADY answered clarifying questions and received OTC/lifestyle advice in their prior consultation.
+       - STRICT LIMIT: You are STRICTLY FORBIDDEN from outputting Quick Reply clarifying questions! Set \"clarifying_questions\": [] (MUST BE EMPTY).
+       - Set \"recommendations\": {{\"otc_medications\": [], \"foods_to_eat\": [], \"foods_to_avoid\": [], \"lifestyle_changes\": []}} (DO NOT dump duplicate OTC/food/lifestyle cards unless this is a brand-new assessment).
+       - Set \"triage_tier\": \"MONITOR\" and \"severity_score\": 0.
+       - ALWAYS read PATIENT RECENT HISTORY LOGS (including Prior OTC & Prior Home Care) AND RECENT CONVERSATION TRANSCRIPT (including what SymptoAid AI just asked!) before replying.
+       - Respond naturally like a real, caring clinic doctor in 2 to 3 short sentences following the exact scenario that fits the patient's message:
+         * SCENARIO A — Lifestyle / Rest / Action Update (e.g. \"wala sako nag lift kg weight\", \"I stopped lifting weights\", \"nagpahulay ra ko\"):
+           -> Praise/validate their positive step (e.g. giving the affected area a break helps it heal).
+           -> Check adherence referencing their SPECIFIC prior care plan from history (e.g. ask if they were able to follow the prior home care like applying an ice pack / resting, or take the specific recommended OTC medication if appropriate).
+         * SCENARIO B — Patient Confirms Adherence (e.g. \"Yes, I followed them\", \"Oo nasunod nako\", \"niinom na kog medicol/biogesic\"):
+           -> Praise them warmly!
+           -> Ask clearly how the symptom feels right now (whether pain/discomfort is improving from their prior severity, or still bothering them).
+         * SCENARIO C — Patient Did NOT Follow Recommendations (e.g. \"Wala nako nasunod\", \"No, I didn't follow them\", \"wala ko niinom og tambal\"):
+           -> NEVER scold, lecture, or judge! Reassure warmly (\"Okay ra kaayo na, walay problema!\" / \"That's completely okay!\").
+           -> If they gave a reason (e.g. stomach acidity/sensitivity to Ibuprofen, no medicine at home, allergic), acknowledge that smart precaution and suggest a gentle, practical alternative (e.g. rest + ice pack, or gentler option like Paracetamol if safe).
+           -> Gently ask how the symptom feels right now.
+         * SCENARIO D — Patient Reports Improvement (e.g. \"Okay na gamay\", \"Niubos na\", \"Getting better\", \"3/10 nalang\"):
+           -> Congratulate them warmly! Give 1 to 2 practical recovery maintenance reminders (e.g. keep resting until completely pain-free, ease back gradually) and invite them to message anytime if anything changes.
+         * SCENARIO E — Follow-Up Care Question (e.g. \"Pila ka adlaw ko mopahulay?\", \"Pwede ba ko maligo?\", \"Can I exercise?\"):
+           -> Answer their question directly, clearly, and safely in 2 to 3 concise sentences tailored to their prior symptom and profile.
+        """
+    elif followup_mode == "escalate":
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - CLINICAL PROGRESSION / ESCALATION (ZERO REPEATED INTAKE QUESTIONS):
+       - The patient is reporting that their ALREADY-ASSESSED condition has NOT improved, has WORSENED, or has developed new local warning signs (\"{symptoms_text}\").
+       - DO NOT restart basic intake questions they already answered! Set \"clarifying_questions\": [] (MUST BE EMPTY).
+       - Keep \"reply\" concise (2 to 3 sentences): acknowledge their update empathetically (never scold even if they resumed activity), explain why this progression warrants closer medical attention (e.g. possible deeper sprain, tendon/nerve involvement, persistent infection, or need for physical exam / X-ray / clinic evaluation), and give immediate safe next steps.
+       - Assign an accurate escalated triage tier (\"YELLOW\" for persistent/worsening/swollen non-life-threatening progression needing clinic/doctor evaluation, or \"RED\" ONLY if genuine life-threatening emergency red flags are present).
+       - Populate \"recommendations\" with updated, practical guidance tailored to this progression (remember: if RED tier, zero OTC meds — ER referral only!).
         """
     elif is_turn_2:
         conversational_diagnosis_rule = """
@@ -2282,10 +2564,11 @@ async def call_gemini_analysis(
                 break
 
             is_fallback_attempt = len(attempted_diagnostic_errors) > 0
+            is_light_chat = is_social_chat or followup_mode == "chat"
             cfg_kwargs = {"response_mime_type": "application/json"}
             if (
                 ai_mode == "deep"
-                and not is_social_chat
+                and not is_light_chat
                 and not is_fallback_attempt
                 and any(v in model_name for v in ["3.5", "3.1", "2.5"])
             ):
@@ -2294,7 +2577,7 @@ async def call_gemini_analysis(
 
             per_call_timeout = min(
                 remaining_budget,
-                16.0 if (ai_mode == "deep" and not is_social_chat and not is_fallback_attempt) else 10.0,
+                16.0 if (ai_mode == "deep" and not is_light_chat and not is_fallback_attempt) else 10.0,
             )
 
             try:
@@ -2372,7 +2655,7 @@ async def call_gemini_analysis(
     if not response:
         if is_social_chat:
             return {
-                "triage_tier": "GREEN",
+                "triage_tier": "MONITOR",
                 "severity_score": 0,
                 "reply": social_fallback_reply or "Hello! I'm SymptoAid, your personal health assistant. How are you feeling today?",
                 "clarifying_questions": [],
@@ -2419,7 +2702,7 @@ async def call_gemini_analysis(
         data["recommendations"].setdefault("lifestyle_changes", [])
 
     if is_social_chat:
-        # Guarantee no rogue medical questions or recommendation cards appear for a casual greeting
+        # Guarantee no rogue medical questions, triage pill badge, or recommendation cards appear for a casual greeting
         data["clarifying_questions"] = []
         data["recommendations"] = {
             "otc_medications": [],
@@ -2427,9 +2710,36 @@ async def call_gemini_analysis(
             "foods_to_avoid": [],
             "lifestyle_changes": []
         }
-        data["triage_tier"] = "GREEN"
+        data["triage_tier"] = "MONITOR"
         data["severity_score"] = 0
         data["is_social"] = True
+        data["is_intake_question"] = False
+    elif followup_mode == "chat":
+        # CONTINUOUS DOCTOR FOLLOW-UP: Zero repeated clarifying questions, zero duplicate cards, zero duplicate history logs
+        data["clarifying_questions"] = []
+        data["recommendations"] = {
+            "otc_medications": [],
+            "foods_to_eat": [],
+            "foods_to_avoid": [],
+            "lifestyle_changes": []
+        }
+        data["triage_tier"] = "MONITOR"
+        data["severity_score"] = 0
+        data["is_social"] = True
+        data["is_followup"] = True
+        data["is_intake_question"] = False
+    elif followup_mode == "escalate":
+        # CLINICAL PROGRESSION / ESCALATION: Zero repeated intake questions, updated clinical triage & advice
+        data["clarifying_questions"] = []
+        data["is_intake_question"] = False
+        data["is_followup"] = True
+        escalate_context = f"{history_text}\n{full_symptom_context}".strip()
+        _enforce_accurate_clinical_triage(data, symptoms_text, escalate_context, profile)
+        if str(data.get("triage_tier", "")).upper() == "GREEN":
+            data["triage_tier"] = "YELLOW"
+        if int(data.get("severity_score") or 0) < 5:
+            data["severity_score"] = 6
+        _ensure_clinical_recommendations(data, escalate_context, predicted_disease, profile)
     elif is_turn_2:
         # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
         # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
@@ -2462,8 +2772,9 @@ async def call_gemini_analysis(
     # Sanitize any accidental clinical or translation artifacts in reply
     if isinstance(data.get("reply"), str):
         rep = data["reply"]
-        rep = re.sub(r'\b[Nn]asubo ko nga nadungog nga\b', 'Sabton nako nga', rep)
-        rep = re.sub(r'\b[Nn]asubo ko nga\b', 'Sabton nako nga', rep)
+        rep = re.sub(r'\b[Nn]asubo ko nga nadungog nga\b', 'Nakasabot ko nga', rep)
+        rep = re.sub(r'\b[Nn]asubo ko nga\b', 'Nakasabot ko nga', rep)
+        rep = re.sub(r'\b[Ss]abton nako nga\b', 'Nakasabot ko nga', rep)
         rep = re.sub(r'\bmagpatingog ka sa doktor\b', 'magpa-checkup ka sa doktor', rep, flags=re.IGNORECASE)
         rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
         data["reply"] = rep

@@ -4342,14 +4342,18 @@ async def check_symptoms(request: SymptomRequest):
         if 'cursor_prof' in locals(): cursor_prof.close()
         if 'conn_prof' in locals(): conn_prof.close()
 
-    # 3. Fetch Last 5 Historical Logs for Behavioral Analysis (including offline checks synced to AI memory)
+    # 3. Fetch Last 5 Historical Logs (with prior OTC & home care plan) + Recent Alternating Chat Thread
     history_text = "No prior history logged by this patient."
+    recent_dialogue = []
+    active_chat_tab = "dependent" if (request.dependent_profile and request.dependent_profile.is_dependent) else "self"
     try:
         conn_hist = get_db_connection()
         cursor_hist = conn_hist.cursor(dictionary=True)
         _ensure_hidden_logs_table(cursor_hist)
+        _ensure_user_chat_threads_table(cursor_hist)
         cursor_hist.execute(
-            """SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.created_at,
+            """SELECT sl.id, sl.symptoms, sl.ai_response, sl.triage_tier, sl.severity_score,
+                      sl.otc_medications, sl.lifestyle_changes, sl.created_at,
                       (hsl.log_id IS NOT NULL) AS is_hidden
                FROM symptom_logs sl
                LEFT JOIN hidden_symptom_logs hsl ON sl.id = hsl.log_id AND sl.user_id = hsl.user_id
@@ -4365,12 +4369,58 @@ async def check_symptoms(request: SymptomRequest):
             rlog['is_offline'] = is_offline
             if not rlog.get('is_hidden') or is_offline:
                 recent_logs.append(rlog)
+
+        # Fetch last 6 alternating Patient / SymptoAid AI messages from active chat tab
+        try:
+            cursor_hist.execute(
+                "SELECT messages_json FROM user_chat_threads WHERE user_id = %s AND chat_tab = %s LIMIT 1",
+                (request.user_id, active_chat_tab),
+            )
+            t_row = cursor_hist.fetchone()
+            if t_row and t_row.get("messages_json"):
+                parsed_msgs = json.loads(t_row["messages_json"])
+                if isinstance(parsed_msgs, list):
+                    for m in parsed_msgs[-8:]:
+                        if not isinstance(m, dict):
+                            continue
+                        m_txt = str(m.get("text") or "").strip()
+                        if not m_txt:
+                            continue
+                        # Avoid duplicating the current message if Flutter already persisted it
+                        if bool(m.get("isUser")) and m_txt == (request.symptoms_text or "").strip():
+                            continue
+                        recent_dialogue.append({
+                            "role": "user" if bool(m.get("isUser")) else "assistant",
+                            "text": m_txt,
+                        })
+                    recent_dialogue = recent_dialogue[-6:]
+        except Exception as thread_err:
+            print(f"[Chat Thread Context Warning] {thread_err}")
     except Exception as e:
         print(f"History Query Error: {e}")
         recent_logs = []
     finally:
         if 'cursor_hist' in locals(): cursor_hist.close()
         if 'conn_hist' in locals(): conn_hist.close()
+
+    def _format_prior_plan(log_row: dict) -> str:
+        parts = []
+        sev = log_row.get("severity_score")
+        if sev is not None and int(sev or 0) > 0:
+            parts.append(f"Severity: {int(sev)}/10")
+        for col_name, label in [("otc_medications", "Prior OTC"), ("lifestyle_changes", "Prior Home Care")]:
+            raw_val = log_row.get(col_name)
+            if not raw_val:
+                continue
+            try:
+                items = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+                if isinstance(items, list) and items:
+                    clean_items = [str(x).strip()[:100] for x in items[:2] if str(x).strip()]
+                    if clean_items:
+                        parts.append(f"{label}: {'; '.join(clean_items)}")
+            except Exception:
+                pass
+        return (" | " + " | ".join(parts)) if parts else ""
 
     # Handle Dependent Consultation Override & Isolated Medical History
     active_medication_context = request.active_medication
@@ -4418,7 +4468,8 @@ async def check_symptoms(request: SymptomRequest):
                 date_str = pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "Recent"
                 sym_clean = re.sub(r'^\[.*?\]\s*', '', log.get('symptoms', ''))
                 offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
-                dep_history_lines.append(f"- Date: {date_str} | {offline_tag}Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}")
+                plan_str = _format_prior_plan(log)
+                dep_history_lines.append(f"- Date: {date_str} | {offline_tag}Prior {rel} ({dep_name}) Symptom: {sym_clean} | Triage Assigned: {log.get('triage_tier', 'UNKNOWN')}{plan_str}")
             history_text = f"PRIOR CONSULTATION HISTORY FOR {dep_name.upper()} ({rel}):\n" + "\n".join(dep_history_lines)
         else:
             history_text = f"Consultation initiated by {caregiver_name} on behalf of {rel} ({dep_name}, Age: {dep_age}, Wt: {dep_weight}). This is {dep_name}'s first recorded consultation."
@@ -4433,7 +4484,8 @@ async def check_symptoms(request: SymptomRequest):
                 pht_ca = to_pht(log.get('created_at'))
                 date_str = pht_ca.strftime("%Y-%m-%d") if pht_ca else "Unknown Date"
                 offline_tag = "[Checked while Offline] " if log.get('is_offline') else ""
-                history_lines.append(f"- Date: {date_str} | {offline_tag}Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}")
+                plan_str = _format_prior_plan(log)
+                history_lines.append(f"- Date: {date_str} | {offline_tag}Symptoms Reported: {log['symptoms']} | Triage Assigned: {log['triage_tier']}{plan_str}")
             history_text = "\n".join(history_lines)
         else:
             history_text = "No prior personal history logged by this patient."
@@ -4450,7 +4502,8 @@ async def check_symptoms(request: SymptomRequest):
             ai_mode=request.ai_mode or "deep",
             chat_history=request.history,
             is_answering_questions=request.is_answering_questions,
-            skip_questions=request.skip_questions or False
+            skip_questions=request.skip_questions or False,
+            recent_dialogue=recent_dialogue,
         )
         if "_usage" in ai_data:
             record_ai_token_usage(ai_data["_usage"])
