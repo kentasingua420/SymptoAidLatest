@@ -17,7 +17,7 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from dotenv import load_dotenv 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 import shutil
 import uuid
@@ -110,13 +110,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 57
-APP_LATEST_VERSION_NAME = "1.3.26"
+APP_LATEST_VERSION_CODE = 58
+APP_LATEST_VERSION_NAME = "1.3.27"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Continuous Doctor Follow-Up Memory: Follow-up replies, adherence updates, and care questions continue naturally without repeating already-answered Quick Reply surveys.\n"
-    "• Prior OTC & Home Care Recall: SymptoAid remembers your previous severity, recommended OTC medications, and lifestyle plan across turns with accurate Philippine time awareness.\n"
-    "• Improved Bisaya & Multi-Language Continuity: Prevents unexpected Tagalog switches during Bisaya conversations and polishes warm thank-you/greeting responses."
+    "• Complete Medical Profile Audit Tracking: Religion, Civil Status, Location (PH), and Maternal Status changes are securely logged and privacy-masked.\n"
+    "• Admin Clinical Analytics & Audit PDF Reports: Supports downloadable 30-day symptom surveillance reports (with unique patient counts) and per-change Security & Activity Audit PDF certificates.\n"
+    "• Continuous Doctor Follow-Up Memory: Remembers prior OTC care plans, severity tiers, and Bisaya/Tagalog/English continuity across turns."
 )
 
 @app.get("/api/app-version")
@@ -316,6 +316,129 @@ def decrypt_audit_details(encrypted_text: str) -> dict:
     cipher = get_audit_cipher()
     decrypted_bytes = cipher.decrypt(token.encode("utf-8"))
     return json.loads(decrypted_bytes.decode("utf-8"))
+
+
+# --- SERVER-SIDE DATA PRIVACY MASKING HELPERS (PARITY WITH ADMIN PORTAL) ---
+def _mask_email(email: Optional[str]) -> str:
+    if not email or not isinstance(email, str):
+        return "-"
+    trimmed = email.strip()
+    if "@" not in trimmed:
+        return trimmed
+    local, domain = trimmed.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}***@{domain}" if local else f"***@{domain}"
+    vis = 2 if len(local) <= 4 else 3
+    return f"{local[:vis]}***@{domain}"
+
+
+def _mask_name(name: Optional[str]) -> str:
+    if not name or not isinstance(name, str):
+        return "-"
+    trimmed = name.strip()
+    if not trimmed or trimmed.lower() == "guest user":
+        return trimmed or "-"
+    masked_parts = []
+    for part in trimmed.split():
+        if len(part) <= 2:
+            masked_parts.append(part[0] + "*")
+        else:
+            masked_parts.append(part[:2] + "***")
+    return " ".join(masked_parts)
+
+
+def _mask_general_text(val: Optional[str]) -> str:
+    if not val or not isinstance(val, str):
+        return "-"
+    trimmed = val.strip()
+    if not trimmed or trimmed.lower() in ("none", "not specified"):
+        return trimmed or "None"
+    if " - " in trimmed:
+        return " - ".join(_mask_general_text(seg.strip()) for seg in trimmed.split(" - ") if seg.strip())
+    if "," in trimmed:
+        return ", ".join(_mask_general_text(seg.strip()) for seg in trimmed.split(",") if seg.strip())
+    if len(trimmed) <= 2:
+        return trimmed[0] + "*"
+    if len(trimmed) <= 4:
+        return trimmed[:2] + "**"
+    return trimmed[:3] + "***"
+
+
+def _mask_height(height: Optional[str]) -> str:
+    if not height or not isinstance(height, str):
+        return "Not specified"
+    trimmed = height.strip()
+    if not trimmed or trimmed.lower() == "not specified":
+        return "Not specified"
+    m_ft = re.match(r"^(\d+)\s*ft", trimmed, re.IGNORECASE)
+    if m_ft:
+        return f"{m_ft.group(1)} ft ***"
+    m_cm = re.match(r"^(\d+)\s*cm", trimmed, re.IGNORECASE)
+    if m_cm:
+        num = m_cm.group(1)
+        masked = (num[:2] + "*") if len(num) > 2 else (num[0] + "*")
+        return f"{masked} cm"
+    return _mask_general_text(trimmed)
+
+
+def _mask_weight(weight: Optional[str]) -> str:
+    if not weight or not isinstance(weight, str):
+        return "Not specified"
+    trimmed = weight.strip()
+    if not trimmed or trimmed.lower() == "not specified":
+        return "Not specified"
+    m = re.match(r"^(\d+)\s*(lbs|kg)?", trimmed, re.IGNORECASE)
+    if m:
+        num = m.group(1)
+        unit = f" {m.group(2)}" if m.group(2) else ""
+        masked = (num[0] + "**") if len(num) > 2 else (num[0] + "*")
+        return f"{masked}{unit}"
+    return _mask_general_text(trimmed)
+
+
+def _mask_bmi(bmi: Optional[str]) -> str:
+    if not bmi or not isinstance(bmi, str):
+        return "Not specified"
+    trimmed = bmi.strip()
+    if not trimmed or trimmed.lower() == "not specified":
+        return "Not specified"
+    m = re.match(r"^([\d.]+)\s*(\(.*?\))?", trimmed)
+    if m:
+        num = m.group(1)
+        paren = f" {m.group(2)}" if m.group(2) else ""
+        whole = num.split(".")[0]
+        return f"{whole[:1]}*.*{paren}"
+    return _mask_general_text(trimmed)
+
+
+def _mask_age(age: Optional[str]) -> str:
+    if age is None:
+        return "-"
+    trimmed = str(age).strip()
+    if not trimmed or trimmed.lower() == "not specified":
+        return "-"
+    if re.match(r"^\d+$", trimmed):
+        return (trimmed[0] + "*") if len(trimmed) > 1 else "*"
+    return _mask_general_text(trimmed)
+
+
+def _mask_gender(gender: Optional[str]) -> str:
+    if not gender or not isinstance(gender, str):
+        return "-"
+    trimmed = gender.strip()
+    if not trimmed or trimmed.lower() == "not specified":
+        return "-"
+    return trimmed[0].upper() + "***"
+
+
+def _mask_audit_details_text(details_text: str) -> str:
+    if not details_text:
+        return "-"
+    return re.sub(
+        r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})",
+        lambda m: _mask_email(m.group(1)),
+        str(details_text),
+    )
 
 def log_important_user_activity(conn, user_id: int, activity: str, details: str = "", user_email: str = None, user_name: str = None):
     """Write an audit entry as part of the current database transaction."""
@@ -3524,32 +3647,20 @@ ANALYTICS_CANONICAL_SYMPTOMS = [
         "keywords": ["high blood", "hypertension", "taas ang blood pressure", "high bp"]
     },
     {
+        "name": "Wrist / Hand Pain",
+        "keywords": ["wrist", "pulso", "hand pain", "sprain", "tendinitis"],
+        "regex": [r"sakit.*wrist", r"sakit.*kamot", r"wrist.*pain"]
+    },
+    {
         "name": "Dengue / Viral Infection",
         "keywords": ["dengue", "dengue fever"]
     }
 ]
 
 ANALYTICS_QUESTIONNAIRE_PATTERNS = [
-    r"\?:",
-    r"\? :",
-    r"scale of 1 to 10",
-    r"scale of 1-10",
-    r"on a scale",
-    r"rate the severity",
-    r"the severity",
-    r"severity or impact",
-    r"how long have you had",
-    r"more than a week",
-    r"less than a week",
-    r"few days ago",
-    r"is very severe",
-    r"are the .* painful",
-    r"accompanied by",
-    r"any other symptom",
-    r"have you taken any",
-    r"measured body temperature",
-    r"are you feeling",
-    r"quick clarifying questions"
+    r"^\s*rate the severity\b",
+    r"^\s*how long have you had\b",
+    r"^\s*quick clarifying questions\b",
 ]
 
 ANALYTICS_SOCIAL_GREETINGS = {
@@ -3562,18 +3673,33 @@ ANALYTICS_SOCIAL_GREETINGS = {
     "maraming salamat", "daghang salamat", "ok", "okay", "yes", "no", "cge", "sige"
 }
 
-def is_analytics_ignorable_text(text: str) -> bool:
-    """Returns True if the text is a social greeting or an intake questionnaire response."""
-    if not text or not text.strip():
-        return True
-    clean = text.strip().lower()
-    
-    # 1. Intake questionnaire answers
-    for pat in ANALYTICS_QUESTIONNAIRE_PATTERNS:
-        if re.search(pat, clean):
-            return True
 
-    # 2. Pure social greetings / short closure
+def _extract_primary_symptom_line(text: str) -> str:
+    """Extracts the primary patient complaint before appended Quick Reply Q&A lines."""
+    if not text:
+        return ""
+    cleaned_lines = []
+    for raw_line in str(text).splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "?:" in line or "? :" in line:
+            continue
+        if any(re.search(pat, line.lower()) for pat in ANALYTICS_QUESTIONNAIRE_PATTERNS):
+            continue
+        line = re.sub(r'^\[[^\]]+\]\s*', '', line).strip()
+        if line:
+            cleaned_lines.append(line)
+    return " ".join(cleaned_lines).strip()
+
+
+def is_analytics_ignorable_text(text: str) -> bool:
+    """Returns True only if the entire entry is a social greeting or empty survey answer."""
+    primary = _extract_primary_symptom_line(text)
+    if not primary:
+        return True
+    clean = primary.strip().lower()
+
     if clean in ANALYTICS_SOCIAL_GREETINGS:
         return True
     words = clean.split()
@@ -3584,18 +3710,19 @@ def is_analytics_ignorable_text(text: str) -> bool:
         )
         if not has_symptom_word:
             return True
-            
+
     return False
+
 
 def extract_canonical_symptoms_for_analytics(text: str, ai_response: str = "") -> list:
     """Extracts clean clinical symptom categories from consultation text."""
-    if is_analytics_ignorable_text(text):
+    primary = _extract_primary_symptom_line(text)
+    if primary and is_analytics_ignorable_text(primary):
         return []
-        
-    clean_text = text.strip().lower()
+
+    clean_text = (primary or text or "").strip().lower()
     found = set()
-    
-    # Match against canonical dictionary
+
     for sym in ANALYTICS_CANONICAL_SYMPTOMS:
         for kw in sym["keywords"]:
             pattern = r"(?<!\w)" + re.escape(kw) + r"(?!\w)"
@@ -3607,97 +3734,199 @@ def extract_canonical_symptoms_for_analytics(text: str, ai_response: str = "") -
                 if re.search(reg, clean_text):
                     found.add(sym["name"])
                     break
-                
-    # If not found directly in user text, check if ai_response header mentions the symptom
+
     if not found and ai_response:
         clean_resp = ai_response.lower()
         for sym in ANALYTICS_CANONICAL_SYMPTOMS:
             for kw in sym["keywords"]:
                 pattern = r"(?<!\w)" + re.escape(kw) + r"(?!\w)"
-                if re.search(pattern, clean_resp[:180]):
+                if re.search(pattern, clean_resp[:220]):
                     found.add(sym["name"])
                     break
             if sym["name"] not in found and "regex" in sym:
                 for reg in sym["regex"]:
-                    if re.search(reg, clean_resp[:180]):
+                    if re.search(reg, clean_resp[:220]):
                         found.add(sym["name"])
                         break
-        # Also check markdown header title (e.g. **Gastritis - Clinical Assessment**)
         if not found:
             match = re.search(r'\*\*(?:[^\w\s]*\s*)?([A-Za-z0-9\s/]+?)\s*-\s*(?:Clinical|Offline)?\s*Assessment\*\*', ai_response, re.IGNORECASE)
             if match:
                 title = match.group(1).strip()
                 if title and len(title) <= 30 and title.lower() not in ["consultation", "medical", "assessment", "general"]:
                     found.add(title.title())
-                    
+
     return list(found)
+
+
+def _compute_admin_analytics_snapshot(cursor, days_window: int = 30) -> dict:
+    """Aggregates KPIs, tier breakdown (with symptoms per tier), and 30-day symptom surveillance metrics."""
+    cursor.execute("SELECT COUNT(*) as total FROM users")
+    total_users = int((cursor.fetchone() or {}).get('total') or 0)
+
+    cursor.execute("SELECT COUNT(*) as total FROM symptom_logs")
+    total_assessments = int((cursor.fetchone() or {}).get('total') or 0)
+
+    cursor.execute("""
+        SELECT UPPER(COALESCE(triage_tier, 'UNKNOWN')) as tier,
+               COUNT(*) as count,
+               AVG(CASE WHEN severity_score > 0 THEN severity_score ELSE NULL END) as avg_sev
+        FROM symptom_logs
+        GROUP BY UPPER(COALESCE(triage_tier, 'UNKNOWN'))
+    """)
+    triage_rows = cursor.fetchall() or []
+    triage_summary = {"RED": 0, "YELLOW": 0, "GREEN": 0, "UNKNOWN": 0}
+    triage_avg_severity = {"RED": 0.0, "YELLOW": 0.0, "GREEN": 0.0, "UNKNOWN": 0.0}
+    for row in triage_rows:
+        tier = (row['tier'] or "UNKNOWN").upper()
+        cnt = int(row['count'] or 0)
+        avg_s = float(row['avg_sev'] or 0.0)
+        if tier in triage_summary:
+            triage_summary[tier] = cnt
+            triage_avg_severity[tier] = round(avg_s, 1)
+        else:
+            triage_summary["UNKNOWN"] += cnt
+
+    cursor.execute("""
+        SELECT sl.id, sl.user_id, sl.symptoms, sl.ai_response, sl.triage_tier,
+               sl.severity_score, sl.created_at, u.full_name
+        FROM symptom_logs sl
+        LEFT JOIN user_profiles u ON u.user_id = sl.user_id
+        ORDER BY sl.created_at DESC, sl.id DESC
+        LIMIT 1000
+    """)
+    all_rows = cursor.fetchall() or []
+
+    now_utc = datetime.now(timezone.utc)
+    cutoff_utc = now_utc - timedelta(days=days_window)
+
+    tier_symptom_counts = {
+        "RED": Counter(),
+        "YELLOW": Counter(),
+        "GREEN": Counter(),
+        "UNKNOWN": Counter(),
+    }
+
+    symptom_stats_30d = {}
+    recent_cases = []
+
+    for row in all_rows:
+        raw_sym = row.get('symptoms', '') or ''
+        ai_resp = row.get('ai_response', '') or ''
+        tier = str(row.get('triage_tier') or 'UNKNOWN').upper().strip()
+        if tier not in tier_symptom_counts:
+            tier = 'UNKNOWN'
+        sev = int(row.get('severity_score') or 0)
+        uid = row.get('user_id')
+        detected = extract_canonical_symptoms_for_analytics(raw_sym, ai_resp)
+
+        # Tier-to-symptom mapping across all logs
+        for s in detected:
+            tier_symptom_counts[tier][s] += 1
+
+        # 30-day window check
+        dt = row.get('created_at')
+        in_30d = True
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt_utc = dt.replace(tzinfo=timezone.utc)
+            else:
+                dt_utc = dt.astimezone(timezone.utc)
+            in_30d = dt_utc >= cutoff_utc
+
+        if in_30d and detected:
+            for s in detected:
+                entry = symptom_stats_30d.setdefault(s, {
+                    "symptom": s,
+                    "count": 0,
+                    "user_ids": set(),
+                    "red_count": 0,
+                    "yellow_count": 0,
+                    "green_count": 0,
+                    "sev_sum": 0,
+                    "sev_n": 0,
+                })
+                entry["count"] += 1
+                if uid is not None:
+                    entry["user_ids"].add(uid)
+                if tier == "RED":
+                    entry["red_count"] += 1
+                elif tier == "YELLOW":
+                    entry["yellow_count"] += 1
+                elif tier == "GREEN":
+                    entry["green_count"] += 1
+                if sev > 0:
+                    entry["sev_sum"] += sev
+                    entry["sev_n"] += 1
+
+        if len(recent_cases) < 12 and not is_analytics_ignorable_text(raw_sym):
+            primary_lbl = ", ".join(detected[:2]) if detected else _extract_primary_symptom_line(raw_sym)[:42]
+            pht_ca = to_pht(row.get('created_at'))
+            recent_cases.append({
+                "id": row.get("id"),
+                "date_str": pht_ca.strftime("%Y-%m-%d %I:%M %p") if pht_ca else "-",
+                "patient_masked": _mask_name(row.get("full_name") or f"User #{uid}"),
+                "symptom": primary_lbl or "General Consultation",
+                "tier": tier,
+                "severity": sev,
+            })
+
+    sorted_trending_full = sorted(
+        [
+            {
+                "symptom": v["symptom"],
+                "count": v["count"],
+                "unique_users": len(v["user_ids"]),
+                "red_count": v["red_count"],
+                "yellow_count": v["yellow_count"],
+                "green_count": v["green_count"],
+                "avg_severity": round(v["sev_sum"] / v["sev_n"], 1) if v["sev_n"] > 0 else 0.0,
+            }
+            for v in symptom_stats_30d.values()
+        ],
+        key=lambda x: (-x["count"], -x["unique_users"], x["symptom"]),
+    )
+
+    cursor.execute(
+        "SELECT SUM(CASE WHEN user_feedback = 1 THEN 1 ELSE 0 END) as good_feedback, "
+        "SUM(CASE WHEN user_feedback = -1 THEN 1 ELSE 0 END) as bad_feedback FROM symptom_logs"
+    )
+    feedback_row = cursor.fetchone() or {}
+    feedback_summary = {
+        "good": int(feedback_row.get('good_feedback') or 0),
+        "bad": int(feedback_row.get('bad_feedback') or 0),
+    }
+
+    return {
+        "total_users": total_users,
+        "total_assessments": total_assessments,
+        "triage_summary": triage_summary,
+        "triage_avg_severity": triage_avg_severity,
+        "tier_symptom_breakdown": {
+            t: sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))
+            for t, cnt in tier_symptom_counts.items()
+        },
+        "trending_symptoms": sorted_trending_full[:5],
+        "trending_symptoms_full": sorted_trending_full[:15],
+        "recent_cases": recent_cases,
+        "feedback_summary": feedback_summary,
+        "days_window": days_window,
+    }
+
 
 @app.get("/api/admin/analytics")
 async def get_admin_analytics(authorization: str = Header(None)):
     verify_admin_token(authorization)
-        
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        # 1. Total Users
-        cursor.execute("SELECT COUNT(*) as total FROM users")
-        total_users = cursor.fetchone()['total']
-        
-        # 1b. Total Assessments
-        cursor.execute("SELECT COUNT(*) as total FROM symptom_logs")
-        total_assessments = cursor.fetchone()['total']
-        
-        # 2. Triage Summary
-        cursor.execute("SELECT triage_tier, COUNT(*) as count FROM symptom_logs GROUP BY triage_tier")
-        triage_rows = cursor.fetchall()
-        triage_summary = {"RED": 0, "YELLOW": 0, "GREEN": 0, "UNKNOWN": 0}
-        for row in triage_rows:
-            tier = row['triage_tier'].upper() if row['triage_tier'] else "UNKNOWN"
-            if tier in triage_summary:
-                triage_summary[tier] = row['count']
-            else:
-                triage_summary["UNKNOWN"] += row['count']
-                
-        # 3. Trending Symptoms (Dynamic, Clean Clinical Categorization)
-        cursor.execute("""
-            SELECT symptoms, ai_response, created_at 
-            FROM symptom_logs 
-            ORDER BY created_at DESC 
-            LIMIT 1000
-        """)
-        symptom_rows = cursor.fetchall() or []
-        
-        symptom_counter = Counter()
-        for row in symptom_rows:
-            raw_sym = row.get('symptoms', '')
-            ai_resp = row.get('ai_response', '')
-            detected = extract_canonical_symptoms_for_analytics(raw_sym, ai_resp)
-            for s in detected:
-                symptom_counter[s] += 1
-                
-        # Sort deterministically: highest count first, then alphabetical tie-break
-        sorted_trending = sorted(
-            [{"symptom": s, "count": c} for s, c in symptom_counter.items()],
-            key=lambda x: (-x['count'], x['symptom'])
-        )
-        trending_symptoms = sorted_trending[:5]
-        
-        # 4. AI Feedback Summary
-        cursor.execute("SELECT SUM(CASE WHEN user_feedback = 1 THEN 1 ELSE 0 END) as good_feedback, SUM(CASE WHEN user_feedback = -1 THEN 1 ELSE 0 END) as bad_feedback FROM symptom_logs")
-        feedback_row = cursor.fetchone()
-        feedback_summary = {
-            "good": int(feedback_row['good_feedback']) if feedback_row and feedback_row['good_feedback'] else 0,
-            "bad": int(feedback_row['bad_feedback']) if feedback_row and feedback_row['bad_feedback'] else 0
-        }
-        
+        snap = _compute_admin_analytics_snapshot(cursor, days_window=30)
         return {
             "status": "success",
-            "total_users": total_users,
-            "total_assessments": total_assessments,
-            "triage_summary": triage_summary,
-            "trending_symptoms": trending_symptoms,
-            "feedback_summary": feedback_summary
+            "total_users": snap["total_users"],
+            "total_assessments": snap["total_assessments"],
+            "triage_summary": snap["triage_summary"],
+            "trending_symptoms": snap["trending_symptoms"],
+            "feedback_summary": snap["feedback_summary"],
         }
     except Exception as e:
         print(f"Analytics error: {e}")
@@ -3739,14 +3968,32 @@ async def get_profile(user_id: int):
 async def update_user_profile(request: UserProfileUpdateRequest):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, request.phone_number or 'Not specified', request.user_id))
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(
+            """SELECT u.email, COALESCE(p.full_name, '') AS full_name, COALESCE(p.phone_number, 'Not specified') AS phone_number
+               FROM users u LEFT JOIN user_profiles p ON u.id = p.user_id WHERE u.id = %s""",
+            (request.user_id,),
+        )
+        old_row = cursor.fetchone() or {}
+        new_phone = (request.phone_number or "Not specified").strip()
+        changed_fields = []
+        if str(old_row.get("full_name") or "").strip() != str(request.full_name or "").strip():
+            changed_fields.append("Full Name")
+        if str(old_row.get("email") or "").strip().lower() != str(request.email or "").strip().lower():
+            changed_fields.append("Email Address")
+        if str(old_row.get("phone_number") or "Not specified").strip() != new_phone:
+            changed_fields.append("Phone Number")
+
+        cursor.execute("UPDATE user_profiles SET full_name=%s, phone_number=%s WHERE user_id=%s", (request.full_name, new_phone, request.user_id))
         cursor.execute("UPDATE users SET email=%s WHERE id=%s", (request.email, request.user_id))
 
         # Encrypted audit logging for user data privacy
         profile_changes = {
             "full_name": request.full_name,
-            "email": request.email
+            "email": request.email,
+            "phone_number": new_phone,
+            "changed_fields": changed_fields or ["Personal Profile"],
         }
         enc_details = encrypt_audit_details(profile_changes)
         log_important_user_activity(conn, request.user_id, "Personal Profile Updated", enc_details, user_email=request.email, user_name=request.full_name)
@@ -3783,10 +4030,37 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
 
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         religion = (request.religion or "Not specified").strip()
         civil_status = (request.civil_status or "Not specified").strip()
         location = (request.location or "Not specified").strip()
+
+        cursor.execute(
+            """SELECT gender, age, height, weight, bmi, allergies, chronic_condition,
+                      current_medications, pregnancy_status, religion, civil_status, location
+               FROM medical_profiles WHERE user_id = %s""",
+            (request.user_id,),
+        )
+        old_med = cursor.fetchone() or {}
+        field_comparisons = [
+            ("Biological Sex", old_med.get("gender") or "Not specified", gender),
+            ("Age", old_med.get("age") or "Not specified", age),
+            ("Height", old_med.get("height") or "Not specified", request.height),
+            ("Weight", old_med.get("weight") or "Not specified", request.weight),
+            ("BMI", old_med.get("bmi") or "Not specified", request.bmi),
+            ("Known Allergies", old_med.get("allergies") or "None", request.allergies),
+            ("Chronic Conditions", old_med.get("chronic_condition") or "None", request.chronic_condition),
+            ("Current Medications", old_med.get("current_medications") or "None", request.current_medications),
+            ("Maternal Status", old_med.get("pregnancy_status") or "None", pregnancy_status),
+            ("Religion", old_med.get("religion") or "Not specified", religion),
+            ("Civil Status", old_med.get("civil_status") or "Not specified", civil_status),
+            ("Location", old_med.get("location") or "Not specified", location),
+        ]
+        changed_fields = [
+            label
+            for label, old_v, new_v in field_comparisons
+            if str(old_v or "").strip() != str(new_v or "").strip()
+        ]
 
         cursor.execute(
             "UPDATE medical_profiles SET gender=%s, age=%s, height=%s, weight=%s, bmi=%s, allergies=%s, chronic_condition=%s, current_medications=%s, pregnancy_status=%s, religion=%s, civil_status=%s, location=%s, is_completed=TRUE WHERE user_id=%s",
@@ -3808,7 +4082,8 @@ async def update_medical_profile(request: MedicalProfileUpdateRequest):
             "pregnancy_status": pregnancy_status,
             "religion": religion,
             "civil_status": civil_status,
-            "location": location
+            "location": location,
+            "changed_fields": changed_fields or ["Medical Profile"],
         }
         enc_details = encrypt_audit_details(medical_changes)
         log_important_user_activity(conn, request.user_id, "Medical Profile Updated", enc_details)
@@ -5349,6 +5624,514 @@ async def export_medical_report(user_id: int, log_id: Optional[int] = None):
         filename=out_filename,
         media_type='application/pdf',
         headers={"Cache-Control": "no-store"}
+    )
+
+
+# --- ADMIN EXECUTIVE PDF REPORT GENERATOR (ANALYTICS & PRIVACY-MASKED AUDIT REPORTS) ---
+class SymptoAidAdminPDF(FPDF):
+    def __init__(self, report_subtitle: str = "A D M I N I S T R A T I V E   R E P O R T"):
+        super().__init__(orientation="P", unit="mm", format="A4")
+        self.report_subtitle = report_subtitle
+
+    def header(self):
+        self.set_xy(17, 11.5)
+        self.set_font("Helvetica", "B", 20)
+        self.set_text_color(0, 132, 255)
+        sympto_w = self.get_string_width("Sympto")
+        self.cell(sympto_w, 9, "Sympto", new_x=XPos.RIGHT, new_y=YPos.TOP)
+
+        self.set_font("Helvetica", "", 20)
+        self.set_text_color(44, 174, 255)
+        aid_w = self.get_string_width("Aid") + 2
+        self.cell(aid_w, 9, "Aid", new_x=XPos.RIGHT, new_y=YPos.TOP)
+
+        self.set_font("Helvetica", "B", 12)
+        self.set_text_color(15, 23, 42)
+        self.cell(35, 9, "Admin", new_x=XPos.RIGHT, new_y=YPos.TOP)
+
+        self.set_xy(17.5, 21.5)
+        self.set_font("Helvetica", "", 7.5)
+        self.set_text_color(100, 118, 136)
+        self.cell(140, 4.5, clean_pdf_text(self.report_subtitle), align="L")
+
+        if os.path.exists(_SYMPTOAID_LOGO_PATH):
+            self.set_draw_color(205, 224, 240)
+            self.set_line_width(0.35)
+            self.rect(167.5, 5.5, 24.5, 24.5, "D")
+            self.image(_SYMPTOAID_LOGO_PATH, x=167.8, y=5.8, w=23.9, h=23.9)
+
+        self.set_fill_color(0, 134, 255)
+        self.rect(0, 33.5, 105, 1.0, "F")
+        self.set_fill_color(0, 174, 255)
+        self.rect(105, 33.5, 105, 1.0, "F")
+        self.set_y(39)
+
+    def footer(self):
+        self.set_fill_color(0, 134, 255)
+        self.rect(0, 277.5, 105, 0.8, "F")
+        self.set_fill_color(0, 174, 255)
+        self.rect(105, 277.5, 105, 0.8, "F")
+
+        self.set_xy(17, 281.0)
+        self.set_font("Helvetica", "B", 8)
+        self.set_text_color(38, 70, 94)
+        self.cell(70, 4, "SYMPTOAID ADMIN PORTAL", align="L")
+
+        self.set_xy(17, 285.5)
+        self.set_font("Helvetica", "I", 6.5)
+        self.set_text_color(120, 136, 154)
+        self.cell(
+            138,
+            3.5,
+            "Confidential Administrative Report - Patient identities privacy-masked.",
+            align="L",
+        )
+        self.set_xy(158, 285.5)
+        self.set_font("Helvetica", "", 7)
+        self.cell(35, 3.5, f"Page {self.page_no()} of {{nb}}", align="R")
+
+
+def _pdf_section_heading(pdf: FPDF, title: str) -> None:
+    if pdf.get_y() > 250:
+        pdf.add_page()
+    pdf.set_fill_color(241, 245, 249)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_x(17)
+    pdf.cell(176, 7.0, clean_pdf_text(f"  {title}"), border="L", new_x=XPos.LMARGIN, new_y=YPos.NEXT, fill=True)
+    pdf.ln(2.5)
+
+
+def _pdf_key_value_table(pdf: FPDF, rows: list, col1_w: float = 52.0) -> None:
+    total_w = 176.0
+    col2_w = total_w - col1_w
+    for idx, (label, val) in enumerate(rows):
+        val_txt = clean_pdf_text(val or "-")
+        line_count = max(1, (len(val_txt) // 62) + 1)
+        row_h = max(6.2, line_count * 4.5 + 1.8)
+        if pdf.get_y() + row_h > 268:
+            pdf.add_page()
+        y0 = pdf.get_y()
+        bg = (248, 250, 252) if idx % 2 == 0 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        pdf.set_draw_color(226, 232, 240)
+        pdf.set_xy(17, y0)
+        pdf.set_font("Helvetica", "B", 8.2)
+        pdf.set_text_color(71, 85, 105)
+        pdf.cell(col1_w, row_h, clean_pdf_text(f" {label}"), border=1, new_x=XPos.RIGHT, new_y=YPos.TOP, fill=True)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(15, 23, 42)
+        pdf.multi_cell(col2_w, row_h if line_count == 1 else 4.6, f" {val_txt}" if line_count == 1 else val_txt, border=1, fill=True)
+        pdf.set_y(max(pdf.get_y(), y0 + row_h))
+
+
+@app.get("/api/admin/analytics/export-pdf")
+async def export_admin_analytics_pdf(authorization: str = Header(None)):
+    """Generates downloadable Admin Clinical Triage Breakdown & 30-Day Symptom Surveillance PDF."""
+    admin = verify_admin_token(authorization)
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        snap = _compute_admin_analytics_snapshot(cursor, days_window=30)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to compile analytics report: {e}")
+    finally:
+        if 'cursor' in locals() and cursor: cursor.close()
+        if 'conn' in locals() and conn: conn.close()
+
+    now_pht = datetime.now(PHT_TIMEZONE)
+    pdf = SymptoAidAdminPDF("C L I N I C A L   T R I A G E   &   S Y M P T O M   S U R V E I L L A N C E   R E P O R T")
+    pdf.alias_nb_pages()
+    pdf.set_auto_page_break(auto=True, margin=22)
+    pdf.set_margins(17, 14, 17)
+    pdf.add_page()
+
+    # Title & Metadata Banner
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.set_text_color(15, 23, 42)
+    pdf.cell(176, 7, "Clinical Analytics & 30-Day Symptom Surveillance Report", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(
+        176,
+        5,
+        clean_pdf_text(
+            f"Generated: {now_pht.strftime('%B %d, %Y - %I:%M %p')} (PHT)   |   Generated By: {admin.get('username', 'Super Admin')}   |   Window: Past {snap['days_window']} Days"
+        ),
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+    )
+    pdf.ln(4)
+
+    # 1. Executive Platform KPIs
+    _pdf_section_heading(pdf, "1. EXECUTIVE PLATFORM & TRIAGE SUMMARY")
+    tsum = snap["triage_summary"]
+    tavg = snap["triage_avg_severity"]
+    total_a = max(1, snap["total_assessments"])
+    kpi_rows = [
+        ("Total Registered Users", f"{snap['total_users']} verified patient account(s)"),
+        ("Total AI & Offline Consultations", f"{snap['total_assessments']} assessment(s)"),
+        ("Emergency Alerts (RED Tier)", f"{tsum['RED']} case(s)  ({(tsum['RED']/total_a)*100:.1f}%)  |  Avg Severity: {tavg['RED']}/10"),
+        ("Warning Cases (YELLOW Tier)", f"{tsum['YELLOW']} case(s)  ({(tsum['YELLOW']/total_a)*100:.1f}%)  |  Avg Severity: {tavg['YELLOW']}/10"),
+        ("Stable Cases (GREEN Tier)", f"{tsum['GREEN']} case(s)  ({(tsum['GREEN']/total_a)*100:.1f}%)  |  Avg Severity: {tavg['GREEN']}/10"),
+        ("Unknown / Incomplete Tier", f"{tsum['UNKNOWN']} case(s)"),
+        ("Patient Clinical Feedback", f"{snap['feedback_summary']['good']} Good (Thumbs Up)   |   {snap['feedback_summary']['bad']} Bad (Flagged)"),
+    ]
+    _pdf_key_value_table(pdf, kpi_rows, col1_w=64.0)
+    pdf.ln(5)
+
+    # 2. Triage Case Breakdown (Symptoms per Triage Tier)
+    _pdf_section_heading(pdf, "2. TRIAGE CASE BREAKDOWN (SYMPTOMS BY SEVERITY TIER)")
+    tier_styles = [
+        ("RED (Emergency Referral)", "RED", (185, 28, 28), (254, 242, 242)),
+        ("YELLOW (Clinic Consult Advised)", "YELLOW", (180, 83, 9), (255, 251, 235)),
+        ("GREEN (Mild / Home Self-Care)", "GREEN", (21, 128, 61), (240, 253, 244)),
+    ]
+    tier_sym_map = snap["tier_symptom_breakdown"]
+    for tier_title, tier_key, txt_col, bg_col in tier_styles:
+        if pdf.get_y() > 250:
+            pdf.add_page()
+        items = tier_sym_map.get(tier_key, [])
+        summary_str = ", ".join(f"{name} ({cnt})" for name, cnt in items[:10]) if items else "No cases recorded in this tier."
+        pdf.set_fill_color(*bg_col)
+        pdf.set_draw_color(226, 232, 240)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_text_color(*txt_col)
+        pdf.set_x(17)
+        pdf.cell(176, 6.0, clean_pdf_text(f" {tier_title}  -  Total: {tsum.get(tier_key, 0)}"), border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, fill=True)
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(51, 65, 85)
+        pdf.set_x(17)
+        pdf.multi_cell(176, 5.2, clean_pdf_text(f"Top Symptoms: {summary_str}"), border="LRB")
+        pdf.ln(1.8)
+    pdf.ln(3)
+
+    # 3. Top Reported Symptoms (Past 30 Days with Different Users & Tier Counts)
+    _pdf_section_heading(pdf, f"3. TOP REPORTED SYMPTOMS OVER PAST {snap['days_window']} DAYS (TIMES CHATTED & UNIQUE USERS)")
+    trending_list = snap.get("trending_symptoms_full", [])
+    if not trending_list:
+        pdf.set_font("Helvetica", "I", 8.5)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(176, 6, f"No categorized symptom reports recorded in the last {snap['days_window']} days.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    else:
+        col_widths = [54, 24, 28, 17, 19, 17, 17]
+        headers = ["Symptom Category", "Chats", "Diff. Users", "Red", "Yellow", "Green", "Avg Sev"]
+        pdf.set_fill_color(15, 23, 42)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 7.8)
+        pdf.set_x(17)
+        for cw, htxt in zip(col_widths, headers):
+            pdf.cell(cw, 6.5, htxt, border=1, align="C" if cw < 40 else "L", fill=True)
+        pdf.ln()
+
+        for idx, row in enumerate(trending_list):
+            if pdf.get_y() > 260:
+                pdf.add_page()
+            pdf.set_fill_color(248, 250, 252) if idx % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+            pdf.set_draw_color(226, 232, 240)
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_font("Helvetica", "B" if idx < 3 else "", 8.0)
+            pdf.set_x(17)
+            vals = [
+                f" {row['symptom'][:28]}",
+                str(row["count"]),
+                str(row["unique_users"]),
+                str(row["red_count"]),
+                str(row["yellow_count"]),
+                str(row["green_count"]),
+                f"{row['avg_severity']}/10" if row["avg_severity"] > 0 else "-",
+            ]
+            for i_c, (cw, val) in enumerate(zip(col_widths, vals)):
+                pdf.cell(cw, 5.8, clean_pdf_text(val), border=1, align="L" if i_c == 0 else "C", fill=True)
+            pdf.ln()
+    pdf.ln(5)
+
+    # 4. Recent Triage Case Log (Privacy-Safe)
+    _pdf_section_heading(pdf, "4. RECENT TRIAGE CONSULTATIONS (PRIVACY-MASKED SNAPSHOT)")
+    recent_cases = snap.get("recent_cases", [])
+    if recent_cases:
+        c_widths = [36, 36, 62, 22, 20]
+        c_headers = ["Date & Time (PHT)", "Patient (Masked)", "Primary Symptom", "Triage Tier", "Severity"]
+        pdf.set_fill_color(30, 58, 138)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 7.8)
+        pdf.set_x(17)
+        for cw, htxt in zip(c_widths, c_headers):
+            pdf.cell(cw, 6.2, htxt, border=1, align="C" if cw < 30 else "L", fill=True)
+        pdf.ln()
+
+        for idx, c in enumerate(recent_cases):
+            if pdf.get_y() > 262:
+                pdf.add_page()
+            pdf.set_fill_color(248, 250, 252) if idx % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+            pdf.set_draw_color(226, 232, 240)
+            pdf.set_text_color(30, 41, 59)
+            pdf.set_font("Helvetica", "", 7.6)
+            pdf.set_x(17)
+            row_vals = [
+                f" {c['date_str']}",
+                f" {c['patient_masked']}",
+                f" {c['symptom'][:34]}",
+                c["tier"],
+                f"{c['severity']}/10" if c["severity"] > 0 else "-",
+            ]
+            for i_c, (cw, val) in enumerate(zip(c_widths, row_vals)):
+                pdf.cell(cw, 5.6, clean_pdf_text(val), border=1, align="C" if i_c >= 3 else "L", fill=True)
+            pdf.ln()
+
+    fname = f"symptoaid_Analytics_Report_{now_pht.strftime('%Y%m%d_%H%M')}.pdf"
+    return Response(
+        content=bytes(pdf.output()),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _format_masked_audit_summary(activity: str, details_raw: str) -> tuple:
+    """Decrypts and returns (masked_summary_str, decoded_dict) with strict privacy masking."""
+    details_str = str(details_raw or "")
+    decoded = {}
+    if details_str.startswith("enc:"):
+        try:
+            decoded = decrypt_audit_details(details_str)
+        except Exception:
+            decoded = {}
+    elif details_str.startswith("{"):
+        try:
+            decoded = json.loads(details_str)
+        except Exception:
+            decoded = {}
+
+    if activity == "Medical Profile Updated" and isinstance(decoded, dict):
+        changed = decoded.get("changed_fields")
+        changed_prefix = f"Changed: {', '.join(changed[:4])} | " if isinstance(changed, list) and changed else ""
+        age_m = _mask_age(decoded.get("age"))
+        gen_m = _mask_gender(decoded.get("gender"))
+        rel_m = _mask_general_text(decoded.get("religion"))
+        loc_m = _mask_general_text(decoded.get("location"))
+        return f"{changed_prefix}{age_m} yrs old * {gen_m} | Rel: {rel_m} | Loc: {loc_m}", decoded
+
+    if activity == "Personal Profile Updated" and isinstance(decoded, dict):
+        changed = decoded.get("changed_fields")
+        changed_prefix = f"Changed: {', '.join(changed[:3])} | " if isinstance(changed, list) and changed else ""
+        return f"{changed_prefix}Name: {_mask_name(decoded.get('full_name'))} | Email: {_mask_email(decoded.get('email'))}", decoded
+
+    return _mask_audit_details_text(details_str), decoded
+
+
+@app.get("/api/admin/activity/export-pdf")
+async def export_admin_activity_pdf(
+    log_id: Optional[int] = None,
+    limit: int = 100,
+    authorization: str = Header(None),
+):
+    """Generates privacy-masked Admin Security & Activity Audit Proof PDF (single event or full log)."""
+    admin = verify_admin_token(authorization)
+    limit = max(1, min(limit, 200))
+    now_pht = datetime.now(PHT_TIMEZONE)
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        if log_id is not None:
+            cursor.execute(
+                "SELECT id, user_id, user_email, user_name, activity, details, created_at FROM user_activity_logs WHERE id = %s",
+                (log_id,),
+            )
+            rows = cursor.fetchall() or []
+            if not rows:
+                raise HTTPException(status_code=404, detail="Activity log entry not found.")
+        else:
+            cursor.execute(
+                """SELECT id, user_id, user_email, user_name, activity, details, created_at
+                   FROM user_activity_logs
+                   WHERE activity IN (
+                       'Account Registration',
+                       'Password Change / Reset',
+                       'Email Change',
+                       'Security PIN Setup',
+                       'Personal Profile Updated',
+                       'Medical Profile Updated'
+                   )
+                   ORDER BY created_at DESC, id DESC
+                   LIMIT %s""",
+                (limit,),
+            )
+            rows = cursor.fetchall() or []
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to compile activity audit PDF: {e}")
+    finally:
+        if 'cursor' in locals() and cursor: cursor.close()
+        if 'conn' in locals() and conn: conn.close()
+
+    if log_id is not None:
+        item = rows[0]
+        pht_ca = to_pht(item.get("created_at"))
+        date_str = pht_ca.strftime("%B %d, %Y - %I:%M:%S %p (PHT)") if pht_ca else "Unknown Timestamp"
+        activity = str(item.get("activity") or "Account Activity").strip()
+        summary_str, decoded = _format_masked_audit_summary(activity, item.get("details") or "")
+
+        pdf = SymptoAidAdminPDF("S E C U R I T Y   &   P R O F I L E   A U D I T   P R O O F")
+        pdf.alias_nb_pages()
+        pdf.set_auto_page_break(auto=True, margin=22)
+        pdf.set_margins(17, 14, 17)
+        pdf.add_page()
+
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.set_text_color(15, 23, 42)
+        pdf.cell(176, 7, f"Security & Activity Audit Certificate (#LOG-{item['id']})", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(
+            176,
+            5,
+            clean_pdf_text(f"Generated: {now_pht.strftime('%B %d, %Y - %I:%M %p')} (PHT)   |   Verified By: {admin.get('username', 'Super Admin')}"),
+            new_x=XPos.LMARGIN,
+            new_y=YPos.NEXT,
+        )
+        pdf.ln(4)
+
+        _pdf_section_heading(pdf, "1. EVENT VERIFICATION METADATA (TAMPER-EVIDENT RECORD)")
+        meta_rows = [
+            ("Audit Reference ID", f"#LOG-{item['id']}"),
+            ("Activity / Change Type", activity),
+            ("Exact Date & Time Recorded", date_str),
+            ("Account Holder (Masked)", _mask_name(item.get("user_name") or f"User #{item.get('user_id')}")),
+            ("Registered Email (Masked)", _mask_email(item.get("user_email"))),
+            ("Encryption & Privacy Status", "AES-256 Encrypted Audit Payload | Displayed Privacy-Masked"),
+        ]
+        if isinstance(decoded, dict) and isinstance(decoded.get("changed_fields"), list) and decoded["changed_fields"]:
+            meta_rows.append(("Modified Fields Detected", ", ".join(str(x) for x in decoded["changed_fields"])))
+        _pdf_key_value_table(pdf, meta_rows, col1_w=56.0)
+        pdf.ln(5)
+
+        _pdf_section_heading(pdf, "2. PRIVACY-MASKED RECORD DETAILS")
+        if activity == "Medical Profile Updated" and isinstance(decoded, dict):
+            vitals = decoded.get("vitals") if isinstance(decoded.get("vitals"), dict) else {}
+            detail_rows = [
+                ("Age & Biological Sex", f"{_mask_age(decoded.get('age'))} yrs old * {_mask_gender(decoded.get('gender'))}"),
+                ("Maternal Status", _mask_general_text(decoded.get("pregnancy_status") or "None")),
+                ("Religion", _mask_general_text(decoded.get("religion") or "Not specified")),
+                ("Civil Status", _mask_general_text(decoded.get("civil_status") or "Not specified")),
+                ("Location (PH)", _mask_general_text(decoded.get("location") or "Not specified")),
+                ("Height (Masked)", _mask_height(vitals.get("height"))),
+                ("Weight (Masked)", _mask_weight(vitals.get("weight"))),
+                ("BMI (Masked)", _mask_bmi(vitals.get("bmi"))),
+                ("Known Allergies", _mask_general_text(decoded.get("allergies") or "None")),
+                ("Chronic Conditions", _mask_general_text(decoded.get("chronic_condition") or "None")),
+                ("Current Medications", _mask_general_text(decoded.get("current_medications") or "None")),
+            ]
+        elif activity == "Personal Profile Updated" and isinstance(decoded, dict):
+            detail_rows = [
+                ("Updated Full Name", _mask_name(decoded.get("full_name"))),
+                ("Updated Email Address", _mask_email(decoded.get("email"))),
+                ("Phone Number", _mask_general_text(decoded.get("phone_number") or "Not specified")),
+            ]
+        else:
+            detail_rows = [
+                ("Security Action Logged", activity),
+                ("Audit Event Description", summary_str),
+                ("Security Advisory", "If the account owner did not authorize this change at the timestamp above, advise immediate password & Security PIN reset."),
+            ]
+        _pdf_key_value_table(pdf, detail_rows, col1_w=56.0)
+
+        fname = f"symptoaid_Audit_Proof_LOG{item['id']}.pdf"
+    else:
+        pdf = SymptoAidAdminPDF("S Y S T E M   S E C U R I T Y   &   A C T I V I T Y   A U D I T   L O G")
+        pdf.alias_nb_pages()
+        pdf.set_auto_page_break(auto=True, margin=22)
+        pdf.set_margins(17, 14, 17)
+        pdf.add_page()
+
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.set_text_color(15, 23, 42)
+        pdf.cell(176, 7, "System Security & Patient Activity Audit Report", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(
+            176,
+            5,
+            clean_pdf_text(f"Generated: {now_pht.strftime('%B %d, %Y - %I:%M %p')} (PHT)   |   Total Events: {len(rows)}   |   Privacy Mode: Masked"),
+            new_x=XPos.LMARGIN,
+            new_y=YPos.NEXT,
+        )
+        pdf.ln(4)
+
+        act_counts = Counter(str(r.get("activity") or "Other") for r in rows)
+        _pdf_section_heading(pdf, "1. AUDIT ACTIVITY SUMMARY COUNTS")
+        _pdf_key_value_table(
+            pdf,
+            [(k, f"{v} event(s) logged") for k, v in sorted(act_counts.items(), key=lambda x: (-x[1], x[0]))]
+            or [("Events", "No activity logs recorded yet.")],
+            col1_w=64.0,
+        )
+        pdf.ln(5)
+
+        _pdf_section_heading(pdf, "2. DETAILED AUDIT TRAIL (PRIVACY-MASKED)")
+        if not rows:
+            pdf.set_font("Helvetica", "I", 8.5)
+            pdf.set_text_color(100, 116, 139)
+            pdf.cell(176, 6, "No user security or profile modifications recorded yet.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        else:
+            a_widths = [14, 34, 24, 34, 70]
+            a_headers = ["Ref #", "Date & Time (PHT)", "User", "Activity", "Privacy-Masked Details / Changes"]
+            pdf.set_fill_color(15, 23, 42)
+            pdf.set_text_color(255, 255, 255)
+            pdf.set_font("Helvetica", "B", 7.4)
+            pdf.set_x(17)
+            for cw, htxt in zip(a_widths, a_headers):
+                pdf.cell(cw, 6.2, htxt, border=1, align="L", fill=True)
+            pdf.ln()
+
+            for idx, item in enumerate(rows):
+                pht_ca = to_pht(item.get("created_at"))
+                dt_str = pht_ca.strftime("%Y-%m-%d %I:%M%p") if pht_ca else "-"
+                user_m = _mask_name(item.get("user_name") or f"User #{item.get('user_id')}")
+                act_str = str(item.get("activity") or "Activity")
+                sum_str, _ = _format_masked_audit_summary(act_str, item.get("details") or "")
+                # Wrap summary cleanly up to 2 lines
+                sum_clean = clean_pdf_text(sum_str)[:92]
+                lines_needed = 2 if len(sum_clean) > 46 else 1
+                row_h = 9.2 if lines_needed == 2 else 6.0
+                if pdf.get_y() + row_h > 266:
+                    pdf.add_page()
+                    pdf.set_fill_color(15, 23, 42)
+                    pdf.set_text_color(255, 255, 255)
+                    pdf.set_font("Helvetica", "B", 7.4)
+                    pdf.set_x(17)
+                    for cw, htxt in zip(a_widths, a_headers):
+                        pdf.cell(cw, 6.2, htxt, border=1, align="L", fill=True)
+                    pdf.ln()
+
+                y0 = pdf.get_y()
+                bg = (248, 250, 252) if idx % 2 == 0 else (255, 255, 255)
+                pdf.set_fill_color(*bg)
+                pdf.set_draw_color(226, 232, 240)
+                pdf.set_text_color(30, 41, 59)
+                pdf.set_font("Helvetica", "", 7.2)
+                pdf.set_xy(17, y0)
+                pdf.cell(a_widths[0], row_h, f"#{item['id']}", border=1, fill=True)
+                pdf.cell(a_widths[1], row_h, clean_pdf_text(dt_str), border=1, fill=True)
+                pdf.cell(a_widths[2], row_h, clean_pdf_text(user_m[:15]), border=1, fill=True)
+                pdf.cell(a_widths[3], row_h, clean_pdf_text(act_str[:22]), border=1, fill=True)
+                pdf.multi_cell(a_widths[4], row_h / lines_needed, sum_clean, border=1, fill=True)
+                pdf.set_y(max(pdf.get_y(), y0 + row_h))
+
+        fname = f"symptoaid_Activity_Audit_Log_{now_pht.strftime('%Y%m%d_%H%M')}.pdf"
+
+    return Response(
+        content=bytes(pdf.output()),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 # --- OFFLINE SYNC ENDPOINT ---

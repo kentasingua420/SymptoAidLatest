@@ -494,7 +494,7 @@ class _MedicalProfileScreenState extends State<MedicalProfileScreen> {
           'age': finalAge,
           'height': _unitSystem == 'metric' 
               ? (_heightController.text.isEmpty ? "Not specified" : "${_heightController.text} cm")
-              : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not practical" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
+              : (_heightController.text.isEmpty && _heightInchesController.text.isEmpty ? "Not specified" : "${_heightController.text.isEmpty ? '0' : _heightController.text} ft ${_heightInchesController.text.isEmpty ? '0' : _heightInchesController.text} in"),
           'weight': _weightController.text.isEmpty ? "Not specified" : "${_weightController.text} ${_unitSystem == 'metric' ? 'kg' : 'lbs'}",
           'bmi': _bmiController.text.isEmpty ? "Not specified" : _bmiController.text,
           'allergies': _allergiesController.text.isEmpty ? "None" : _allergiesController.text,

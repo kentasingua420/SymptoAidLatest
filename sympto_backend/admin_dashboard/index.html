@@ -95,9 +95,14 @@
                         </div>
                         <p>Real-time clinical consultation metrics, triage distributions, and platform health.</p>
                     </div>
-                    <button class="btn-primary" onclick="initDashboard()">
-                        <i class="fa-solid fa-rotate-right"></i> Refresh Data
-                    </button>
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                        <button class="btn-primary" onclick="downloadAnalyticsReportPdf()" style="background-color:#0f766e;" onmouseover="this.style.backgroundColor='#0d9488'" onmouseout="this.style.backgroundColor='#0f766e'">
+                            <i class="fa-solid fa-file-pdf"></i> Download Analytics PDF
+                        </button>
+                        <button class="btn-primary" onclick="initDashboard()">
+                            <i class="fa-solid fa-rotate-right"></i> Refresh Data
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Stats Cards -->
@@ -171,7 +176,12 @@
                                 <h3><i class="fa-solid fa-chart-pie" style="color:#0284c7;margin-right:8px"></i>Triage Case Breakdown</h3>
                                 <p>Severity tier distribution across all patient checks</p>
                             </div>
-                            <span class="chart-pill"><i class="fa-solid fa-shield-heart" style="color:#10b981;"></i> Live AI</span>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span class="chart-pill"><i class="fa-solid fa-shield-heart" style="color:#10b981;"></i> Live AI</span>
+                                <button type="button" onclick="downloadAnalyticsReportPdf()" title="Download Triage & 30-Day Symptoms PDF Report" style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; font-size:11px; font-weight:600; padding:4px 10px; border-radius:9999px; cursor:pointer; display:inline-flex; align-items:center; gap:5px;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">
+                                    <i class="fa-solid fa-file-pdf"></i> PDF Report
+                                </button>
+                            </div>
                         </div>
                         <div class="chart-canvas-wrapper">
                             <canvas id="triageChart"></canvas>
@@ -183,7 +193,12 @@
                                 <h3><i class="fa-solid fa-chart-column" style="color:#0284c7;margin-right:8px"></i>Top Reported Symptoms</h3>
                                 <p>Most frequent patient health complaints</p>
                             </div>
-                            <span class="chart-pill"><i class="fa-regular fa-calendar"></i> Past 30 Days</span>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span class="chart-pill"><i class="fa-regular fa-calendar"></i> Past 30 Days</span>
+                                <button type="button" onclick="downloadAnalyticsReportPdf()" title="Download Triage & 30-Day Symptoms PDF Report" style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; font-size:11px; font-weight:600; padding:4px 10px; border-radius:9999px; cursor:pointer; display:inline-flex; align-items:center; gap:5px;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f0fdfa'">
+                                    <i class="fa-solid fa-file-pdf"></i> PDF Report
+                                </button>
+                            </div>
                         </div>
                         <div class="chart-canvas-wrapper">
                             <canvas id="symptomsChart"></canvas>
@@ -517,6 +532,9 @@
                         <p>Complete audit log of critical account modifications, security changes, and medical record updates.</p>
                     </div>
                     <div style="display: flex; gap: 10px; align-items: center;">
+                        <button class="btn-primary" onclick="downloadActivityAuditPdf()" style="background-color:#0f766e;" onmouseover="this.style.backgroundColor='#0d9488'" onmouseout="this.style.backgroundColor='#0f766e'">
+                            <i class="fa-solid fa-file-pdf"></i> Download Audit PDF
+                        </button>
                         <button class="btn-primary" onclick="fetchActivityLog()">
                             <i class="fa-solid fa-rotate-right"></i> Refresh
                         </button>
@@ -875,6 +893,9 @@
                     </div>
 
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                        <button type="button" id="btnDownloadSingleAuditPdf" onclick="downloadCurrentAuditPdf()" style="padding:9px 18px; border:none; border-radius:8px; background:#0f766e; color:#ffffff; font-weight:600; cursor:pointer; font-size:13px; display:inline-flex; align-items:center; gap:7px;" onmouseover="this.style.background='#0d9488'" onmouseout="this.style.background='#0f766e'">
+                            <i class="fa-solid fa-file-pdf"></i> Download PDF Proof
+                        </button>
                         <button type="button" onclick="closeAuditModal()" style="padding:9px 20px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#475569; font-weight:600; cursor:pointer; font-size:13px;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#fff'">
                             Close
                         </button>
@@ -1047,6 +1068,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=36"></script>
+    <script src="app.js?v=37"></script>
 </body>
 </html>

@@ -3,6 +3,73 @@
 // =============================================
 
 const getToken = () => localStorage.getItem('sympto_admin_token');
+let currentAuditLogId = null;
+
+async function _downloadAdminPdfFromEndpoint(url, fallbackFilename) {
+    try {
+        const response = await fetch(url, {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (response.status === 401) { logout(); return; }
+        if (!response.ok) {
+            let errMsg = 'Failed to generate PDF report.';
+            try {
+                const errData = await response.json();
+                errMsg = errData.detail || errMsg;
+            } catch (_) {}
+            Swal.fire('Export Error', errMsg, 'error');
+            return;
+        }
+        const blob = await response.blob();
+        const disp = response.headers.get('Content-Disposition') || '';
+        const match = disp.match(/filename="?([^"]+)"?/i);
+        const filename = match ? match[1] : fallbackFilename;
+
+        const blobUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(blobUrl);
+        }, 1000);
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: `Downloaded ${filename}`,
+                showConfirmButton: false,
+                timer: 2200
+            });
+        }
+    } catch (err) {
+        console.error('PDF export error:', err);
+        Swal.fire('Network Error', 'Could not download PDF report.', 'error');
+    }
+}
+
+function downloadAnalyticsReportPdf() {
+    _downloadAdminPdfFromEndpoint('/api/admin/analytics/export-pdf', 'symptoaid_Analytics_Report.pdf');
+}
+
+function downloadActivityAuditPdf(logId = null) {
+    const url = logId ? `/api/admin/activity/export-pdf?log_id=${encodeURIComponent(logId)}` : '/api/admin/activity/export-pdf';
+    const fallback = logId ? `symptoaid_Audit_Proof_LOG${logId}.pdf` : 'symptoaid_Activity_Audit_Log.pdf';
+    _downloadAdminPdfFromEndpoint(url, fallback);
+}
+
+function downloadCurrentAuditPdf() {
+    if (currentAuditLogId) {
+        downloadActivityAuditPdf(currentAuditLogId);
+    } else {
+        downloadActivityAuditPdf();
+    }
+}
 
 // ---- Page Navigation ----
 function showPage(page) {
@@ -109,8 +176,12 @@ function maskEmail(email) {
 function maskGeneralText(val) {
     if (!val || typeof val !== 'string') return '—';
     const trimmed = val.trim();
-    if (!trimmed || trimmed.toLowerCase() === 'none' || trimmed.toLowerCase() === 'not specified') {
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || lower === 'none' || lower === 'not specified' || lower === 'not applicable' || lower === 'n/a') {
         return trimmed || 'None';
+    }
+    if (trimmed.includes(' - ')) {
+        return trimmed.split(' - ').map(item => maskGeneralText(item.trim())).join(' - ');
     }
     if (trimmed.includes(',')) {
         return trimmed.split(',').map(item => maskGeneralText(item.trim())).join(', ');
@@ -276,10 +347,15 @@ function renderActivityLog(logs) {
                 <td style="padding:14px 20px;">
                     ${detailsHtml}
                 </td>
-                <td style="padding:14px 20px; text-align:center;">
-                    <button class="action-btn" onclick="deleteActivityLog(${item.id})" title="Delete activity log">
-                        <i class="fa-solid fa-trash-can"></i>
-                    </button>
+                <td style="padding:14px 20px; text-align:center; white-space:nowrap;">
+                    <div style="display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+                        <button class="action-btn" onclick="downloadActivityAuditPdf(${item.id})" title="Download Masked Audit PDF Proof" style="color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4;">
+                            <i class="fa-solid fa-file-pdf"></i>
+                        </button>
+                        <button class="action-btn" onclick="deleteActivityLog(${item.id})" title="Delete activity log">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
                 </td>
             </tr>
         `;
@@ -293,6 +369,7 @@ async function viewEncryptedAuditLog(logId) {
     const subtitle = document.getElementById('auditModalSubtitle');
     
     if (!modal) return;
+    currentAuditLogId = logId;
     
     modal.style.display = 'flex';
     content.innerHTML = '<div style="text-align:center; padding:30px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin fa-2x"></i><p style="margin-top:12px; font-size:13px;">Loading audit record...</p></div>';
@@ -315,15 +392,23 @@ async function viewEncryptedAuditLog(logId) {
         }
         
         const res = await response.json();
-        const data = res.data || {};
+        const data = (res.data !== undefined && res.data !== null) ? res.data : {};
         const activity = res.activity || 'Activity';
         title.innerHTML = `<i class="fa-solid fa-clipboard-list" style="color:#0284c7;"></i> Activity Record Details`;
         subtitle.innerText = `${activity} • ${escapeActivityHtml(maskName(res.user_name))} (${escapeActivityHtml(maskEmail(res.user_email))}) • ${formatActivityDate(res.created_at)}`;
         
+        const changedFieldsHtml = (data && Array.isArray(data.changed_fields) && data.changed_fields.length > 0)
+            ? `<div style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; border-radius:8px; padding:10px 12px; font-size:12.5px; display:flex; align-items:center; gap:8px;">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                    <span><strong>Modified Fields:</strong> ${escapeActivityHtml(data.changed_fields.join(', '))}</span>
+               </div>`
+            : '';
+
         if (activity === 'Medical Profile Updated') {
             const vitals = data.vitals || {};
             content.innerHTML = `
                 <div style="display:flex; flex-direction:column; gap:14px;">
+                    ${changedFieldsHtml}
                     <!-- Vitals Section (Under Medical Profile) -->
                     <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
                         <div style="font-weight:700; color:#0369a1; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
@@ -352,8 +437,24 @@ async function viewEncryptedAuditLog(logId) {
                         </div>
                         <table style="width:100%; border-collapse:collapse; font-size:13px;">
                             <tr style="border-bottom:1px solid #f1f5f9;">
-                                <td style="padding:7px 0; color:#64748b; width:150px; font-weight:600;">Age & Gender:</td>
+                                <td style="padding:7px 0; color:#64748b; width:155px; font-weight:600;">Age & Gender:</td>
                                 <td style="padding:7px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(maskAge(data.age))} yrs old • ${escapeActivityHtml(maskGender(data.gender))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Maternal Status:</td>
+                                <td style="padding:7px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.pregnancy_status))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Religion:</td>
+                                <td style="padding:7px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.religion))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Civil Status:</td>
+                                <td style="padding:7px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.civil_status))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:7px 0; color:#64748b; font-weight:600;">Location (PH):</td>
+                                <td style="padding:7px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.location))}</td>
                             </tr>
                             <tr style="border-bottom:1px solid #f1f5f9;">
                                 <td style="padding:7px 0; color:#64748b; font-weight:600;">Known Allergies:</td>
@@ -374,27 +475,63 @@ async function viewEncryptedAuditLog(logId) {
         } else if (activity === 'Personal Profile Updated') {
             content.innerHTML = `
                 <div style="display:flex; flex-direction:column; gap:14px;">
+                    ${changedFieldsHtml}
                     <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
                         <div style="font-weight:700; color:#475569; font-size:12.5px; text-transform:uppercase; margin-bottom:10px;">
                             Updated Personal Profile Fields
                         </div>
                         <table style="width:100%; border-collapse:collapse; font-size:13px;">
                             <tr style="border-bottom:1px solid #f1f5f9;">
-                                <td style="padding:8px 0; color:#64748b; width:140px; font-weight:600;">Full Name:</td>
+                                <td style="padding:8px 0; color:#64748b; width:145px; font-weight:600;">Full Name:</td>
                                 <td style="padding:8px 0; color:#0f172a; font-weight:700;">${escapeActivityHtml(maskName(data.full_name))}</td>
                             </tr>
-                            <tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
                                 <td style="padding:8px 0; color:#64748b; font-weight:600;">Email Address:</td>
                                 <td style="padding:8px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(maskEmail(data.email))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Phone Number:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.phone_number))}</td>
                             </tr>
                         </table>
                     </div>
                 </div>
             `;
         } else {
+            let descText = '';
+            if (typeof data === 'string') {
+                descText = data;
+            } else if (data && typeof data === 'object') {
+                descText = data.message || data.details || data.description || JSON.stringify(data, null, 2);
+            }
+            if (typeof descText === 'string' && descText.includes('@')) {
+                descText = descText.replace(/([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, m => maskEmail(m));
+            }
             content.innerHTML = `
-                <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
-                    <pre style="margin:0; font-family:monospace; font-size:12px; white-space:pre-wrap; word-break:break-all;">${escapeActivityHtml(JSON.stringify(data, null, 2))}</pre>
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    ${changedFieldsHtml}
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#0f766e; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-shield-check"></i> Security Event Verification (#LOG-${escapeActivityHtml(String(logId))})
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:155px; font-weight:600;">Event Type:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:700;">${escapeActivityHtml(activity)}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Timestamp Recorded:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(formatActivityDate(res.created_at))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600; vertical-align:top;">Event Summary:</td>
+                                <td style="padding:8px 0; color:#334155; line-height:1.5;">${escapeActivityHtml(descText || 'Verified security change recorded in system log.')}</td>
+                            </tr>
+                        </table>
+                    </div>
+                    <div style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.45;">
+                        <i class="fa-solid fa-file-shield"></i> Click <strong>Download PDF Proof</strong> below to export a privacy-masked certificate showing the exact timestamp and masked account details.
+                    </div>
                 </div>
             `;
         }
@@ -406,6 +543,7 @@ async function viewEncryptedAuditLog(logId) {
 function closeAuditModal() {
     const modal = document.getElementById('auditLogModal');
     if (modal) modal.style.display = 'none';
+    currentAuditLogId = null;
 }
 
 async function deleteActivityLog(logId) {
@@ -573,8 +711,9 @@ function updateAnalyticsUI(data) {
     // Symptoms Bar
     const ctxSymptoms = document.getElementById('symptomsChart').getContext('2d');
     if (symptomsChartInstance) symptomsChartInstance.destroy();
-    const labels = data.trending_symptoms.map(s => s.symptom);
-    const counts = data.trending_symptoms.map(s => s.count);
+    const trendingItems = data.trending_symptoms || [];
+    const labels = trendingItems.map(s => s.symptom);
+    const counts = trendingItems.map(s => s.count);
     symptomsChartInstance = new Chart(ctxSymptoms, {
         type: 'bar',
         data: {
@@ -609,9 +748,20 @@ function updateAnalyticsUI(data) {
                 legend: { display: false },
                 tooltip: {
                     backgroundColor: '#0f172a',
-                    padding: 10,
+                    padding: 12,
                     cornerRadius: 8,
-                    bodyFont: { size: 12, family: "'Inter', sans-serif" }
+                    bodyFont: { size: 12, family: "'Inter', sans-serif" },
+                    callbacks: {
+                        label: function(context) {
+                            const item = trendingItems[context.dataIndex];
+                            if (!item) return `Reports: ${context.parsed.x || 0}`;
+                            return [
+                                `Total Chats: ${item.count || 0} report(s)`,
+                                `Different Users: ${item.unique_users ?? 0} patient(s)`,
+                                `Tiers: ${item.red_count || 0} Red · ${item.yellow_count || 0} Yellow · ${item.green_count || 0} Green (Avg ${item.avg_severity ?? 0}/10)`
+                            ];
+                        }
+                    }
                 }
             }
         }
