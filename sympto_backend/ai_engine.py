@@ -483,7 +483,8 @@ BISAYA_WORDS = {
     'gaw', 'unya', 'ug', 'og', 'kay', 'sako', 'alsa', 'bug-at', 'gamay', 'gihapon',
     'maayo', 'maulian', 'nagpahulay', 'pahulay', 'nihubag', 'hubag', 'nisamot', 'niubos', 'nibutan',
     'sunda', 'nasunod', 'gisunod', 'nya', 'dayon', 'tudlo', 'dughan', 'tutunlan', 'kamot',
-    'nalang', 'ra', 'ngipon', 'palihug', 'bag-o', 'bisan', 'paminaw'
+    'nalang', 'ra', 'ngipon', 'palihug', 'bag-o', 'bisan', 'paminaw',
+    'samad', 'nasamad', 'nasamaran', 'napaso', 'bun-og', 'nabun-og', 'gipaak', 'pinaakan', 'garas', 'nagdugo'
 }
 
 ENGLISH_WORDS = {
@@ -629,7 +630,9 @@ def check_social_greeting_or_gratitude(
         # Bisaya
         "sakit", "labad", "hilanat", "hilantan", "giubo", "sip-on", "kalipong", "lipong",
         "kasukaon", "kalibanga", "tiil", "liog", "bukobuko", "hawak", "panuhot", "hangak",
-        "kabuhi", "gikabuhi", "kabuhion", "ginakabuhi", "pitik-pitik", "nalipasan"
+        "kabuhi", "gikabuhi", "kabuhion", "ginakabuhi", "pitik-pitik", "nalipasan",
+        "samad", "nasamad", "nasamaran", "sugat", "nasugatan", "napaso", "bun-og", "nabun-og",
+        "gipaak", "pinaakan", "nagdugo"
     ]
     for sym in symptom_triggers:
         if re.search(r'\b' + re.escape(sym) + r'\b', t):
@@ -750,8 +753,8 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
     is_menstrual = bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t))
     is_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b', t))
     is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
-    is_animal_bite = bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|rabies|kagat|hayop)\b', t))
-    is_wound = bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|pako|rusty|turok)\b', t))
+    is_animal_bite = bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|gipaak|pinaakan|gikalmot|iro|iring|rabies|kagat|hayop)\b', t))
+    is_wound = bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|samad|nasamad|nasamaran|garas|nagasgas|nagdugo|pako|rusty|turok)\b', t))
     is_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
 
     # 0a. Animal bites or scratches
@@ -1518,7 +1521,7 @@ def is_answering_clarifying_questions(
         "naninikip", "sinisikmura", "nahihilo", "hilo ako", "inuubo", "sinisipon",
         "nilalagnat", "my head", "my throat", "my chest", "my stomach", "my tooth",
         "my feet", "my foot", "my leg", "my ear", "my eye", "my back", "my neck",
-        "nasugatan", "nahiwa", "kinagat", "kinalmot", "kagat ng", "kalmot ng", "my wound"
+        "nasugatan", "nahiwa", "nasamad", "nasamaran", "napaso", "nabun-og", "gipaak", "kinagat", "kinalmot", "kagat ng", "kalmot ng", "my wound"
     ]
     if any(text_lower.startswith(p) for p in symptom_starter_prefixes):
         return False
@@ -1531,8 +1534,9 @@ def is_answering_clarifying_questions(
         "paa", "leg", "binti", "back", "likod", "neck", "leeg", "throat", "lalamunan",
         "chest", "dibdib", "ear", "tenga", "eye", "mata", "rash", "kati",
         "dizzy", "hilo", "nausea", "hurt", "hurts", "pain", "swollen",
-        "wound", "wounds", "sugat", "cut", "cuts", "bite", "bites", "scratch", "scratches",
-        "kagat", "kalmot", "rabies", "hayop"
+        "wound", "wounds", "sugat", "samad", "nasamad", "nasamaran", "cut", "cuts",
+        "napaso", "burn", "bun-og", "nabun-og", "bite", "bites", "scratch", "scratches",
+        "kagat", "kalmot", "gipaak", "pinaakan", "rabies", "hayop"
     ]
     if any(re.search(rf'\b{re.escape(kw)}\b', text_lower) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in text_lower:
         return False
@@ -1563,8 +1567,8 @@ _SYMPTOM_DOMAIN_PATTERNS = {
     "menstrual": r'\b(period|regla|mens|menstruation|dysmenorrhea|puson)\b',
     "skin_rash": r'\b(rash|rashes|itch|itching|kati|nangangati|pantal|hives|allergy|allergic)\b',
     "dizziness": r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b',
-    "wound": r'\b(wound|wounds|sugat|cut|cuts|hiwa|scrape|gasgas|bleed|bleeding)\b',
-    "animal_bite": r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|kagat|kalmot|kinagat|kinalmot|rabies)\b',
+    "wound": r'\b(wound|wounds|sugat|nasugatan|samad|nasamad|nasamaran|cut|cuts|hiwa|nahiwa|scrape|gasgas|garas|nagasgas|bleed|bleeding|nagdugo|paso|napaso|burn|bun-og|nabun-og)\b',
+    "animal_bite": r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|kagat|kalmot|kinagat|kinalmot|gipaak|pinaakan|gikalmot|rabies)\b',
     "wrist_hand_arm": r'\b(wrist|pulso|hand|kamot|finger|fingers|tudlo|daliri|arm|bukton|elbow|siko|forearm)\b',
     "foot_leg_knee": r'\b(foot|feet|paa|tiil|leg|binti|ankle|knee|tuhod|heel|calf)\b',
     "back_neck_shoulder": r'\b(back|likod|bukobuko|neck|leeg|liog|shoulder|balikat|hawak|spine)\b',
@@ -1625,6 +1629,11 @@ def classify_conversational_followup(
         prior_chunks.extend(str(h) for h in chat_history[-4:] if h)
     prior_domains = _extract_symptom_domains("\n".join(prior_chunks))
     current_domains = _extract_symptom_domains(text)
+
+    # Require actual prior clinical context (a logged consultation or a prior symptom in dialogue),
+    # NOT merely a casual greeting like "hello" -> "nasamad ko".
+    if not has_logged_history and not prior_domains:
+        return ""
 
     # 3. Never treat true life-threatening red flags as casual follow-up chat
     emergency_red_flag_pats = [
@@ -1699,9 +1708,10 @@ def classify_conversational_followup(
             return "escalate"
         return "chat"
 
-    # 7. No symptom domain mentioned at all (e.g. "wala sako nag lift kg weight", "Yes, I followed them.",
-    # "wala nako nasunod", "niinom na kog biogesic", "okay na gamay", "pwede ba ko maligo?"):
-    # Check it's not a vague brand-new symptom complaint like "I feel sick" or "masakit katawan ko"
+    # 7. No symptom domain matched directly:
+    # CRITICAL: NEVER blindly default to "chat" (which strips clarifying questions for new symptoms
+    # expressed in dialect/colloquial words not in _SYMPTOM_DOMAIN_PATTERNS, e.g. "nasamad ko", "naa koy singaw").
+    # Only treat as conversational follow-up when an EXPLICIT follow-up intent signal is present!
     vague_new_complaint = bool(
         re.search(
             r'\b(i feel sick|i am sick|feeling unwell|not feeling well|lain akong pamati|masama pakiramdam|masakit ang katawan|body ache|body aches|sakit akong lawas)\b',
@@ -1714,7 +1724,11 @@ def classify_conversational_followup(
     if has_worsening:
         return "escalate"
 
-    return "chat"
+    if has_adherence_or_action or has_progress_marker or has_care_question:
+        return "chat"
+
+    # Default to brand-new Step 1 symptom intake so clarifying questions are ALWAYS shown!
+    return ""
 
 
 def _extract_user_slider_severity(symptoms_text: str) -> Optional[int]:
@@ -2520,8 +2534,8 @@ async def call_gemini_analysis(
       - NEVER say "Sabton nako..." (awkward literal phrasing). Use "Nakasabot ko..." instead.
       - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
       - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
-      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
-      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" (use "pahinumdom" or "bantayi kini"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
+      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon"). IMPORTANT: "imna" means DRINK/SWALLOW — NEVER say "imna og tubig" for cleaning a wound! For wounds/cuts, ALWAYS say "hugasi og limpyo nga tubig ug sabon" (wash with clean water and soap).
+      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" or "pahimangnoa" (use "pahinumdom", "bantayi kini", or "ingna ko"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
       - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
@@ -3261,6 +3275,7 @@ async def call_gemini_analysis(
         rep = re.sub(r'\b[Nn]asubo ko nga nadungog nga\b', 'Nakasabot ko nga', rep)
         rep = re.sub(r'\b[Nn]asubo ko nga\b', 'Nakasabot ko nga', rep)
         rep = re.sub(r'\b[Ss]abton nako nga\b', 'Nakasabot ko nga', rep)
+        rep = re.sub(r'\bpahimangnoa ko\b', 'ingna ko', rep, flags=re.IGNORECASE)
         rep = re.sub(r'\bmagpatingog ka sa doktor\b', 'magpa-checkup ka sa doktor', rep, flags=re.IGNORECASE)
         rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
         data["reply"] = rep
@@ -3371,8 +3386,8 @@ async def stream_gemini_analysis(
       - NEVER say "nasubo ko nga nadungog" or "nasubo ko" for symptoms or illness (e.g. "Nasubo ko nga nadungog nga gihilantan ka"). "Subo" means mourning, deep sorrow, or grief like someone died! NEVER make dramatic customer service apologies. ALWAYS acknowledge naturally like a friendly clinic nurse or doctor: "Sabton nako nga gihilantan ka karon...", "Pasensya kaayo nga gihilantan ka...", or jump directly to the evaluation: "Aron matabangan ka sa hustong paagi, palihug tubaga kining mga pangutana sa ubos...".
       - NEVER say "magpatingog ka sa doktor" or "ipatingog sa doktor" (nonsense literal translation of 'sound out/call'). ALWAYS say "magpa-checkup ka sa doktor", "magpakonsulta ka sa doktor", or "moadto ka sa pinakaduol nga klinika o RHU".
       - NEVER say "dato og tubig" or "dato og bitamina" for "rich in water / rich in vitamins". "Dato" means wealthy with money! ALWAYS say "tubigon nga mga prutas" or "mga prutas nga daghan og tubig" (e.g. pakwan, melon, oranges), and "daghan og Vitamin C / bitamina".
-      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon").
-      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" (use "pahinumdom" or "bantayi kini"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
+      - NEVER say "kuhaa ang tambal" for "take medicine". ALWAYS say "imna ang tambal" (e.g. "Imna ang Biogesic 500mg pagkahuman og kaon"). IMPORTANT: "imna" means DRINK/SWALLOW — NEVER say "imna og tubig" for cleaning a wound! For wounds/cuts, ALWAYS say "hugasi og limpyo nga tubig ug sabon" (wash with clean water and soap).
+      - NEVER use ancient or awkward words like "balatian" (use "sakit", "trangkaso", or "sintomas"), "pagpaalim" (use "aron maulian ka" or "para dali ka maayo"), "pahimangno" or "pahimangnoa" (use "pahinumdom", "bantayi kini", or "ingna ko"), "kapintas" (use "grabe ang kasakit"), "pagbug-at og butang" (use "pag-alsa og bug-at"), or "kaunuran" (use "muscle o kasukasuan").
       - NEVER say "kasingkasing" when discussing chest discomfort/pain. Say "huot o sakit sa dughan".
       - NEVER say "pahulay sa kalinaw" for resting (it sounds like RIP). Say "pahulay og maayo / tarong".
       - NEVER say "bugnaw nga pislit" for cold compress. Say "bugnaw nga panapton o bimpo sa agtang".
