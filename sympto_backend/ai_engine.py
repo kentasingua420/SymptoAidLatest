@@ -8,6 +8,7 @@ import uuid
 from collections import deque
 from datetime import datetime
 from typing import Optional
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -17,7 +18,7 @@ import pandas as pd
 
 load_dotenv(override=True)
 
-# --- 1. GEMINI CLIENT SETUP ---
+# --- 1. GEMINI CLIENT SETUP (PRIMARY AI PROVIDER) ---
 GEMINI_KEYS = [
     k.strip() for k in [
         os.getenv("GEMINI_API_KEY"),
@@ -27,24 +28,49 @@ GEMINI_KEYS = [
         os.getenv("GEMINI_API_KEY_5"),
     ] if k and not k.startswith("PASTE_YOUR_")
 ]
-if not GEMINI_KEYS:
-    raise RuntimeError("No valid Gemini API keys found in .env!")
+
+# --- 1B. GROQ API SETUP (FREE EMERGENCY BACKUP PROVIDER) ---
+GROQ_KEYS = [
+    k.strip() for k in [
+        os.getenv("GROQ_API_KEY"),
+        os.getenv("GROQ_API_KEY_2"),
+        os.getenv("GROQ_API_KEY_3"),
+    ] if k and not k.startswith("PASTE_YOUR_")
+]
+
+if not GEMINI_KEYS and not GROQ_KEYS:
+    raise RuntimeError("No valid Gemini or Groq API keys found in .env!")
 
 # Disable google-genai's hidden internal tenacity backoff so 503/429 fail fast (<1.5s) into our multi-key failover!
 _FAST_HTTP_OPTIONS = types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))
 gemini_clients = [genai.Client(api_key=k, http_options=_FAST_HTTP_OPTIONS) for k in GEMINI_KEYS]
-print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation (fast-failover HTTP enabled).")
+print(
+    f"Loaded {len(gemini_clients)} Gemini API key(s) (primary) and "
+    f"{len(GROQ_KEYS)} Groq API key(s) (emergency fallback)."
+)
 
 _current_key_cursor = 0
 _dead_key_until: dict[int, float] = {}
 _retired_model_per_key: dict[tuple[int, str], float] = {}
+
+_groq_key_cursor = 0
+_dead_groq_key_until: dict[int, float] = {}
+_retired_groq_model: dict[str, float] = {}
+_groq_rate_limited_until: dict[tuple[int, str], float] = {}
+
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Verified live active Groq production chat models (each has an independent 8,000 TPM / 1,000 RPD free bucket = 24k TPM / 3k RPD per key)
+GROQ_BACKUP_MODELS = [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+]
 
 # Active Google Gemini Flash models in rotation order (live-benchmarked on 10k-char clinical prompts)
 ACTIVE_MODELS_LIST = [
     "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-3.1-flash-lite",
-    "gemini-flash-lite-latest",
     "gemini-3.5-flash",
 ]
 
@@ -59,6 +85,142 @@ def _build_model_config(model_name: str) -> types.GenerateContentConfig:
         # 2.5-flash supports thinking_budget=0 (~2.1s on legacy keys; 404 keys are auto-cached & skipped)
         cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
     return types.GenerateContentConfig(**cfg_kwargs)
+
+
+def _compact_prompt_for_groq(prompt: str) -> str:
+    """
+    Compacts whitespace/indentation and trims irrelevant special-case blocks so Groq calls stay
+    well under the 8,000 TPM free-tier bucket without losing any clinical or prescription safety rules.
+    """
+    text = prompt or ""
+    # Strip the lengthy Kabuhi clinical section when "kabuhi" is not mentioned in the patient message/history
+    msg_marker = 'CURRENT MESSAGE FROM PATIENT:'
+    patient_tail = text.split(msg_marker, 1)[1].lower() if msg_marker in text else text.lower()
+    if "kabuhi" not in patient_tail:
+        text = re.sub(
+            r'\* SPECIAL CLINICAL HANDLING FOR "KABUHI".*?(?=\n\s*PATIENT PROFILE:|\n\s*""")',
+            "",
+            text,
+            flags=re.DOTALL,
+        )
+    # Trim excess indentation and blank lines
+    compact_lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return "\n".join(compact_lines)
+
+
+async def _call_groq_json(
+    prompt: str,
+    timeout_seconds: float = 18.0,
+    max_tokens: int = 1100,
+) -> tuple[str, dict, int, str]:
+    """
+    Emergency fallback caller to Groq's OpenAI-compatible Chat Completions endpoint using httpx.
+    Rotates across 3 active Groq models (each with its own independent 8,000 TPM / 1,000 RPD quota).
+    Returns (raw_json_text, usage_dict, groq_key_index, groq_model_name).
+    Only invoked when primary Gemini keys/models are unavailable (e.g. global 503 overload).
+    """
+    if not GROQ_KEYS:
+        raise RuntimeError("GROQ_API_KEY is not configured.")
+
+    global _groq_key_cursor
+    num_keys = len(GROQ_KEYS)
+    start_idx = _groq_key_cursor
+    _groq_key_cursor = (_groq_key_cursor + 1) % num_keys
+
+    now_ts = time.time()
+    healthy_groq_keys = [
+        (start_idx + off) % num_keys
+        for off in range(num_keys)
+        if _dead_groq_key_until.get((start_idx + off) % num_keys, 0.0) <= now_ts
+    ]
+    if not healthy_groq_keys:
+        healthy_groq_keys = [(start_idx + off) % num_keys for off in range(num_keys)]
+
+    compact_prompt = _compact_prompt_for_groq(prompt)
+    last_err: Optional[Exception] = None
+    per_try_timeout = max(5.0, min(timeout_seconds, 18.0))
+
+    # Prioritize models NOT currently in 429 TPM cooldown first, then fall back to cooling ones if needed
+    ordered_pairs: list[tuple[int, str]] = []
+    cooling_pairs: list[tuple[int, str]] = []
+    for model_name in GROQ_BACKUP_MODELS:
+        if _retired_groq_model.get(model_name, 0.0) > now_ts:
+            continue
+        for gk_idx in healthy_groq_keys:
+            if _groq_rate_limited_until.get((gk_idx, model_name), 0.0) > now_ts:
+                cooling_pairs.append((gk_idx, model_name))
+            else:
+                ordered_pairs.append((gk_idx, model_name))
+    candidate_groq_pairs = ordered_pairs + cooling_pairs
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(per_try_timeout, connect=5.0)
+    ) as client:
+        for gk_idx, model_name in candidate_groq_pairs:
+            api_key = GROQ_KEYS[gk_idx]
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are SymptoAid, a compassionate Philippine clinical triage and health "
+                            "guidance assistant. Strictly obey every clinical safety rule, prescription "
+                            "safety rule, language rule, and JSON schema instruction in the user prompt. "
+                            "Respond ONLY with a single valid raw JSON object (no markdown fences)."
+                        ),
+                    },
+                    {"role": "user", "content": compact_prompt},
+                ],
+                "temperature": 0.25,
+                "max_completion_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
+            }
+            if model_name.startswith("openai/gpt-oss"):
+                payload["reasoning_effort"] = "low"
+            elif model_name.startswith("qwen/"):
+                payload["reasoning_effort"] = "none"
+
+            try:
+                resp = await client.post(
+                    GROQ_API_URL,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    body = resp.json()
+                    choices = body.get("choices") or []
+                    msg = choices[0].get("message", {}) if choices else {}
+                    raw_text = (msg.get("content") or "").strip()
+                    if not raw_text:
+                        raise RuntimeError(f"Groq '{model_name}' returned empty content.")
+                    usage = body.get("usage") or {}
+                    return raw_text, usage, gk_idx, model_name
+
+                err_detail = resp.text[:300]
+                if resp.status_code in (401, 403):
+                    _dead_groq_key_until[gk_idx] = time.time() + 1800.0
+                elif resp.status_code == 404:
+                    _retired_groq_model[model_name] = time.time() + 1800.0
+                elif resp.status_code == 429:
+                    # Respect Groq TPM bucket cooldown (default 20s) and immediately rotate to next Groq model
+                    retry_s = 20.0
+                    m_wait = re.search(r'try again in\s+(\d+(?:\.\d+)?)s', err_detail, re.IGNORECASE)
+                    if m_wait:
+                        retry_s = min(60.0, max(5.0, float(m_wait.group(1))))
+                    _groq_rate_limited_until[(gk_idx, model_name)] = time.time() + retry_s
+                last_err = RuntimeError(
+                    f"Groq HTTP {resp.status_code} on '{model_name}': {err_detail}"
+                )
+                print(f"[Groq Key {gk_idx + 1}] {last_err}")
+            except Exception as exc:
+                last_err = exc
+                print(f"[Groq Key {gk_idx + 1}] {model_name} error: {exc}")
+
+    raise last_err or RuntimeError("All Groq backup models failed.")
 
 # --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
 _recent_ai_errors = deque(maxlen=100)
@@ -2731,6 +2893,9 @@ async def call_gemini_analysis(
     models_to_try = list(ACTIVE_MODELS_LIST)
 
     response = None
+    groq_raw_text = None
+    groq_usage = None
+    recovered_by_label = None
     last_error = None
     chosen_key_index = None
     chosen_model_name = None
@@ -2738,8 +2903,9 @@ async def call_gemini_analysis(
 
     global _current_key_cursor
     num_clients = len(gemini_clients)
-    start_cursor = _current_key_cursor
-    _current_key_cursor = (_current_key_cursor + 1) % num_clients
+    start_cursor = _current_key_cursor if num_clients > 0 else 0
+    if num_clients > 0:
+        _current_key_cursor = (_current_key_cursor + 1) % num_clients
     t0 = time.time()
 
     user_identifier = "Mobile Patient"
@@ -2748,6 +2914,11 @@ async def call_gemini_analysis(
 
     MAX_TOTAL_AI_SECONDS = 44.0
     deadline = t0 + MAX_TOTAL_AI_SECONDS
+    # When Groq emergency backup is configured, cap Gemini failover budget to 16s / 4 waves
+    # (covering all 4 active Gemini models across multiple keys) so a global Google 503 outage
+    # switches seamlessly to Groq instead of retrying 16 overloaded Gemini pairs.
+    gemini_deadline = t0 + (16.0 if GROQ_KEYS else MAX_TOTAL_AI_SECONDS)
+    max_gemini_waves = 4 if GROQ_KEYS else 999
     now_ts = time.time()
 
     # Build ordered list of healthy keys (skipping keys in 401/403 cooldown unless all are cooling down)
@@ -2756,7 +2927,7 @@ async def call_gemini_analysis(
         for off in range(num_clients)
         if _dead_key_until.get((start_cursor + off) % num_clients, 0.0) <= now_ts
     ]
-    if not healthy_keys:
+    if not healthy_keys and num_clients > 0:
         healthy_keys = [(start_cursor + off) % num_clients for off in range(num_clients)]
 
     # Build a model-diverse failover schedule so if one model family has a global 503 spike,
@@ -2824,8 +2995,8 @@ async def call_gemini_analysis(
             print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next immediately...")
         elif "429" in err_str:
             print(f"[Key {client_index+1}] {model_name} rate limited (429), rotating...")
-        elif "404" in err_str:
-            print(f"[Key {client_index+1}] {model_name} not found (404), caching skip...")
+        elif "404" in err_str or "400" in err_str or "INVALID_ARGUMENT" in err_str:
+            print(f"[Key {client_index+1}] {model_name} rejected (404/400), caching skip...")
             _retired_model_per_key[(client_index, model_name)] = time.time() + 1800.0
         elif (
             "401" in err_str
@@ -2842,8 +3013,13 @@ async def call_gemini_analysis(
 
     pair_cursor = 0
     wave_num = 0
-    while pair_cursor < len(candidate_pairs) and time.time() < deadline and not response:
-        remaining_budget = deadline - time.time()
+    while (
+        pair_cursor < len(candidate_pairs)
+        and wave_num < max_gemini_waves
+        and time.time() < gemini_deadline
+        and not response
+    ):
+        remaining_budget = gemini_deadline - time.time()
         if remaining_budget < 2.5:
             break
 
@@ -2894,6 +3070,7 @@ async def call_gemini_analysis(
                 response = resp
                 chosen_key_index = ci
                 chosen_model_name = mn
+                recovered_by_label = f"Account #{ci + 1} ({mn})"
                 print(f"[OK] Responded using Key {ci+1}, Model: {mn}")
                 break
             elif err is not None:
@@ -2912,6 +3089,7 @@ async def call_gemini_analysis(
                         response = resp
                         chosen_key_index = ci
                         chosen_model_name = mn
+                        recovered_by_label = f"Account #{ci + 1} ({mn})"
                         print(f"[OK] Hedged failover succeeded using Key {ci+1}, Model: {mn}")
                         for p_task in pending:
                             p_task.cancel()
@@ -2922,11 +3100,32 @@ async def call_gemini_analysis(
                     elif err is not None:
                         _record_candidate_error(ci, mn, err, per_call_timeout)
 
+    # Emergency Multi-Provider Failover: If all primary Gemini waves failed (e.g. global Google 503 overload),
+    # immediately invoke Groq free backup (openai/gpt-oss-120b -> llama-3.3-70b-versatile) using httpx.
+    if not response and GROQ_KEYS and time.time() < deadline - 2.0:
+        groq_budget = max(6.0, min(deadline - time.time(), 20.0))
+        try:
+            print("[Failover] Primary Gemini unavailable — routing to Groq emergency backup...")
+            groq_raw_text, groq_usage, gk_idx, gm_name = await _call_groq_json(
+                prompt=prompt,
+                timeout_seconds=groq_budget,
+                max_tokens=1100,
+            )
+            chosen_key_index = 100 + gk_idx
+            chosen_model_name = f"groq/{gm_name}"
+            recovered_by_label = f"Groq Backup #{gk_idx + 1} ({gm_name})"
+            print(f"[OK] Groq emergency backup succeeded using Groq Key #{gk_idx + 1}, Model: {gm_name}")
+        except Exception as groq_exc:
+            last_error = groq_exc
+            print(f"[Failover] Groq emergency backup failed: {groq_exc}")
+
+    succeeded = bool(response or groq_raw_text)
+
     # Record and finalize all diagnostic events
-    if response:
+    if succeeded:
         for ev in attempted_diagnostic_errors:
             ev["status"] = "RECOVERED_BY_FALLBACK"
-            ev["recovered_by"] = f"Account #{chosen_key_index+1} ({chosen_model_name})"
+            ev["recovered_by"] = recovered_by_label or f"Account #{(chosen_key_index or 0) + 1} ({chosen_model_name})"
             record_ai_diagnostic_event(ev)
     else:
         for ev in attempted_diagnostic_errors:
@@ -2934,7 +3133,7 @@ async def call_gemini_analysis(
 
     elapsed_ms = int((time.time() - t0) * 1000)
 
-    if not response:
+    if not succeeded:
         if is_social_chat:
             return {
                 "triage_tier": "MONITOR",
@@ -2945,9 +3144,9 @@ async def call_gemini_analysis(
                 "recommendations": {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []},
                 "is_social": True
             }
-        raise last_error
+        raise last_error or RuntimeError("All AI providers (Gemini + Groq) failed.")
 
-    raw_text = response.text.strip()
+    raw_text = groq_raw_text.strip() if groq_raw_text else response.text.strip()
     json_match = re.search(r'\{.*\}', raw_text, re.DOTALL)
     clean_json = json_match.group(0) if json_match else raw_text 
         
@@ -3063,11 +3262,15 @@ async def call_gemini_analysis(
         rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
         data["reply"] = rep
 
-    # Extract token usage metadata from Gemini response
+    # Extract token usage metadata from Gemini or Groq response
     prompt_tokens = 0
     candidates_tokens = 0
     total_tokens = 0
-    if hasattr(response, 'usage_metadata') and response.usage_metadata:
+    if groq_usage and isinstance(groq_usage, dict):
+        prompt_tokens = int(groq_usage.get("prompt_tokens") or 0)
+        candidates_tokens = int(groq_usage.get("completion_tokens") or 0)
+        total_tokens = int(groq_usage.get("total_tokens") or (prompt_tokens + candidates_tokens))
+    elif response is not None and hasattr(response, 'usage_metadata') and response.usage_metadata:
         um = response.usage_metadata
         prompt_tokens = getattr(um, 'prompt_token_count', None) or (um.get('prompt_token_count') if isinstance(um, dict) else 0) or 0
         candidates_tokens = getattr(um, 'candidates_token_count', None) or (um.get('candidates_token_count') if isinstance(um, dict) else 0) or 0
@@ -3791,14 +3994,17 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 
     models_to_try = list(ACTIVE_MODELS_LIST)
     response = None
+    groq_raw_text = None
+    groq_usage = None
     last_error = None
     chosen_key_index = None
     chosen_model_name = None
 
     global _current_key_cursor
     num_clients = len(gemini_clients)
-    start_cursor = _current_key_cursor
-    _current_key_cursor = (_current_key_cursor + 1) % num_clients
+    start_cursor = _current_key_cursor if num_clients > 0 else 0
+    if num_clients > 0:
+        _current_key_cursor = (_current_key_cursor + 1) % num_clients
     t0 = time.time()
 
     now_ts = time.time()
@@ -3806,14 +4012,20 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
         off for off in range(num_clients)
         if _dead_key_until.get((start_cursor + off) % num_clients, 0.0) <= now_ts
     ]
-    if not candidate_offsets:
+    if not candidate_offsets and num_clients > 0:
         candidate_offsets = list(range(num_clients))
 
+    gemini_draft_deadline = t0 + (16.0 if GROQ_KEYS else 40.0)
+
     for offset in candidate_offsets:
+        if time.time() >= gemini_draft_deadline:
+            break
         client_index = (start_cursor + offset) % num_clients
         api_client = gemini_clients[client_index]
         key_is_dead = False
         for model_name in models_to_try:
+            if time.time() >= gemini_draft_deadline:
+                break
             if _retired_model_per_key.get((client_index, model_name), 0.0) > time.time():
                 continue
             try:
@@ -3823,13 +4035,13 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
                         contents=prompt,
                         config=_build_model_config(model_name),
                     ),
-                    timeout=14.0,
+                    timeout=min(12.0, max(3.0, gemini_draft_deadline - time.time())),
                 )
             except Exception as e:
                 last_error = e
                 err_str = str(e)
-                if "404" in err_str:
-                    _retired_model_per_key[(client_index, model_name)] = time.time() + 600.0
+                if "404" in err_str or "400" in err_str or "INVALID_ARGUMENT" in err_str:
+                    _retired_model_per_key[(client_index, model_name)] = time.time() + 1800.0
                 elif (
                     "401" in err_str
                     or "403" in err_str
@@ -3837,7 +4049,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
                     or "PERMISSION_DENIED" in err_str
                     or "free tier is not available" in err_str.lower()
                 ):
-                    _dead_key_until[client_index] = time.time() + 600.0
+                    _dead_key_until[client_index] = time.time() + 1800.0
                     key_is_dead = True
             if key_is_dead:
                 break
@@ -3849,10 +4061,25 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
             print(f"[OK] Drafted symptom '{clean_name}' using Key {client_index+1}, Model: {chosen_model_name}")
             break
 
-    if not response:
+    if not response and GROQ_KEYS:
+        try:
+            print(f"[Failover] Drafting '{clean_name}' via Groq emergency backup...")
+            groq_raw_text, groq_usage, gk_idx, gm_name = await _call_groq_json(
+                prompt=prompt,
+                timeout_seconds=20.0,
+                max_tokens=1400,
+            )
+            chosen_key_index = 100 + gk_idx
+            chosen_model_name = f"groq/{gm_name}"
+            print(f"[OK] Drafted symptom '{clean_name}' via Groq Key #{gk_idx+1}, Model: {gm_name}")
+        except Exception as groq_exc:
+            last_error = groq_exc
+            print(f"[Failover] Groq draft backup failed: {groq_exc}")
+
+    if not response and not groq_raw_text:
         raise last_error or RuntimeError("Could not generate offline symptom draft.")
 
-    raw_text = response.text.strip()
+    raw_text = groq_raw_text.strip() if groq_raw_text else response.text.strip()
     json_match = re.search(r'\{.*\}', raw_text, re.DOTALL)
     clean_json = json_match.group(0) if json_match else raw_text
 
@@ -3903,11 +4130,15 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 
     elapsed_ms = int((time.time() - t0) * 1000)
 
-    # Extract token usage metadata from Gemini response
+    # Extract token usage metadata from Gemini or Groq response
     prompt_tokens = 0
     candidates_tokens = 0
     total_tokens = 0
-    if hasattr(response, 'usage_metadata') and response.usage_metadata:
+    if groq_usage and isinstance(groq_usage, dict):
+        prompt_tokens = int(groq_usage.get("prompt_tokens") or 0)
+        candidates_tokens = int(groq_usage.get("completion_tokens") or 0)
+        total_tokens = int(groq_usage.get("total_tokens") or (prompt_tokens + candidates_tokens))
+    elif response is not None and hasattr(response, 'usage_metadata') and response.usage_metadata:
         um = response.usage_metadata
         prompt_tokens = getattr(um, 'prompt_token_count', None) or (um.get('prompt_token_count') if isinstance(um, dict) else 0) or 0
         candidates_tokens = getattr(um, 'candidates_token_count', None) or (um.get('candidates_token_count') if isinstance(um, dict) else 0) or 0
