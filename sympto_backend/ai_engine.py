@@ -30,13 +30,16 @@ GEMINI_KEYS = [
 ]
 
 # --- 1B. GROQ API SETUP (FREE EMERGENCY BACKUP PROVIDER) ---
-GROQ_KEYS = [
+GROQ_KEYS = list(dict.fromkeys(
     k.strip() for k in [
         os.getenv("GROQ_API_KEY"),
+        os.getenv("GROQ_API_KEY_1"),
         os.getenv("GROQ_API_KEY_2"),
         os.getenv("GROQ_API_KEY_3"),
-    ] if k and not k.startswith("PASTE_YOUR_")
-]
+        os.getenv("GROQ_API_KEY_4"),
+        os.getenv("GROQ_API_KEY_5"),
+    ] if k and k.strip() and not k.strip().startswith("PASTE_YOUR_")
+))
 
 if not GEMINI_KEYS and not GROQ_KEYS:
     raise RuntimeError("No valid Gemini or Groq API keys found in .env!")
