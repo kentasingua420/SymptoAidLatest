@@ -2065,19 +2065,21 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
             except Exception:
                 pass
 
-    has_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|kalipong|lightheaded|nausea|unsteady)\b', t))
+    has_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong|nalipong|lightheaded|nausea|unsteady)\b', t))
     has_headache = bool(re.search(r'\b(headache|migraine|ulo|labad)\b', t)) or bool(re.search(r'\bhead\s+pain\b|\bhead\s+hurts\b', t))
-    has_fever = bool(re.search(r'\b(fever|chills|hilanat|lagnat|feverish)\b', t))
-    has_cough = bool(re.search(r'\b(cough|coughing|ubo|plema|phlegm)\b', t))
-    has_colds = bool(re.search(r'\b(cold|colds|runny|sipon|sneezing|congestion)\b', t))
-    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|diarrhea|kalibanga|tummy|bloated|vomit|suka)\b', t))
-    has_body_pain = bool(re.search(r'\b(foot|feet|paa|leg|binti|heel|ankle|knee|tuhod|back|likod|neck|leeg|shoulder|balikat|muscle|joint|sprain|kalamnan)\b', t))
-    has_throat = bool(re.search(r'\b(throat|lalamunan|tonsil|swallow|lunok|sore throat)\b', t))
-    has_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|toothache|gums|bagang)\b', t))
+    has_fever = bool(re.search(r'\b(fever|chills|hilanat|gihilantan|hilantan|lagnat|nilalagnat|feverish)\b', t))
+    has_cough = bool(re.search(r'\b(cough|coughing|ubo|inuubo|giubo|plema|phlegm)\b', t))
+    has_colds = bool(re.search(r'\b(cold|colds|runny|sipon|sinisipon|sip-on|gisip-on|sneezing|congestion)\b', t))
+    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|sikmura|sinisikmura|diarrhea|kalibanga|nagtatae|tatae|tummy|bloated|vomit|suka|nagsusuka|kasukaon)\b', t))
+    has_body_pain = bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|back|likod|bukobuko|hawak|neck|leeg|liog|shoulder|balikat|wrist|pulso|muscle|joint|sprain|kalamnan)\b', t))
+    has_throat = bool(re.search(r'\b(throat|lalamunan|tutunlan|tonsil|swallow|lunok|sore throat)\b', t))
+    has_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|gums|bagang)\b', t))
     has_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|uti|hapdi umihi)\b', t))
     has_menstrual = bool(re.search(r'\b(period|regla|mens|dysmenorrhea|cramp|cramps|puson)\b', t))
     has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
     has_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
+    has_insomnia = bool(re.search(r'\b(insomnia|sleepless|can\'t sleep|cant sleep|cannot sleep|trouble sleeping|hard to sleep|difficulty sleeping|katulog|matulog|pagtulog|tulog|puyat|hindi makatulog|di makatulog|diko katulog|dili katulog|lisod matulog)\b', t))
+    has_general_pain = bool(re.search(r'\b(pain|ache|aching|hurt|hurts|hurting|sore|cramp|cramps|sakit|masakit|sumasakit|kumikirot|kirot|ngalay|pamaol)\b', t))
 
     if "RED" in tier:
         # Strict Clinical Rule: For RED (Emergency) triage, NEVER recommend any Over-the-Counter (OTC) medications.
@@ -2118,10 +2120,19 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                     "Oral Rehydration Salts (Pedialyte 45 / Hydrite) given in small, frequent sips to prevent dehydration.",
                     "Continue breastmilk or regular milk feeding; consult pediatrician promptly if vomiting persists."
                 ]
-            else:
+            elif has_insomnia:
+                recs["otc_medications"] = [
+                    "No OTC painkiller or sleep pill is needed for children — focus on a calm, screen-free bedtime routine.",
+                    "Consult a pediatrician if sleep difficulty persists or affects daytime alertness."
+                ]
+            elif has_general_pain:
                 recs["otc_medications"] = [
                     "Paracetamol Oral Suspension (Calpol / Tempra) dosed strictly at 10-15 mg/kg per dose if discomfort occurs.",
                     "Consult pediatrician before starting any new pediatric medication."
+                ]
+            else:
+                recs["otc_medications"] = [
+                    "No specific over-the-counter medication is required for this concern. Focus on comfort, hydration, and monitoring, and consult a pediatrician before giving any medicine."
                 ]
         elif has_dizzy:
             recs["otc_medications"] = [
@@ -2189,10 +2200,19 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Cetirizine (Alnix / Virlix) 10mg once daily for allergic itch, bumps, and hives",
                 "Calamine lotion applied topically over clean skin to soothe localized itching"
             ]
+        elif has_insomnia:
+            recs["otc_medications"] = [
+                "No OTC pain reliever (such as Paracetamol/Biogesic) is needed for trouble sleeping — prioritize sleep hygiene and relaxation first.",
+                "Melatonin (e.g., Sleepwell 3mg) — Optional short-term sleep-cycle supplement 30–60 minutes before bedtime (consult a doctor or pharmacist first if pregnant, breastfeeding, or taking other medications)."
+            ]
+        elif has_general_pain:
+            recs["otc_medications"] = [
+                "Paracetamol (Biogesic) 500mg as needed for mild to moderate pain or discomfort (max 4,000mg/day)",
+                "Consult a licensed physician or pharmacist for tailored medication guidance."
+            ]
         else:
             recs["otc_medications"] = [
-                "Paracetamol (Biogesic) 500mg as needed for general discomfort or pain (max 4,000mg/day)",
-                "Consult a licensed physician or pharmacist for tailored medication guidance."
+                "No specific over-the-counter medication is required for this concern. Follow the diet and lifestyle care steps below, and consult a licensed physician or pharmacist if symptoms persist."
             ]
 
     if not recs.get("foods_to_eat"):
@@ -2236,6 +2256,12 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "BRAT diet: Bananas, Rice porridge (lugaw), Applesauce, Toast",
                 "Clear broth, warm water, and electrolyte replacement solutions",
                 "Plain crackers and boiled potatoes"
+            ]
+        elif has_insomnia:
+            recs["foods_to_eat"] = [
+                "Warm milk or caffeine-free chamomile tea 30–60 minutes before bedtime",
+                "Light sleep-friendly snacks (ripe banana, oats, or a small handful of almonds)",
+                "Plenty of water earlier in the day (sip lightly at night to avoid waking up to urinate)"
             ]
         else:
             recs["foods_to_eat"] = [
@@ -2283,6 +2309,12 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Spicy, oily, or deep-fried foods",
                 "Carbonated sodas, citrus drinks, and sour vinegar dishes",
                 "Dairy products like whole milk, cheese, and heavy cream"
+            ]
+        elif has_insomnia:
+            recs["foods_to_avoid"] = [
+                "Coffee, energy drinks, black/green tea, and caffeinated sodas after 2:00 PM",
+                "Heavy, greasy, spicy, or high-sugar meals within 2–3 hours of bedtime",
+                "Alcohol and nicotine (disrupt deep restorative sleep)"
             ]
         else:
             recs["foods_to_avoid"] = [
@@ -2342,6 +2374,13 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Never drink coffee or caffeine without eating breakfast or a snack first",
                 "Rest in a comfortable, relaxed sitting position and take slow, deep breaths to calm abdominal fluttering and palpitations",
                 "Consult a physician at a clinic or RHU if fluttering is accompanied by severe chest pressure, black tarry stools, or persistent vomiting"
+            ]
+        elif has_insomnia:
+            recs["lifestyle_changes"] = [
+                "Put away phones, TVs, and bright screens at least 30–60 minutes before bed",
+                "Keep your room cool, dark, and quiet, and stick to a regular sleep/wake schedule",
+                "Practice slow deep breathing (inhale 4s, hold 4s, exhale 6s) or gentle stretching to unwind",
+                "Consult a doctor if trouble sleeping lasts more than 2 weeks or severely affects daytime function"
             ]
         else:
             recs["lifestyle_changes"] = [
@@ -2737,7 +2776,7 @@ async def call_gemini_analysis(
          a) Direct clinical impression/explanation and reassurance in "reply".
          b) Assign the definitive triage tier ("GREEN", "YELLOW", or "RED") strictly following the clinical rules above.
          c) In "recommendations", you MUST populate ALL fields with concrete, practical guidance:
-            * "otc_medications": For GREEN or YELLOW tier, list specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." CRITICAL RED TIER RULE: If "triage_tier" is "RED" (Emergency), DO NOT recommend any Over-the-Counter (OTC) medications or pills; instead, output ONLY an urgent referral instructing the patient to go immediately to a Hospital Emergency Room (ER) or consult a licensed doctor/medical specialist.
+            * "otc_medications": For GREEN or YELLOW tier, list specific Philippine pharmacy brands with clear purpose-oriented labels and dosage context (format: "[Brand / Generic] — For [Specific Indication] (Dosage info, e.g. with meals)"). If suggesting multiple pain relievers or fever reducers (e.g. Biogesic, Dolfenal, Alaxan FR), always add a warning entry: "⚠️ Note: Choose only ONE pain reliever above; do not combine together." NON-PAIN / SLEEP / STRESS RULE: If the concern does NOT involve pain, fever, or a symptom needing an OTC drug (e.g., insomnia / trouble sleeping, stress, hiccups, mild fatigue), NEVER recommend painkillers like Paracetamol/Biogesic or NSAIDs — instead state clearly that no OTC painkiller is needed (or suggest optional Melatonin 3mg for adult sleep difficulty after consulting a doctor/pharmacist). CRITICAL RED TIER RULE: If "triage_tier" is "RED" (Emergency), DO NOT recommend any Over-the-Counter (OTC) medications or pills; instead, output ONLY an urgent referral instructing the patient to go immediately to a Hospital Emergency Room (ER) or consult a licensed doctor/medical specialist.
             * "foods_to_eat": Soothing, nutritious, hydrating foods/drinks that help recovery.
             * "foods_to_avoid": Foods, beverages, or triggers that aggravate the symptom.
             * "lifestyle_changes": Practical home care, rest, cold/warm compress, hydration, and danger warning signs.
