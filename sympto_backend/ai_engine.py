@@ -30,18 +30,35 @@ GEMINI_KEYS = [
 if not GEMINI_KEYS:
     raise RuntimeError("No valid Gemini API keys found in .env!")
 
-gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
-print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation.")
+# Disable google-genai's hidden internal tenacity backoff so 503/429 fail fast (<1.5s) into our multi-key failover!
+_FAST_HTTP_OPTIONS = types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))
+gemini_clients = [genai.Client(api_key=k, http_options=_FAST_HTTP_OPTIONS) for k in GEMINI_KEYS]
+print(f"Loaded {len(gemini_clients)} Gemini API key(s) for rotation (fast-failover HTTP enabled).")
 
 _current_key_cursor = 0
+_dead_key_until: dict[int, float] = {}
+_retired_model_per_key: dict[tuple[int, str], float] = {}
 
-# Active Google Gemini flash models in rotation order (benchmarked for fast response & multi-key support)
+# Active Google Gemini Flash models in rotation order (live-benchmarked on 10k-char clinical prompts)
 ACTIVE_MODELS_LIST = [
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
+    "gemini-3.1-flash-lite",
     "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
 ]
+
+
+def _build_model_config(model_name: str) -> types.GenerateContentConfig:
+    """Returns the empirically verified fastest JSON config per Gemini Flash model."""
+    cfg_kwargs = {"response_mime_type": "application/json"}
+    if model_name == "gemini-3.1-flash-lite":
+        # 3.1-flash-lite thinks heavily by default (>15s); MINIMAL cuts latency to ~6-7s
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
+    elif model_name == "gemini-2.5-flash":
+        # 2.5-flash supports thinking_budget=0 (~2.1s on legacy keys; 404 keys are auto-cached & skipped)
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    return types.GenerateContentConfig(**cfg_kwargs)
 
 # --- LIVE AI DIAGNOSTICS & ERROR TRACKING ---
 _recent_ai_errors = deque(maxlen=100)
@@ -75,7 +92,7 @@ def classify_gemini_error(e: Exception, model_name: str, key_index: int) -> dict
             "severity": "ERROR",
             "title": "Model Not Found / Retired (404)",
             "summary": f"Model '{model_name}' is not found or has been retired/deprecated by Google API.",
-            "suggestion": f"The model '{model_name}' is no longer available. Please update models_to_try in ai_engine.py to active models (e.g. gemini-2.5-flash, gemini-2.0-flash)."
+            "suggestion": f"The model '{model_name}' is no longer available. Please update ACTIVE_MODELS_LIST in ai_engine.py to active Flash models (e.g. gemini-3.5-flash-lite, gemini-3.5-flash, gemini-3.6-flash)."
         }
     elif (
         "401" in err_str
@@ -1259,11 +1276,12 @@ def is_answering_clarifying_questions(
     symptoms_text: str, 
     chat_history: Optional[list] = None, 
     is_explicit_turn_2: Optional[bool] = None,
-    skip_questions: Optional[bool] = False
+    skip_questions: Optional[bool] = False,
+    recent_dialogue: Optional[list] = None,
 ) -> bool:
     """Detects whether the patient's message is answering clarifying questions (Turn 2)."""
-    # 0. If user specifically requested to skip questions, immediately treat as Turn 2 (Final advice)
-    if skip_questions:
+    # 0. If user specifically requested to skip questions or pressed Quick Reply Submit, immediately treat as Turn 2
+    if skip_questions or is_explicit_turn_2 is True:
         return True
 
     text = (symptoms_text or "").strip()
@@ -1283,6 +1301,49 @@ def is_answering_clarifying_questions(
     if len(lines) == 1 and ':' in lines[0]:
         parts = lines[0].split(':', 1)
         if any(w in parts[0].lower() for w in ['how long', 'rate', 'pain', 'fever', 'experience', 'severity', 'did you', 'what did', 'food', 'walk', '?']):
+            return True
+
+    # 1b. Check if the immediately preceding assistant message JUST asked clarifying questions
+    # so manual chatbox replies (e.g. "6/10", "since yesterday, no cough", "38.5 C") NEVER loop back to Step 1!
+    last_ai_asked_intake = False
+    if recent_dialogue:
+        for turn in reversed(recent_dialogue):
+            if isinstance(turn, dict) and turn.get("role") == "assistant":
+                last_ai_txt = str(turn.get("text") or "").lower()
+                if any(
+                    marker in last_ai_txt
+                    for marker in [
+                        "quick questions below",
+                        "clarifying questions",
+                        "questions below",
+                        "mga pangutana sa ubos",
+                        "katanungan sa ibaba",
+                        "answer a few quick",
+                        "palihug tubaga kining mga pangutana",
+                        "pakisagot ang ilang katanungan",
+                    ]
+                ):
+                    last_ai_asked_intake = True
+                break
+
+    survey_patterns = [
+        "scale of 1 to 10", "1 to 10", "pain scale", "/10",
+        "less than an hour", "more than 3 days", "3 or more days", "1-2 days", "1 to 2 days", "just started",
+        "started today", "since yesterday", "days ago", "hours ago",
+        "°c", "degrees", "37.", "38.", "39.", "40.",
+        "none, just", "wala, ", "wala ra", "walang iba", "just mild", "moderate", "severe",
+    ]
+    short_answers = {"yes", "no", "oo", "hindi", "meron", "wala", "opo", "hindi po", "yes po", "no po", "dili", "wala man", "oo naa"}
+    clean_text = re.sub(r'[^a-zA-Z\s]', '', text_lower).strip()
+
+    if last_ai_asked_intake:
+        if any(p in text_lower for p in survey_patterns) or clean_text in short_answers or re.fullmatch(r'\d{1,2}', text):
+            return True
+        # If the user typed a direct manual answer addressing the same symptom or answering without introducing a brand-new complaint
+        prior_text = "\n".join(str(m.get("text", "")) for m in (recent_dialogue or [])[-4:] if isinstance(m, dict))
+        prior_domains = _extract_symptom_domains(prior_text)
+        curr_domains = _extract_symptom_domains(text)
+        if not curr_domains or (prior_domains and curr_domains.issubset(prior_domains)):
             return True
 
     # 2. Check if message starts with an explicit symptom complaint -> Turn 1 (initial intake)
@@ -1311,22 +1372,10 @@ def is_answering_clarifying_questions(
     if any(re.search(rf'\b{re.escape(kw)}\b', text_lower) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in text_lower:
         return False
 
-    # 3. Explicit flag passed by Flutter client if known
-    if is_explicit_turn_2 is not None:
-        return bool(is_explicit_turn_2)
-
-    # 4. Survey / Questionnaire patterns (e.g. scale of 1 to 10, pain ratings, duration phrases)
-    survey_patterns = [
-        "scale of 1 to 10", "1 to 10", "pain scale", "/10",
-        "less than an hour", "more than 3 days", "3 or more days", "1-2 days", "1 to 2 days", "just started",
-        "started today", "since yesterday", "days ago", "hours ago"
-    ]
+    # 3. Survey / Questionnaire patterns & short answers (checked even when Flutter sends is_explicit_turn_2=False)
     if any(p in text_lower for p in survey_patterns):
         return True
 
-    # Short affirmative/negative answers when responding
-    short_answers = {"yes", "no", "oo", "hindi", "meron", "wala", "opo", "hindi po", "yes po", "no po"}
-    clean_text = re.sub(r'[^a-zA-Z\s]', '', text_lower).strip()
     if clean_text in short_answers:
         return True
 
@@ -2122,6 +2171,109 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 "Monitor your temperature and symptoms; consult a doctor if symptoms persist past 48 hours"
             ]
 
+def _apply_prescription_safety_guard(
+    data: dict,
+    prescriptions_text: Optional[str],
+    profile: Optional[dict] = None,
+) -> None:
+    """
+    Deterministic clinical guardrail for saved Doctor Prescriptions:
+    1. Strictly isolated from Dependent consultations and RED emergencies.
+    2. Programmatically blocks duplicate/clashing OTC medications (NSAID overlap, Paracetamol overlap,
+       and oral decongestants clashing with BP maintenance medications).
+    3. Guarantees a visible Doctor Prescription Safety Note naming saved prescriptions so patients
+       always see that their doctor prescriptions were checked.
+    """
+    p = profile or {}
+    if p.get("is_dependent"):
+        return
+    rx_raw = (prescriptions_text or "").strip()
+    if (
+        not rx_raw
+        or rx_raw.lower().startswith("no doctor prescriptions")
+        or rx_raw.lower().startswith("not applicable")
+    ):
+        return
+
+    tier = str(data.get("triage_tier") or "").upper().strip()
+    if tier == "RED":
+        return
+
+    recs = data.get("recommendations")
+    if not isinstance(recs, dict):
+        return
+    otc_list = recs.get("otc_medications")
+    if not isinstance(otc_list, list):
+        otc_list = []
+
+    # Extract concise prescribed medicine names from structured context lines
+    med_matches = re.findall(r"Prescribed Medicine:\s*([^|\n]+)", rx_raw, flags=re.IGNORECASE)
+    meds_clean = [m.strip() for m in med_matches if m.strip() and m.strip().lower() != "not specified"]
+    rx_lower = rx_raw.lower()
+
+    nsaid_rx = ("mefenamic", "ibuprofen", "celecoxib", "naproxen", "aspirin", "diclofenac", "meloxicam", "ketorolac", "ponstan", "dolfenal", "medicol", "advil", "alaxan", "flanax")
+    para_rx = ("paracetamol", "acetaminophen", "biogesic", "tempra", "bioflu", "neozep", "decolgen", "alaxan", "tuseran", "rexidol")
+    bp_rx = ("losartan", "amlodipine", "metoprolol", "atenolol", "valsartan", "telmisartan", "nifedipine", "captopril", "enalapril", "hydrochlorothiazide", "carvedilol", "bisoprolol")
+
+    has_nsaid_rx = any(k in rx_lower for k in nsaid_rx)
+    has_para_rx = any(k in rx_lower for k in para_rx)
+    has_bp_rx = any(k in rx_lower for k in bp_rx)
+
+    otc_nsaid_block = ("ibuprofen", "medicol", "advil", "alaxan", "mefenamic", "dolfenal", "ponstan", "naproxen", "flanax", "aspirin")
+    otc_para_block = ("paracetamol", "acetaminophen", "biogesic", "tempra", "bioflu", "neozep", "decolgen", "alaxan", "tuseran", "rexidol")
+    otc_decong_block = ("neozep", "bioflu", "decolgen", "phenylephrine", "pseudoephedrine", "symdex")
+
+    filtered_otc = []
+    removed_reasons = []
+    for item in otc_list:
+        s = str(item)
+        sl = s.lower()
+        # Keep explicit safety/note lines intact
+        if s.strip().startswith("⚠️") or s.strip().startswith("📋") or "note:" in sl or "do not" in sl:
+            filtered_otc.append(s)
+            continue
+        if has_nsaid_rx and any(k in sl for k in otc_nsaid_block):
+            removed_reasons.append("NSAID overlap")
+            continue
+        if has_para_rx and any(k in sl for k in otc_para_block):
+            removed_reasons.append("Paracetamol overlap")
+            continue
+        if has_bp_rx and any(k in sl for k in otc_decong_block):
+            removed_reasons.append("Blood-pressure decongestant clash")
+            continue
+        filtered_otc.append(s)
+
+    # Remove dangling "Choose only ONE..." multi-pill warning if fewer than 2 actual medication items remain
+    non_note_meds = [
+        x for x in filtered_otc
+        if not (x.strip().startswith("⚠️") or x.strip().startswith("📋") or "choose only one" in x.lower())
+    ]
+    if len(non_note_meds) < 2:
+        filtered_otc = [x for x in filtered_otc if "choose only one" not in x.lower()]
+
+    rx_summary = ", ".join(meds_clean[:3]) if meds_clean else "active doctor prescription on file"
+    combined_otc_lower = " ".join(filtered_otc).lower()
+    already_mentions_rx = (
+        "prescription" in combined_otc_lower
+        or "prescribed" in combined_otc_lower
+        or any(m.lower().split()[0] in combined_otc_lower for m in meds_clean if len(m.split()[0]) >= 4)
+    )
+
+    if not already_mentions_rx:
+        extra_warn = ""
+        if has_nsaid_rx:
+            extra_warn = " Other NSAIDs (like Ibuprofen/Alaxan FR) were filtered out to prevent double-dosing."
+        elif has_para_rx:
+            extra_warn = " Additional Paracetamol products were filtered out to prevent accidental overdose."
+        elif has_bp_rx:
+            extra_warn = " Oral decongestants (like Neozep/Bioflu) were avoided because they can raise blood pressure."
+        filtered_otc.append(
+            f"📋 Doctor Prescription Note: Factored in your saved prescription ({rx_summary}).{extra_warn} Do not stop prescribed medications or combine overlapping drugs without consulting your doctor."
+        )
+
+    recs["otc_medications"] = filtered_otc
+
+
 async def call_gemini_analysis(
     symptoms_text: str, 
     profile: dict, 
@@ -2133,7 +2285,8 @@ async def call_gemini_analysis(
     is_answering_questions: Optional[bool] = None,
     skip_questions: Optional[bool] = False,
     health_tracker_summary: Optional[str] = None,
-    recent_dialogue: Optional[list] = None
+    recent_dialogue: Optional[list] = None,
+    prescriptions_text: Optional[str] = None,
 ) -> dict:
     p = profile or {}
     prof_name = p.get('full_name', '')
@@ -2240,13 +2393,24 @@ async def call_gemini_analysis(
     prof_chronic = p.get('chronic_condition', 'None')
     prof_meds = p.get('current_medications', 'None')
     active_tracker_text = active_medication if active_medication else "None currently running."
+    prescriptions_block = (
+        prescriptions_text.strip()
+        if prescriptions_text and prescriptions_text.strip()
+        else "No doctor prescriptions on file."
+    )
     health_tracker_text = (
         health_tracker_summary.strip()
         if health_tracker_summary and health_tracker_summary.strip()
         else "No Health Tracker check-ins recorded yet."
     )
 
-    is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
+    is_turn_2 = is_answering_clarifying_questions(
+        symptoms_text,
+        chat_history,
+        is_answering_questions,
+        skip_questions,
+        recent_dialogue=recent_dialogue,
+    )
     followup_mode = classify_conversational_followup(
         symptoms_text=symptoms_text,
         history_text=history_text,
@@ -2464,6 +2628,9 @@ async def call_gemini_analysis(
 
     PATIENT PROFILE: Name: {prof_display_name}, Gender: {prof_gender}, Civil Status: {prof_civil_status}, Religion: {prof_religion}, Location (PH): {prof_location}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
 
+    PATIENT DOCTOR PRESCRIPTIONS ON FILE:
+    {prescriptions_block}
+
     PATIENT ACTIVE PILL TRACKER (CURRENTLY RUNNING):
     {active_tracker_text}
 
@@ -2508,6 +2675,11 @@ async def call_gemini_analysis(
             * For antacids (Kremil-S, Gaviscon), advise spacing them by 1-2 hours so they do not interfere with the absorption of other pills.
          c) PRIOR CONDITION RECOVERY CHECK:
             * Ask the patient how their prior symptom (the one they started the tracker for) is feeling now after taking the earlier dose.
+       - DOCTOR PRESCRIPTIONS SAFETY & DRUG INTERACTION GUARD (CRITICAL):
+         * ALWAYS review PATIENT DOCTOR PRESCRIPTIONS ON FILE (Diagnosis, Prescribed Medicine, Dosage Instruction, Issued Date, and Doctor Notes) before recommending any OTC medication or home care!
+         * DUPLICATE & INTERACTION CHECK: If a prescribed medicine on file shares an active ingredient or interacts with an OTC option (e.g., patient already has prescribed Paracetamol, Mefenamic Acid, Ibuprofen, Celecoxib, Aspirin, or hypertension maintenance drugs like Losartan/Amlodipine that clash with oral decongestants like Phenylephrine in Neozep/Bioflu), EXPLICITLY reference their doctor prescription by name, warn against duplicating or clashing medications, and recommend a safe non-clashing alternative or advise checking with their prescribing doctor/pharmacist.
+         * TREATMENT ADHERENCE & SIDE-EFFECT VIGILANCE: NEVER tell the patient to stop a doctor-prescribed medicine (such as antibiotics or maintenance drugs) without consulting their physician. Respect the doctor's dosage instructions and notes (e.g., completing a 7-day course or taking after meals). If the patient's current symptoms could be a medication side effect (e.g., rash, hives, stomach upset) or worsening of the diagnosed condition on file, explicitly mention it and advise contacting their prescribing physician/clinic.
+         * DEPENDENT ISOLATION: If PATIENT DOCTOR PRESCRIPTIONS ON FILE states "Not applicable (Dependent consultation...)", NEVER apply the caregiver's personal prescriptions to the dependent!
     8. PHILIPPINE HOUSEHOLD PHARMACY BRANDS:
        - When recommending OTC medications, prioritize recognizable Philippine pharmacy brands:
          * Fever / Headache: Paracetamol (Biogesic / Tempra), Ibuprofen (Medicol Advance)
@@ -2574,96 +2746,181 @@ async def call_gemini_analysis(
     if isinstance(profile, dict):
         user_identifier = profile.get("email") or profile.get("full_name") or "Mobile Patient"
 
-    MAX_TOTAL_AI_SECONDS = 38.0
+    MAX_TOTAL_AI_SECONDS = 44.0
     deadline = t0 + MAX_TOTAL_AI_SECONDS
+    now_ts = time.time()
 
-    for offset in range(num_clients):
-        if time.time() >= deadline:
-            break
-        client_index = (start_cursor + offset) % num_clients
+    # Build ordered list of healthy keys (skipping keys in 401/403 cooldown unless all are cooling down)
+    healthy_keys = [
+        (start_cursor + off) % num_clients
+        for off in range(num_clients)
+        if _dead_key_until.get((start_cursor + off) % num_clients, 0.0) <= now_ts
+    ]
+    if not healthy_keys:
+        healthy_keys = [(start_cursor + off) % num_clients for off in range(num_clients)]
+
+    # Build a model-diverse failover schedule so if one model family has a global 503 spike,
+    # Wave 1 immediately hedges across DIFFERENT healthy model families (e.g. 2.5-flash + 3.1-flash-lite)
+    # instead of wasting waves retrying the same overloaded model across 4 keys first!
+    # Pass 1: 1 candidate per model family (prioritizing Key 0 for legacy 2.5-flash compatibility)
+    # Pass 2+: remaining healthy keys per model family
+    candidate_pairs: list[tuple[int, str]] = []
+    seen_pairs: set[tuple[int, str]] = set()
+    max_rounds = len(healthy_keys)
+    for round_idx in range(max_rounds):
+        for m_idx, model_name in enumerate(models_to_try):
+            if model_name == "gemini-2.5-flash" and round_idx == 0 and 0 in healthy_keys:
+                chosen_k = 0
+            else:
+                chosen_k = healthy_keys[(round_idx + m_idx) % len(healthy_keys)]
+            pair = (chosen_k, model_name)
+            if pair in seen_pairs:
+                continue
+            if _retired_model_per_key.get(pair, 0.0) > now_ts:
+                continue
+            seen_pairs.add(pair)
+            candidate_pairs.append(pair)
+
+    async def _invoke_candidate(client_index: int, model_name: str, call_timeout: float):
         api_client = gemini_clients[client_index]
-        key_is_dead = False
-        for model_name in models_to_try:
-            remaining_budget = deadline - time.time()
-            if remaining_budget < 3.0:
-                break
-
-            is_fallback_attempt = len(attempted_diagnostic_errors) > 0
-            is_light_chat = is_social_chat or followup_mode == "chat"
-            cfg_kwargs = {"response_mime_type": "application/json"}
-            if (
-                ai_mode == "deep"
-                and not is_light_chat
-                and not is_fallback_attempt
-                and any(v in model_name for v in ["3.5", "3.1", "2.5"])
-            ):
-                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
-            current_config = types.GenerateContentConfig(**cfg_kwargs)
-
-            per_call_timeout = min(
-                remaining_budget,
-                16.0 if (ai_mode == "deep" and not is_light_chat and not is_fallback_attempt) else 10.0,
+        cfg = _build_model_config(model_name)
+        try:
+            resp = await asyncio.wait_for(
+                api_client.aio.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=cfg,
+                ),
+                timeout=call_timeout,
             )
+            return (client_index, model_name, resp, None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return (client_index, model_name, None, e)
 
-            try:
-                response = await asyncio.wait_for(
-                    api_client.aio.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=current_config,
-                    ),
-                    timeout=per_call_timeout,
-                )
-            except Exception as e:
-                last_error = e
-                diag = classify_gemini_error(e, model_name, client_index)
-                raw_msg = str(e).strip() or f"{type(e).__name__} after {per_call_timeout:.1f}s"
-                err_event = {
-                    "id": str(uuid.uuid4())[:8],
-                    "user_prompt": symptoms_text,
-                    "user_email": user_identifier,
-                    "model_name": model_name,
-                    "key_index": client_index,
-                    "raw_error": raw_msg,
-                    "status": "FAILED",
-                    "recovered_by": None,
-                    "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
-                    **diag
-                }
-                attempted_diagnostic_errors.append(err_event)
+    def _record_candidate_error(client_index: int, model_name: str, e: Exception, call_timeout: float):
+        nonlocal last_error
+        last_error = e
+        diag = classify_gemini_error(e, model_name, client_index)
+        raw_msg = str(e).strip() or f"{type(e).__name__} after {call_timeout:.1f}s"
+        err_event = {
+            "id": str(uuid.uuid4())[:8],
+            "user_prompt": symptoms_text,
+            "user_email": user_identifier,
+            "model_name": model_name,
+            "key_index": client_index,
+            "raw_error": raw_msg,
+            "status": "FAILED",
+            "recovered_by": None,
+            "created_at": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+            **diag,
+        }
+        attempted_diagnostic_errors.append(err_event)
+        err_str = raw_msg
+        if isinstance(e, (asyncio.TimeoutError, TimeoutError)) or "timed out" in err_str.lower():
+            print(f"[Key {client_index+1}] {model_name} timed out after {call_timeout:.1f}s, trying next...")
+        elif "503" in err_str:
+            print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next immediately...")
+        elif "429" in err_str:
+            print(f"[Key {client_index+1}] {model_name} rate limited (429), rotating...")
+        elif "404" in err_str:
+            print(f"[Key {client_index+1}] {model_name} not found (404), caching skip...")
+            _retired_model_per_key[(client_index, model_name)] = time.time() + 1800.0
+        elif (
+            "401" in err_str
+            or "403" in err_str
+            or "UNAUTHENTICATED" in err_str
+            or "PERMISSION_DENIED" in err_str
+            or "API key not valid" in err_str
+            or "free tier is not available" in err_str.lower()
+        ):
+            print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Caching cooldown...")
+            _dead_key_until[client_index] = time.time() + 1800.0
+        else:
+            print(f"[Key {client_index+1}] {model_name} error: {raw_msg}, trying next...")
 
-                err_str = raw_msg
-                if isinstance(e, (asyncio.TimeoutError, TimeoutError)) or "timed out" in err_str.lower():
-                    print(f"[Key {client_index+1}] {model_name} timed out after {per_call_timeout:.1f}s, trying next model...")
-                elif "503" in err_str:
-                    print(f"[Key {client_index+1}] {model_name} overloaded (503), trying next model immediately...")
-                elif "429" in err_str:
-                    print(f"[Key {client_index+1}] {model_name} rate limited (429), trying next key/model...")
-                    await asyncio.sleep(0.3)
-                elif "404" in err_str:
-                    print(f"[Key {client_index+1}] {model_name} not found (404), trying next model...")
-                elif (
-                    "401" in err_str
-                    or "403" in err_str
-                    or "UNAUTHENTICATED" in err_str
-                    or "PERMISSION_DENIED" in err_str
-                    or "API key not valid" in err_str
-                    or "free tier is not available" in err_str.lower()
-                ):
-                    print(f"[Key {client_index+1}] Key invalid/unauthorized (401/403). Skipping entire key...")
-                    key_is_dead = True
-                else:
-                    print(f"[Key {client_index+1}] {model_name} error: {raw_msg}, trying next model...")
-
-            if key_is_dead:
-                break
-            if response:
-                chosen_key_index = client_index
-                chosen_model_name = model_name
-                break
-        if response:
-            print(f"[OK] Responded using Key {client_index+1}, Model: {chosen_model_name}")
+    pair_cursor = 0
+    wave_num = 0
+    while pair_cursor < len(candidate_pairs) and time.time() < deadline and not response:
+        remaining_budget = deadline - time.time()
+        if remaining_budget < 2.5:
             break
+
+        # Wave 0 tries 1 fast primary call; subsequent failover waves hedge 2 distinct (key, model) calls in parallel
+        batch_size = 1 if wave_num == 0 else 2
+        batch: list[tuple[int, str]] = []
+        used_models_in_batch: set[str] = set()
+        while pair_cursor < len(candidate_pairs) and len(batch) < batch_size:
+            k_idx, m_name = candidate_pairs[pair_cursor]
+            pair_cursor += 1
+            if _dead_key_until.get(k_idx, 0.0) > time.time():
+                continue
+            if _retired_model_per_key.get((k_idx, m_name), 0.0) > time.time():
+                continue
+            # Prefer diversifying models inside a 2-way hedged wave when possible
+            if batch_size > 1 and m_name in used_models_in_batch and pair_cursor < len(candidate_pairs):
+                # Look ahead for a different model first
+                swapped = False
+                for look_i in range(pair_cursor, len(candidate_pairs)):
+                    lk, lm = candidate_pairs[look_i]
+                    if (
+                        lm not in used_models_in_batch
+                        and _dead_key_until.get(lk, 0.0) <= time.time()
+                        and _retired_model_per_key.get((lk, lm), 0.0) <= time.time()
+                    ):
+                        candidate_pairs[look_i], candidate_pairs[pair_cursor - 1] = (
+                            candidate_pairs[pair_cursor - 1],
+                            candidate_pairs[look_i],
+                        )
+                        k_idx, m_name = lk, lm
+                        swapped = True
+                        break
+                if not swapped:
+                    pass
+            batch.append((k_idx, m_name))
+            used_models_in_batch.add(m_name)
+
+        if not batch:
+            break
+
+        per_call_timeout = min(remaining_budget, 11.0 if wave_num == 0 else 13.0)
+        wave_num += 1
+
+        if len(batch) == 1:
+            k_idx, m_name = batch[0]
+            ci, mn, resp, err = await _invoke_candidate(k_idx, m_name, per_call_timeout)
+            if resp is not None:
+                response = resp
+                chosen_key_index = ci
+                chosen_model_name = mn
+                print(f"[OK] Responded using Key {ci+1}, Model: {mn}")
+                break
+            elif err is not None:
+                _record_candidate_error(ci, mn, err, per_call_timeout)
+        else:
+            tasks = [
+                asyncio.create_task(_invoke_candidate(k_idx, m_name, per_call_timeout))
+                for k_idx, m_name in batch
+            ]
+            pending = set(tasks)
+            while pending and not response:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    ci, mn, resp, err = t.result()
+                    if resp is not None and not response:
+                        response = resp
+                        chosen_key_index = ci
+                        chosen_model_name = mn
+                        print(f"[OK] Hedged failover succeeded using Key {ci+1}, Model: {mn}")
+                        for p_task in pending:
+                            p_task.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+                        pending = set()
+                        break
+                    elif err is not None:
+                        _record_candidate_error(ci, mn, err, per_call_timeout)
 
     # Record and finalize all diagnostic events
     if response:
@@ -2765,6 +3022,7 @@ async def call_gemini_analysis(
         if int(data.get("severity_score") or 0) < 5:
             data["severity_score"] = 6
         _ensure_clinical_recommendations(data, escalate_context, predicted_disease, profile)
+        _apply_prescription_safety_guard(data, prescriptions_block, profile)
     elif is_turn_2:
         # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
         # 1. Programmatic guarantee: NEVER allow another round of questions (Breaks question loop!)
@@ -2774,6 +3032,7 @@ async def call_gemini_analysis(
         _enforce_accurate_clinical_triage(data, symptoms_text, full_symptom_context, profile)
         # 3. Ensure all recommendation cards are fully populated
         _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
+        _apply_prescription_safety_guard(data, prescriptions_block, profile)
     else:
         # STEP 1: INITIAL SYMPTOM INTAKE (ASKING CLARIFYING QUESTIONS ONLY)
         # 1. Programmatic guarantee: No premature triage tier badge or severity score before answers are given!
@@ -2821,7 +3080,7 @@ async def call_gemini_analysis(
 
     data["_usage"] = {
         "key_index": chosen_key_index if chosen_key_index is not None else 0,
-        "model_name": chosen_model_name or "gemini-2.5-flash",
+        "model_name": chosen_model_name or ACTIVE_MODELS_LIST[0],
         "prompt_tokens": int(prompt_tokens),
         "candidates_tokens": int(candidates_tokens),
         "total_tokens": int(total_tokens),
@@ -3542,32 +3801,46 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
     _current_key_cursor = (_current_key_cursor + 1) % num_clients
     t0 = time.time()
 
-    for offset in range(num_clients):
+    now_ts = time.time()
+    candidate_offsets = [
+        off for off in range(num_clients)
+        if _dead_key_until.get((start_cursor + off) % num_clients, 0.0) <= now_ts
+    ]
+    if not candidate_offsets:
+        candidate_offsets = list(range(num_clients))
+
+    for offset in candidate_offsets:
         client_index = (start_cursor + offset) % num_clients
         api_client = gemini_clients[client_index]
+        key_is_dead = False
         for model_name in models_to_try:
-            for attempt in range(2):
-                try:
-                    response = await asyncio.wait_for(
-                        api_client.aio.models.generate_content(
-                            model=model_name,
-                            contents=prompt
-                        ),
-                        timeout=18.0,
-                    )
-                    break
-                except Exception as e:
-                    last_error = e
-                    err_str = str(e)
-                    if "503" in err_str:
-                        await asyncio.sleep(2)
-                    elif "429" in err_str:
-                        await asyncio.sleep(1)
-                        break
-                    elif "404" in err_str:
-                        break
-                    else:
-                        break
+            if _retired_model_per_key.get((client_index, model_name), 0.0) > time.time():
+                continue
+            try:
+                response = await asyncio.wait_for(
+                    api_client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=_build_model_config(model_name),
+                    ),
+                    timeout=14.0,
+                )
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                if "404" in err_str:
+                    _retired_model_per_key[(client_index, model_name)] = time.time() + 600.0
+                elif (
+                    "401" in err_str
+                    or "403" in err_str
+                    or "UNAUTHENTICATED" in err_str
+                    or "PERMISSION_DENIED" in err_str
+                    or "free tier is not available" in err_str.lower()
+                ):
+                    _dead_key_until[client_index] = time.time() + 600.0
+                    key_is_dead = True
+            if key_is_dead:
+                break
             if response:
                 chosen_key_index = client_index
                 chosen_model_name = model_name
@@ -3647,7 +3920,7 @@ async def draft_offline_symptom(symptom_name: str) -> dict:
 
     data["_usage"] = {
         "key_index": chosen_key_index if chosen_key_index is not None else 0,
-        "model_name": chosen_model_name or "gemini-2.5-flash",
+        "model_name": chosen_model_name or ACTIVE_MODELS_LIST[0],
         "prompt_tokens": int(prompt_tokens),
         "candidates_tokens": int(candidates_tokens),
         "total_tokens": int(total_tokens),

@@ -1,7 +1,7 @@
 name: sympto_aid
 description: "A new Flutter project."
 publish_to: 'none' 
-version: 1.3.27+58
+version: 1.3.28+59
 
 environment:
   sdk: ^3.12.0

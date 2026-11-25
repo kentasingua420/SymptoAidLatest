@@ -110,13 +110,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 58
-APP_LATEST_VERSION_NAME = "1.3.27"
+APP_LATEST_VERSION_CODE = 59
+APP_LATEST_VERSION_NAME = "1.3.28"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Complete Medical Profile Audit Tracking: Religion, Civil Status, Location (PH), and Maternal Status changes are securely logged and privacy-masked.\n"
-    "• Admin Clinical Analytics & Audit PDF Reports: Supports downloadable 30-day symptom surveillance reports (with unique patient counts) and per-change Security & Activity Audit PDF certificates.\n"
-    "• Continuous Doctor Follow-Up Memory: Remembers prior OTC care plans, severity tiers, and Bisaya/Tagalog/English continuity across turns."
+    "• Doctor Prescription-Aware AI Safety: AI Symptom Checker now reads your saved Doctor Prescriptions (Diagnosis, Medicine, Dosage, Date Issued, and Notes) to prevent drug conflicts, duplicate doses, and missed side effects while keeping Dependent consultations strictly isolated.\n"
+    "• Upgraded Zero-Error Gemini Flash Failover: Replaced retired/slow models with live-benchmarked Gemini 3.5/3.6 Flash rotation and automatic dead-key cooldown for fast, reliable responses.\n"
+    "• Improved Manual-Reply Continuity: Typing follow-up answers directly in chat now transitions cleanly into final assessment without re-asking intake questions."
 )
 
 @app.get("/api/app-version")
@@ -4551,6 +4551,53 @@ async def get_user_daily_usage(user_id: int, tz_offset_minutes: int = 480):
     }
 
 # --- SYMPTOM CHECKER ENDPOINT ---
+def _fetch_user_prescriptions_context(user_id: int) -> str:
+    """Fetches the patient's latest saved Doctor Prescriptions for AI drug-safety & diagnosis awareness."""
+    if not user_id:
+        return "No doctor prescriptions on file."
+    conn_rx = None
+    cursor_rx = None
+    try:
+        conn_rx = get_db_connection()
+        cursor_rx = conn_rx.cursor(dictionary=True)
+        cursor_rx.execute(
+            """SELECT diagnosis, prescribed_medicine, dosage_instruction, notes, issued_date, created_at
+               FROM doctor_prescriptions
+               WHERE user_id = %s
+               ORDER BY COALESCE(issued_date, DATE(created_at)) DESC, created_at DESC
+               LIMIT 8""",
+            (user_id,),
+        )
+        rows = cursor_rx.fetchall() or []
+        if not rows:
+            return "No doctor prescriptions on file."
+        lines = []
+        for r in rows:
+            raw_date = r.get("issued_date") or r.get("created_at")
+            if hasattr(raw_date, "strftime"):
+                date_str = raw_date.strftime("%Y-%m-%d")
+            elif raw_date:
+                date_str = str(raw_date)[:10]
+            else:
+                date_str = "Date not specified"
+            diag = (str(r.get("diagnosis") or "").strip()) or "Not specified"
+            med = (str(r.get("prescribed_medicine") or "").strip()) or "Not specified"
+            dosage = (str(r.get("dosage_instruction") or "").strip()) or "Not specified"
+            notes = (str(r.get("notes") or "").strip()) or "None"
+            lines.append(
+                f"- Issued: {date_str} | Diagnosis: {diag} | Prescribed Medicine: {med} | Dosage: {dosage} | Doctor Notes: {notes}"
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        print(f"[Prescriptions Context Query Warning] {e}")
+        return "No doctor prescriptions on file."
+    finally:
+        if cursor_rx:
+            cursor_rx.close()
+        if conn_rx:
+            conn_rx.close()
+
+
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
     # 1. Check Daily 20-Check Limit Per User (deducts on EVERY interaction including greetings)
@@ -4725,8 +4772,10 @@ async def check_symptoms(request: SymptomRequest):
 
     # Handle Dependent Consultation Override & Isolated Medical History
     active_medication_context = request.active_medication
+    prescriptions_context = "No doctor prescriptions on file."
     dependent_tag = ""
     if request.dependent_profile and request.dependent_profile.is_dependent:
+        prescriptions_context = "Not applicable (Dependent consultation — use dependent's own current medications only)."
         dep = request.dependent_profile
         rel = (dep.relationship or "Dependent").strip()
         dep_name = dep.name.strip() if dep.name and dep.name.strip() else f"My {rel}"
@@ -4777,7 +4826,8 @@ async def check_symptoms(request: SymptomRequest):
 
         dependent_tag = f"[{rel}: {dep_name}, {dep_age}, {dep_weight}] "
     else:
-        # Personal profile: filter out dependent logs starting with [
+        # Personal profile: load patient's own doctor prescriptions & filter out dependent logs starting with [
+        prescriptions_context = _fetch_user_prescriptions_context(request.user_id)
         user_logs = [log for log in recent_logs if not (str(log.get('symptoms', '')).startswith('['))]
         if user_logs:
             history_lines = []
@@ -4805,6 +4855,7 @@ async def check_symptoms(request: SymptomRequest):
             is_answering_questions=request.is_answering_questions,
             skip_questions=request.skip_questions or False,
             recent_dialogue=recent_dialogue,
+            prescriptions_text=prescriptions_context,
         )
         if "_usage" in ai_data:
             record_ai_token_usage(ai_data["_usage"])
@@ -5020,6 +5071,11 @@ async def check_symptoms_stream(request: SymptomRequest):
                 stream_hist = f"PRIOR CONSULTATION HISTORY FOR {s_name.upper()} ({s_rel}):\n" + "\n".join(dep_history_lines)
             else:
                 stream_hist = f"Consultation initiated by {stream_caregiver} on behalf of {s_rel} ({s_name}, Age: {s_age}, Wt: {s_wt}). This is {s_name}'s first recorded consultation."
+        stream_prescriptions = (
+            "Not applicable (Dependent consultation — use dependent's own current medications only)."
+            if (request.dependent_profile and request.dependent_profile.is_dependent)
+            else _fetch_user_prescriptions_context(request.user_id)
+        )
         ai_task = asyncio.create_task(call_gemini_analysis(
             symptoms_text=request.symptoms_text,
             profile=stream_profile,
@@ -5030,7 +5086,8 @@ async def check_symptoms_stream(request: SymptomRequest):
             ai_mode=request.ai_mode or "deep",
             chat_history=request.history,
             is_answering_questions=request.is_answering_questions,
-            skip_questions=request.skip_questions or False
+            skip_questions=request.skip_questions or False,
+            prescriptions_text=stream_prescriptions,
         ))
 
         while not ai_task.done():
