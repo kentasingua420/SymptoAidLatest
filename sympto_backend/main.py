@@ -17,8 +17,9 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from dotenv import load_dotenv 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+import mimetypes
 import shutil
 import uuid
 import secrets
@@ -142,9 +143,178 @@ async def download_app():
         filename="SymptoAid.apk",
     )
 
-# Ensure uploads directory exists
+# Ensure uploads directory exists (local cache; persistent bytes live in MySQL stored_media table)
 os.makedirs("uploads", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+_STORED_MEDIA_CHUNK_BYTES = 1024 * 1024  # 1 MB chunks prevent TiDB/MySQL max-packet errors on large phone photos
+
+
+def _ensure_stored_media_table_cursor(cursor):
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS stored_media (
+            filename VARCHAR(255) NOT NULL,
+            chunk_index INT NOT NULL DEFAULT 0,
+            category VARCHAR(50) NOT NULL DEFAULT 'bug',
+            content_type VARCHAR(100) NOT NULL DEFAULT 'image/jpeg',
+            file_data LONGBLOB NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (filename, chunk_index),
+            INDEX idx_stored_media_category (category)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+
+
+def ensure_stored_media_table():
+    """Creates the persistent stored_media table on startup if missing."""
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _ensure_stored_media_table_cursor(cursor)
+        conn.commit()
+    except Exception as e:
+        print(f"stored_media table setup failed: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def _guess_media_content_type(filename: str, fallback: Optional[str] = None) -> str:
+    if fallback and "/" in fallback and fallback.lower() != "application/octet-stream":
+        return fallback
+    guessed, _ = mimetypes.guess_type(filename or "")
+    return guessed or "image/jpeg"
+
+
+def _save_media_to_db(filename: str, category: str, content_type: str, raw_bytes: bytes) -> bool:
+    """Persists uploaded image bytes in 1 MB chunks inside MySQL so Render redeploys never wipe attachments."""
+    if not filename or not raw_bytes:
+        return False
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _ensure_stored_media_table_cursor(cursor)
+        cursor.execute("DELETE FROM stored_media WHERE filename = %s", (filename,))
+        ct = _guess_media_content_type(filename, content_type)
+        total = len(raw_bytes)
+        chunk_idx = 0
+        for offset in range(0, total, _STORED_MEDIA_CHUNK_BYTES):
+            chunk = raw_bytes[offset:offset + _STORED_MEDIA_CHUNK_BYTES]
+            cursor.execute(
+                """
+                INSERT INTO stored_media (filename, chunk_index, category, content_type, file_data)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (filename, chunk_idx, category, ct, chunk),
+            )
+            chunk_idx += 1
+        conn.commit()
+        return True
+    except Exception as e:
+        print(f"[Media DB Save Error] {filename}: {e}")
+        return False
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def _load_media_from_db(filename: str) -> tuple[Optional[bytes], str]:
+    """Reassembles stored_media chunks for a filename from MySQL."""
+    if not filename:
+        return None, "image/jpeg"
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT content_type, file_data
+            FROM stored_media
+            WHERE filename = %s
+            ORDER BY chunk_index ASC
+            """,
+            (filename,),
+        )
+        rows = cursor.fetchall()
+        if not rows:
+            return None, _guess_media_content_type(filename)
+        ct = rows[0][0] or _guess_media_content_type(filename)
+        raw_bytes = b"".join(bytes(r[1]) for r in rows if r[1] is not None)
+        return (raw_bytes if raw_bytes else None), ct
+    except Exception as e:
+        print(f"[Media DB Load Error] {filename}: {e}")
+        return None, _guess_media_content_type(filename)
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def _delete_media_from_db(filename: str) -> None:
+    if not filename:
+        return
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM stored_media WHERE filename = %s", (filename,))
+        conn.commit()
+    except Exception as e:
+        print(f"[Media DB Delete Error] {filename}: {e}")
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+@app.get("/uploads/{filename}")
+async def serve_uploaded_attachment(filename: str):
+    """Serves bug report attachments from local cache or persistent TiDB MySQL storage."""
+    safe_name = os.path.basename(filename or "")
+    if not safe_name or safe_name != filename or ".." in safe_name:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    filepath = os.path.join("uploads", safe_name)
+    if os.path.isfile(filepath):
+        return FileResponse(
+            filepath,
+            media_type=_guess_media_content_type(safe_name),
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    raw_bytes, content_type = _load_media_from_db(safe_name)
+    if raw_bytes:
+        try:
+            os.makedirs("uploads", exist_ok=True)
+            with open(filepath, "wb") as cache_f:
+                cache_f.write(raw_bytes)
+        except Exception:
+            pass
+        return Response(
+            content=raw_bytes,
+            media_type=content_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    return HTMLResponse(
+        content=(
+            "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            "<title>Attachment Unavailable — SymptoAid</title>"
+            "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#1e293b;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}"
+            ".card{max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;"
+            "box-shadow:0 8px 24px rgba(15,23,42,.06);text-align:center;}"
+            "h2{margin:0 0 10px;font-size:20px;color:#0f172a;}p{margin:0;font-size:14px;line-height:1.6;color:#475569;}</style>"
+            "</head><body><div class='card'><h2>Attachment No Longer Available</h2>"
+            "<p>This older attachment was uploaded before cloud media persistence was enabled and was cleared "
+            "during a previous server restart. All newly submitted bug report attachments are now stored permanently.</p>"
+            "</div></body></html>"
+        ),
+        status_code=404,
+    )
 
 # --- Activity Log Setup ---
 def ensure_user_activity_log_table():
@@ -932,6 +1102,7 @@ async def _run_startup_checks():
         await asyncio.to_thread(ensure_ai_error_logs_table)
         await asyncio.to_thread(ensure_offline_symptoms_table)
         await asyncio.to_thread(ensure_user_chat_threads_table)
+        await asyncio.to_thread(ensure_stored_media_table)
         print("[DB] Background schema verifications completed successfully.")
     except Exception as e:
         print(f"[DB WARN] Background schema verification issue: {e}")
@@ -4416,21 +4587,49 @@ os.makedirs(PRESCRIPTION_IMAGE_DIR, exist_ok=True)
 @app.post("/api/upload-prescription-image")
 async def upload_prescription_image(file: UploadFile = File(...)):
     try:
-        ext = os.path.splitext(file.filename)[1] or ".jpg"
-        filename = f"rx_{int(time.time())}{ext}"
+        orig_name = os.path.basename(file.filename or "prescription.jpg")
+        ext = os.path.splitext(orig_name)[1] or ".jpg"
+        filename = f"rx_{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Empty image upload")
+        os.makedirs(PRESCRIPTION_IMAGE_DIR, exist_ok=True)
         filepath = os.path.join(PRESCRIPTION_IMAGE_DIR, filename)
         with open(filepath, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+            f.write(raw_bytes)
+        _save_media_to_db(filename, "prescription", file.content_type or "", raw_bytes)
         return {"status": "success", "filename": filename}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/prescription-image/{filename}")
 async def get_prescription_image(filename: str):
-    filepath = os.path.join(PRESCRIPTION_IMAGE_DIR, filename)
-    if not os.path.exists(filepath):
-        raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(filepath)
+    safe_name = os.path.basename(filename or "")
+    if not safe_name or safe_name != filename or ".." in safe_name:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    filepath = os.path.join(PRESCRIPTION_IMAGE_DIR, safe_name)
+    if os.path.isfile(filepath):
+        return FileResponse(
+            filepath,
+            media_type=_guess_media_content_type(safe_name),
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    raw_bytes, content_type = _load_media_from_db(safe_name)
+    if raw_bytes:
+        try:
+            os.makedirs(PRESCRIPTION_IMAGE_DIR, exist_ok=True)
+            with open(filepath, "wb") as cache_f:
+                cache_f.write(raw_bytes)
+        except Exception:
+            pass
+        return Response(
+            content=raw_bytes,
+            media_type=content_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    raise HTTPException(status_code=404, detail="Image not found")
 
 # --- PRESCRIPTION ENDPOINTS ---
 @app.get("/api/prescriptions/{user_id}")
@@ -4500,9 +4699,23 @@ async def update_prescription(prescription_id: int, request: PrescriptionUpdateR
 async def delete_prescription(prescription_id: int):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT prescription_image FROM doctor_prescriptions WHERE prescription_id=%s",
+            (prescription_id,),
+        )
+        row = cursor.fetchone()
         cursor.execute("DELETE FROM doctor_prescriptions WHERE prescription_id=%s", (prescription_id,))
         conn.commit()
+        if row and row.get("prescription_image"):
+            img_name = os.path.basename(str(row["prescription_image"]))
+            _delete_media_from_db(img_name)
+            try:
+                local_img = os.path.join(PRESCRIPTION_IMAGE_DIR, img_name)
+                if os.path.isfile(local_img):
+                    os.remove(local_img)
+            except Exception:
+                pass
         return {"status": "success"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -6931,13 +7144,17 @@ async def report_bug(
     image: UploadFile = File(default=None)
 ):
     image_path = None
-    if image:
-        # Create a unique filename
-        filename = f"{uuid.uuid4()}_{image.filename}"
-        filepath = os.path.join("uploads", filename)
-        with open(filepath, "wb") as buffer:
-            shutil.copyfileobj(image.file, buffer)
-        image_path = f"/uploads/{filename}"
+    if image and image.filename:
+        raw_bytes = await image.read()
+        if raw_bytes:
+            safe_orig = os.path.basename(image.filename)
+            filename = f"{uuid.uuid4()}_{safe_orig}"
+            os.makedirs("uploads", exist_ok=True)
+            filepath = os.path.join("uploads", filename)
+            with open(filepath, "wb") as buffer:
+                buffer.write(raw_bytes)
+            _save_media_to_db(filename, "bug", image.content_type or "", raw_bytes)
+            image_path = f"/uploads/{filename}"
 
     try:
         conn = get_db_connection()
@@ -6997,9 +7214,20 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
     verify_admin_token(authorization)
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT image_path FROM bug_reports WHERE id = %s", (bug_id,))
+        row = cursor.fetchone()
         cursor.execute("DELETE FROM bug_reports WHERE id = %s", (bug_id,))
         conn.commit()
+        if row and row.get("image_path"):
+            img_name = os.path.basename(str(row["image_path"]))
+            _delete_media_from_db(img_name)
+            try:
+                local_img = os.path.join("uploads", img_name)
+                if os.path.isfile(local_img):
+                    os.remove(local_img)
+            except Exception:
+                pass
         return {"status": "success"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

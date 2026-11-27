@@ -253,3 +253,15 @@ CREATE TABLE user_chat_threads (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- TABLE: stored_media (Persistent Chunked Binary Storage for Bug Attachments & Prescription Photos)
+CREATE TABLE stored_media (
+    filename VARCHAR(255) NOT NULL,
+    chunk_index INT NOT NULL DEFAULT 0,
+    category VARCHAR(50) NOT NULL DEFAULT 'bug',
+    content_type VARCHAR(100) NOT NULL DEFAULT 'image/jpeg',
+    file_data LONGBLOB NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (filename, chunk_index),
+    INDEX idx_stored_media_category (category)
+);
+
