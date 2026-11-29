@@ -15,6 +15,7 @@ import '../utils/responsive.dart';
 import '../utils/app_toast.dart';
 import 'medical_profile_screen.dart';
 import 'health_progress_screen.dart';
+import '../widgets/nearby_care_sheet.dart';
 
 class ChatScreen extends StatefulWidget {
   final int initialTab;
@@ -4439,6 +4440,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     color: message.triageTier.toUpperCase().contains('RED')
                         ? const Color(0xFFDC2626)
                         : Colors.blue.shade700,
+                    footer: _buildNearbyCareActionButtons(message),
                   ),
                 if (message.foodsToEat.isNotEmpty || message.foodsToAvoid.isNotEmpty)
                   _buildRecommendationCard(title: "Dietary Guidelines", icon: Icons.restaurant_outlined, items: [...message.foodsToEat.map((f) => "✔ $f"), ...message.foodsToAvoid.map((f) => "❌ $f")], color: const Color(0xFF00875A)),
@@ -4455,7 +4457,95 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // --- MODERN NESTED CARDS ---
-  Widget _buildRecommendationCard({required String title, required IconData icon, required List<String> items, required Color color}) {
+  Widget _buildNearbyCareActionButtons(ChatMessage message) {
+    final bool isRed = message.triageTier.toUpperCase().contains('RED');
+    if (isRed) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: () => NearbyCareSheet.show(
+              context,
+              initialCategory: 'hospital',
+            ),
+            icon: const Icon(Icons.local_hospital_rounded, size: 17),
+            label: const Text(
+              'Find Nearest Hospital / ER',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: ElevatedButton.icon(
+              onPressed: () => NearbyCareSheet.show(
+                context,
+                initialCategory: 'pharmacy',
+                recommendedMeds: message.otcMeds,
+              ),
+              icon: const Icon(Icons.local_pharmacy_rounded, size: 15),
+              label: const Text(
+                'Nearest Botika',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1D4ED8),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => NearbyCareSheet.show(
+                context,
+                initialCategory: 'barangay',
+                recommendedMeds: message.otcMeds,
+              ),
+              icon: const Icon(Icons.account_balance_rounded, size: 15, color: Color(0xFF00875A)),
+              label: const Text(
+                'Nearest Brgy',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF00875A),
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: const Color(0xFFECFDF5),
+                side: const BorderSide(color: Color(0xFF6EE7B7)),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecommendationCard({required String title, required IconData icon, required List<String> items, required Color color, Widget? footer}) {
     if (items.isEmpty) return const SizedBox.shrink();
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -4633,6 +4723,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Text(item, style: TextStyle(color: Colors.grey.shade800, fontSize: 13, height: 1.3)),
             );
           }),
+          ?footer,
         ],
       ),
     );

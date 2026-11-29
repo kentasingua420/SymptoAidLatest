@@ -5,6 +5,8 @@ import bcrypt
 import os 
 import base64
 import hashlib
+import httpx
+from urllib.parse import quote_plus
 from cryptography.fernet import Fernet
 import asyncio
 import io
@@ -111,13 +113,13 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 59
-APP_LATEST_VERSION_NAME = "1.3.28"
+APP_LATEST_VERSION_CODE = 60
+APP_LATEST_VERSION_NAME = "1.3.29"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Doctor Prescription-Aware AI Safety: AI Symptom Checker now reads your saved Doctor Prescriptions (Diagnosis, Medicine, Dosage, Date Issued, and Notes) to prevent drug conflicts, duplicate doses, and missed side effects while keeping Dependent consultations strictly isolated.\n"
-    "• Upgraded Zero-Error Gemini Flash Failover: Replaced retired/slow models with live-benchmarked Gemini 3.5/3.6 Flash rotation and automatic dead-key cooldown for fast, reliable responses.\n"
-    "• Improved Manual-Reply Continuity: Typing follow-up answers directly in chat now transitions cleanly into final assessment without re-asking intake questions."
+    "• Nearest Botika / Pharmacy Finder: Tap 'Nearest Botika' under recommended OTC medicines to automatically detect your live GPS location and list the closest pharmacies with distance and turn-by-turn Google Maps directions.\n"
+    "• Nearest Barangay Health Center (Free Meds): Tap 'Nearest Brgy' to find nearby Barangay Health Centers, RHUs, and Barangay Halls where residents can inquire about free basic medicines and primary checkups.\n"
+    "• Emergency Hospital / ER Locator: RED triage alerts now include a one-tap 'Find Nearest Hospital / ER' button with live GPS prompts and pull-to-refresh."
 )
 
 @app.get("/api/app-version")
@@ -7234,6 +7236,846 @@ async def delete_bug(bug_id: int, authorization: str = Header(None)):
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()
+
+
+# --- NEARBY BOTIKA / PHARMACY, BARANGAY HEALTH CENTER (FREE MEDS), & HOSPITAL ER FINDER ---
+# 100% Free OpenStreetMap (Nominatim + Overpass API) with multi-mirror failover & in-memory TTL cache.
+# Strictly isolated from ai_engine.py — zero impact on AI chat reply speed or startup time.
+_NEARBY_PLACES_CACHE: dict[tuple, tuple[float, dict]] = {}
+_GEOCODE_CACHE: dict[str, tuple[float, dict]] = {}
+_NEARBY_CACHE_TTL_SEC = 600.0
+_GEOCODE_CACHE_TTL_SEC = 1800.0
+_OSM_HEADERS = {
+    "User-Agent": "SymptoAid-PH-HealthAssistant/1.0 (capstone-local-health-finder)",
+    "Accept-Language": "en,fil,ceb",
+}
+_OVERPASS_MIRRORS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+
+
+def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    r = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return int(round(2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))))
+
+
+def _format_distance(meters: int) -> str:
+    if meters < 1000:
+        return f"{meters} m"
+    return f"{meters / 1000.0:.1f} km"
+
+
+def _clean_ph_location_query(raw_location: str) -> str:
+    """Converts saved profile format like 'Central Visayas (Region VII) - Cebu City' into clean PH search text."""
+    loc = (raw_location or "").strip()
+    if not loc or loc.lower() in {"not specified", "none", "unknown", "philippines"}:
+        return ""
+    if " - " in loc:
+        parts = [p.strip() for p in loc.split(" - ") if p.strip()]
+        if len(parts) >= 2:
+            loc = parts[-1]
+    # Remove parenthetical region notes like "(Region VII)"
+    loc = re.sub(r"\([^)]*\)", "", loc).strip(" ,-")
+    if loc and "philippines" not in loc.lower():
+        return f"{loc}, Philippines"
+    return loc
+
+
+async def _osm_forward_geocode(query: str) -> Optional[dict]:
+    cleaned = _clean_ph_location_query(query)
+    if not cleaned:
+        return None
+    cache_key = f"fwd:{cleaned.lower()}"
+    now = time.time()
+    cached = _GEOCODE_CACHE.get(cache_key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    # Try cleaned query plus variant without leading "Barangay "/"Brgy " (OSM often indexes "Babag, Lapu-Lapu" directly)
+    variants = [cleaned]
+    no_brgy = re.sub(r"^(?:barangay|brgy\.?)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+    if no_brgy and no_brgy.lower() != cleaned.lower():
+        variants.append(no_brgy)
+
+    try:
+        async with httpx.AsyncClient(timeout=7.0, headers=_OSM_HEADERS) as client:
+            for q_try in variants:
+                resp = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": q_try,
+                        "format": "jsonv2",
+                        "limit": 3,
+                        "countrycodes": "ph",
+                        "addressdetails": 1,
+                    },
+                )
+                if resp.status_code == 200:
+                    items = resp.json()
+                    if isinstance(items, list) and items:
+                        # Prefer administrative/place match over random street/building if available
+                        top = items[0]
+                        for cand in items:
+                            if str(cand.get("category") or cand.get("class") or "") in ("boundary", "place"):
+                                top = cand
+                                break
+                        addr = top.get("address") or {}
+                        brgy = (
+                            addr.get("quarter")
+                            or addr.get("suburb")
+                            or addr.get("village")
+                            or addr.get("neighbourhood")
+                            or ""
+                        )
+                        city = (
+                            addr.get("city")
+                            or addr.get("town")
+                            or addr.get("municipality")
+                            or addr.get("county")
+                            or addr.get("state")
+                            or ""
+                        )
+                        area_parts = [p for p in [brgy, city] if p]
+                        result = {
+                            "lat": float(top["lat"]),
+                            "lng": float(top["lon"]),
+                            "detected_barangay": brgy,
+                            "resolved_area": ", ".join(area_parts) if area_parts else q_try.replace(", Philippines", ""),
+                        }
+                        _GEOCODE_CACHE[cache_key] = (now + _GEOCODE_CACHE_TTL_SEC, result)
+                        return result
+
+            # Fallback to fast Photon geocoder (Philippines bbox: 116.8,4.5,126.7,21.2)
+            resp = await client.get(
+                "https://photon.komoot.io/api/",
+                params={"q": variants[-1], "limit": 3, "bbox": "116.8,4.5,126.7,21.2"},
+            )
+            if resp.status_code == 200:
+                feats = (resp.json() or {}).get("features") or []
+                if feats:
+                    f0 = feats[0]
+                    coords = (f0.get("geometry") or {}).get("coordinates") or []
+                    props = f0.get("properties") or {}
+                    if len(coords) >= 2:
+                        brgy = str(props.get("district") or props.get("locality") or props.get("name") or "")
+                        city = str(props.get("city") or props.get("county") or props.get("state") or "")
+                        area_parts = [p for p in [brgy, city] if p and p != city] + ([city] if city else [])
+                        result = {
+                            "lat": float(coords[1]),
+                            "lng": float(coords[0]),
+                            "detected_barangay": brgy,
+                            "resolved_area": ", ".join(area_parts) if area_parts else variants[-1].replace(", Philippines", ""),
+                        }
+                        _GEOCODE_CACHE[cache_key] = (now + _GEOCODE_CACHE_TTL_SEC, result)
+                        return result
+    except Exception as e:
+        print(f"[Nearby Places] Forward geocode error for '{cleaned}': {e}")
+    return None
+
+
+async def _osm_reverse_geocode(lat: float, lng: float) -> dict:
+    cache_key = f"rev:{round(lat, 3)}:{round(lng, 3)}"
+    now = time.time()
+    cached = _GEOCODE_CACHE.get(cache_key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    fallback = {"detected_barangay": "", "resolved_area": f"{lat:.4f}, {lng:.4f}"}
+    try:
+        async with httpx.AsyncClient(timeout=7.0, headers=_OSM_HEADERS) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={
+                    "lat": lat,
+                    "lon": lng,
+                    "format": "jsonv2",
+                    "zoom": 16,
+                    "addressdetails": 1,
+                },
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                addr = data.get("address") or {}
+                brgy = (
+                    addr.get("quarter")
+                    or addr.get("suburb")
+                    or addr.get("village")
+                    or addr.get("neighbourhood")
+                    or ""
+                )
+                city = (
+                    addr.get("city")
+                    or addr.get("town")
+                    or addr.get("municipality")
+                    or addr.get("county")
+                    or addr.get("province")
+                    or addr.get("state")
+                    or ""
+                )
+                area_parts = [p for p in [brgy, city] if p]
+                result = {
+                    "detected_barangay": brgy,
+                    "resolved_area": ", ".join(area_parts) if area_parts else fallback["resolved_area"],
+                }
+                _GEOCODE_CACHE[cache_key] = (now + _GEOCODE_CACHE_TTL_SEC, result)
+                return result
+    except Exception as e:
+        print(f"[Nearby Places] Reverse geocode error: {e}")
+    return fallback
+
+
+def _build_overpass_query(category: str, lat: float, lng: float, radius: int) -> str:
+    # Use strictly indexed OSM tag lookups (no slow regex name scans) so Overpass responds in <1-2s!
+    if category == "hospital":
+        body = (
+            f'node["amenity"="hospital"](around:{radius},{lat},{lng});'
+            f'way["amenity"="hospital"](around:{radius},{lat},{lng});'
+            f'node["healthcare"="hospital"](around:{radius},{lat},{lng});'
+            f'way["healthcare"="hospital"](around:{radius},{lat},{lng});'
+        )
+    elif category == "barangay":
+        body = (
+            f'node["amenity"="clinic"](around:{radius},{lat},{lng});'
+            f'way["amenity"="clinic"](around:{radius},{lat},{lng});'
+            f'node["amenity"="doctors"](around:{radius},{lat},{lng});'
+            f'node["healthcare"="clinic"](around:{radius},{lat},{lng});'
+            f'way["healthcare"="clinic"](around:{radius},{lat},{lng});'
+            f'node["healthcare"="centre"](around:{radius},{lat},{lng});'
+            f'way["healthcare"="centre"](around:{radius},{lat},{lng});'
+            f'node["amenity"="townhall"](around:{radius},{lat},{lng});'
+            f'way["amenity"="townhall"](around:{radius},{lat},{lng});'
+            f'node["amenity"="community_centre"](around:{radius},{lat},{lng});'
+            f'way["amenity"="community_centre"](around:{radius},{lat},{lng});'
+            f'node["office"="government"](around:{radius},{lat},{lng});'
+            f'way["office"="government"](around:{radius},{lat},{lng});'
+        )
+    else:  # pharmacy (botika)
+        body = (
+            f'node["amenity"="pharmacy"](around:{radius},{lat},{lng});'
+            f'way["amenity"="pharmacy"](around:{radius},{lat},{lng});'
+            f'node["healthcare"="pharmacy"](around:{radius},{lat},{lng});'
+            f'node["shop"="chemist"](around:{radius},{lat},{lng});'
+        )
+    return f"[out:json][timeout:8];({body});out center 50;"
+
+
+async def _query_single_overpass(mirror: str, query: str) -> Optional[list]:
+    try:
+        async with httpx.AsyncClient(timeout=8.5, headers=_OSM_HEADERS) as client:
+            resp = await client.post(mirror, data={"data": query})
+            if resp.status_code == 200:
+                payload = resp.json()
+                elems = payload.get("elements")
+                if isinstance(elems, list):
+                    return elems
+    except Exception as e:
+        print(f"[Nearby Places] Overpass mirror {mirror} failed: {e}")
+    return None
+
+
+async def _query_overpass_elements(category: str, lat: float, lng: float, radius: int) -> tuple[list, bool]:
+    """Races public Overpass mirrors in parallel so the fastest healthy mirror wins immediately."""
+    query = _build_overpass_query(category, lat, lng, radius)
+    tasks = [asyncio.create_task(_query_single_overpass(m, query)) for m in _OVERPASS_MIRRORS]
+    pending = set(tasks)
+    try:
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                res = t.result()
+                if res is not None:
+                    for p in pending:
+                        p.cancel()
+                    return res, True
+    finally:
+        for p in pending:
+            p.cancel()
+    return [], False
+
+
+def _format_osm_address(tags: dict) -> str:
+    parts = []
+    for k in ("addr:housenumber", "addr:street", "addr:suburb", "addr:quarter", "addr:city", "addr:municipality"):
+        v = str(tags.get(k) or "").strip()
+        if v and v not in parts:
+            parts.append(v)
+    if parts:
+        return ", ".join(parts)
+    return str(tags.get("addr:full") or "").strip()
+
+
+def _parse_overpass_places(elements: list, category: str, origin_lat: float, origin_lng: float) -> list[dict]:
+    excluded_non_health_amenities = {
+        "school", "college", "university", "place_of_worship", "restaurant",
+        "cafe", "fast_food", "bar", "pub", "fuel", "parking", "bank", "atm",
+        "marketplace", "police", "fire_station", "post_office",
+    }
+    seen_keys = set()
+    parsed = []
+
+    for el in elements:
+        tags = el.get("tags") or {}
+        if not isinstance(tags, dict):
+            continue
+
+        el_lat = el.get("lat")
+        el_lng = el.get("lon")
+        if el_lat is None or el_lng is None:
+            center = el.get("center") or {}
+            el_lat = center.get("lat")
+            el_lng = center.get("lon")
+        if el_lat is None or el_lng is None:
+            continue
+
+        el_lat = float(el_lat)
+        el_lng = float(el_lng)
+
+        amenity = str(tags.get("amenity") or "").lower()
+        healthcare = str(tags.get("healthcare") or "").lower()
+        shop = str(tags.get("shop") or "").lower()
+        leisure = str(tags.get("leisure") or "").lower()
+        name = str(tags.get("name") or tags.get("brand") or tags.get("operator") or "").strip()
+        name_lower = name.lower()
+
+        if category == "barangay":
+            is_health_named = bool(
+                re.search(r"(health\s*center|health\s*station|rural\s*health|city\s*health|\brhu\b|\bbhs\b|lying[\s-]*in)", name_lower)
+            )
+            is_barangay_hall = (
+                amenity == "townhall"
+                or bool(re.search(r"barangay|brgy\.?", name_lower)) and (amenity in ("townhall", "community_centre") or str(tags.get("office") or "").lower() == "government" or "hall" in name_lower)
+            )
+            is_clinic = amenity in ("clinic", "doctors") or healthcare in ("clinic", "centre", "doctor")
+
+            # Filter out unrelated barangay shops, gyms, courts, schools, non-health offices, etc.
+            if not (is_health_named or is_barangay_hall or is_clinic):
+                continue
+            if (shop or leisure or amenity in excluded_non_health_amenities) and not is_health_named and not is_barangay_hall:
+                continue
+
+            if not name:
+                if is_barangay_hall:
+                    name = "Barangay Hall"
+                elif is_health_named:
+                    name = "Barangay Health Center"
+                else:
+                    name = "Local Health Clinic"
+
+            if is_health_named:
+                place_type = "Barangay Health Center / RHU"
+                note = "Public health center — inquire here for free basic OTC medicines & checkup"
+                priority = 0
+            elif is_barangay_hall:
+                place_type = "Barangay Hall / Health Desk"
+                note = "Ask at the Barangay Health Desk for free basic medicines or health station referral"
+                priority = 1
+            else:
+                place_type = "Local Health Clinic"
+                note = "Nearby clinic for consultation and primary care"
+                priority = 2
+        elif category == "hospital":
+            if not name:
+                name = "Nearby Hospital / Emergency Care"
+            place_type = "Hospital / Emergency Room"
+            note = "Emergency medical care & doctor evaluation"
+            priority = 0
+        else:  # pharmacy
+            if not name:
+                name = "Local Pharmacy / Botika"
+            place_type = "Botika / Pharmacy"
+            note = "Buy recommended Over-the-Counter (OTC) medicines here"
+            priority = 0
+
+        dedup_key = (re.sub(r"[^a-z0-9]", "", name_lower), round(el_lat, 4), round(el_lng, 4))
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        dist_m = _haversine_meters(origin_lat, origin_lng, el_lat, el_lng)
+        address = _format_osm_address(tags)
+        phone = str(tags.get("phone") or tags.get("contact:phone") or "").strip()
+        hours = str(tags.get("opening_hours") or "").strip()
+
+        parsed.append({
+            "name": name,
+            "place_type": place_type,
+            "note": note,
+            "address": address,
+            "phone": phone,
+            "opening_hours": hours,
+            "lat": round(el_lat, 6),
+            "lng": round(el_lng, 6),
+            "distance_meters": dist_m,
+            "distance_text": _format_distance(dist_m),
+            "directions_url": f"https://www.google.com/maps/dir/?api=1&destination={el_lat:.6f},{el_lng:.6f}",
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={quote_plus(name)}+{el_lat:.6f},{el_lng:.6f}",
+            "_priority": priority,
+        })
+
+    # Sort primarily by distance; within 350m bucket, surface Barangay Health Centers & Halls before generic clinics
+    if category == "barangay":
+        parsed.sort(key=lambda p: (p["distance_meters"] // 400, p["_priority"], p["distance_meters"]))
+    else:
+        parsed.sort(key=lambda p: p["distance_meters"])
+
+    for p in parsed:
+        p.pop("_priority", None)
+    return parsed[:15]
+
+
+def _build_place_dict(
+    name: str,
+    place_type: str,
+    note: str,
+    address: str,
+    phone: str,
+    hours: str,
+    el_lat: float,
+    el_lng: float,
+    origin_lat: float,
+    origin_lng: float,
+    priority: int = 0,
+) -> dict:
+    dist_m = _haversine_meters(origin_lat, origin_lng, el_lat, el_lng)
+    return {
+        "name": name,
+        "place_type": place_type,
+        "note": note,
+        "address": address,
+        "phone": phone,
+        "opening_hours": hours,
+        "lat": round(el_lat, 6),
+        "lng": round(el_lng, 6),
+        "distance_meters": dist_m,
+        "distance_text": _format_distance(dist_m),
+        "directions_url": f"https://www.google.com/maps/dir/?api=1&destination={el_lat:.6f},{el_lng:.6f}",
+        "maps_url": f"https://www.google.com/maps/search/?api=1&query={quote_plus(name)}+{el_lat:.6f},{el_lng:.6f}",
+        "_priority": priority,
+    }
+
+
+def _classify_fast_osm_item(
+    category: str,
+    name: str,
+    osm_key: str,
+    osm_val: str,
+) -> Optional[tuple[str, str, int]]:
+    """Validates category relevance for Photon/Nominatim results and returns (place_type, note, priority)."""
+    nl = (name or "").strip().lower()
+    ok = (osm_key or "").lower()
+    ov = (osm_val or "").lower()
+
+    if not nl or nl in {"pharmacy", "hospital", "clinic", "barangay hall", "health center"}:
+        # Generic unnamed OSM node: still allow if exact OSM tag matches
+        if category == "pharmacy" and ov not in ("pharmacy", "chemist"):
+            return None
+        if category == "hospital" and ov != "hospital":
+            return None
+
+    # Exclude obvious false-positive landmarks/streets/islands
+    if ok in ("highway", "natural", "waterway", "place", "boundary") and ov not in ("townhall", "clinic", "hospital", "pharmacy"):
+        return None
+    if re.search(r"\b(island|street|avenue|road|bridge|pier|wharf|subdivision|parking|atm|school|elementary|high school|university|chapel|church|basketball|gym|resort|hotel)\b", nl):
+        if not re.search(r"(health\s*center|health\s*station|barangay\s*hall|pharmacy|botika|drug|hospital|medical\s*center|clinic)", nl):
+            return None
+
+    if category == "pharmacy":
+        is_pharm_tag = ov in ("pharmacy", "chemist")
+        is_pharm_name = bool(
+            re.search(
+                r"(pharmacy|botika|botica|drugstore|drug\s*store|mercury\s*drug|watsons|rose\s*pharmacy|generika|tgp|threesixty|southstar|medexpress|pharma)",
+                nl,
+            )
+        )
+        if not (is_pharm_tag or is_pharm_name):
+            return None
+        return ("Botika / Pharmacy", "Buy recommended Over-the-Counter (OTC) medicines here", 0)
+
+    if category == "hospital":
+        is_hosp_tag = ov == "hospital"
+        is_hosp_name = bool(
+            re.search(r"(hospital|medical\s*center|medical\s*centre|infirmary|emergency|doctors\s*hospital|med\s*hospital|memorial\s*hospital|district\s*hospital)", nl)
+        )
+        if not (is_hosp_tag or is_hosp_name):
+            return None
+        if re.search(r"\b(veterinary|vet|animal|pet|dental)\b", nl):
+            return None
+        return ("Hospital / Emergency Room", "Emergency medical care & doctor evaluation", 0)
+
+    # category == "barangay"
+    is_health_center = bool(
+        re.search(r"(health\s*center|health\s*station|rural\s*health|city\s*health|\brhu\b|\bbhs\b|lying[\s-]*in)", nl)
+    )
+    is_brgy_hall = (
+        ov == "townhall"
+        or bool(re.search(r"(barangay.*hall|brgy\.?.*hall|barangay\s+office|barangay\s+session)", nl))
+    )
+    is_clinic = (ov in ("clinic", "doctors", "centre") or "clinic" in nl) and not re.search(
+        r"\b(veterinary|vet|animal|pet|dental|derma|aesthetic|skin|optical|eye\s*care|dialysis|diagnostic|laboratory)\b",
+        nl,
+    )
+
+    if is_health_center:
+        return (
+            "Barangay Health Center / RHU",
+            "Public health center — inquire here for free basic OTC medicines & checkup",
+            0,
+        )
+    if is_brgy_hall:
+        return (
+            "Barangay Hall / Health Desk",
+            "Ask at the Barangay Health Desk for free basic medicines or health station referral",
+            1,
+        )
+    if is_clinic:
+        return (
+            "Local Health Clinic",
+            "Nearby clinic for consultation and primary care",
+            2,
+        )
+    return None
+
+
+async def _fetch_photon_places(
+    client: httpx.AsyncClient,
+    q: str,
+    lat: float,
+    lng: float,
+    bbox: str,
+    osm_tag: Optional[str] = None,
+    limit: int = 12,
+) -> list[dict]:
+    params = {"q": q, "lat": lat, "lon": lng, "bbox": bbox, "limit": limit}
+    if osm_tag:
+        params["osm_tag"] = osm_tag
+    try:
+        r = await client.get("https://photon.komoot.io/api/", params=params)
+        if r.status_code == 200:
+            feats = (r.json() or {}).get("features") or []
+            out = []
+            for f in feats:
+                coords = (f.get("geometry") or {}).get("coordinates") or []
+                props = f.get("properties") or {}
+                if len(coords) < 2:
+                    continue
+                addr_parts = [
+                    str(props.get(k) or "").strip()
+                    for k in ("street", "district", "locality", "city", "county")
+                    if str(props.get(k) or "").strip()
+                ]
+                # Deduplicate adjacent identical address parts
+                dedup_addr = []
+                for p in addr_parts:
+                    if p not in dedup_addr:
+                        dedup_addr.append(p)
+                out.append({
+                    "name": str(props.get("name") or "").strip(),
+                    "osm_key": str(props.get("osm_key") or ""),
+                    "osm_val": str(props.get("osm_value") or ""),
+                    "address": ", ".join(dedup_addr),
+                    "lat": float(coords[1]),
+                    "lng": float(coords[0]),
+                })
+            return out
+    except Exception as e:
+        print(f"[Nearby Places] Photon '{q}' error: {e}")
+    return []
+
+
+async def _fetch_nominatim_bounded(
+    client: httpx.AsyncClient,
+    q: str,
+    viewbox: str,
+    limit: int = 12,
+) -> list[dict]:
+    try:
+        r = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": q,
+                "format": "jsonv2",
+                "viewbox": viewbox,
+                "bounded": 1,
+                "countrycodes": "ph",
+                "addressdetails": 1,
+                "limit": limit,
+            },
+        )
+        if r.status_code == 200:
+            items = r.json()
+            if not isinstance(items, list):
+                return []
+            out = []
+            for it in items:
+                addr = it.get("address") or {}
+                disp = str(it.get("display_name") or "")
+                raw_name = str(it.get("name") or "").strip()
+                if not raw_name and disp:
+                    raw_name = disp.split(",")[0].strip()
+                addr_parts = [
+                    str(addr.get(k) or "").strip()
+                    for k in ("road", "suburb", "quarter", "village", "city", "town", "municipality")
+                    if str(addr.get(k) or "").strip()
+                ]
+                dedup_addr = []
+                for p in addr_parts:
+                    if p not in dedup_addr and p.lower() != raw_name.lower():
+                        dedup_addr.append(p)
+                out.append({
+                    "name": raw_name,
+                    "osm_key": str(it.get("category") or it.get("class") or ""),
+                    "osm_val": str(it.get("type") or ""),
+                    "address": ", ".join(dedup_addr),
+                    "lat": float(it["lat"]),
+                    "lng": float(it["lon"]),
+                })
+            return out
+    except Exception as e:
+        print(f"[Nearby Places] Nominatim '{q}' error: {e}")
+    return []
+
+
+async def _query_fast_osm_places(category: str, lat: float, lng: float, radius_m: int) -> tuple[list[dict], bool]:
+    """
+    Fast (<1.5s), zero-API-key hyper-local Philippine nearby place search using Photon + Nominatim Bounded Search.
+    Starts with a tight local neighborhood box (~2.7 km) so closest barangay botikas & health centers rank first,
+    and widens automatically only if fewer than 5 local places are found.
+    """
+    async def _run_pass(deg: float, max_dist: int) -> tuple[list[dict], bool]:
+        photon_bbox = f"{lng - deg:.4f},{lat - deg:.4f},{lng + deg:.4f},{lat + deg:.4f}"
+        nom_viewbox = f"{lng - deg:.4f},{lat + deg:.4f},{lng + deg:.4f},{lat - deg:.4f}"
+
+        async with httpx.AsyncClient(timeout=7.5, headers=_OSM_HEADERS) as client:
+            if category == "barangay":
+                coros = [
+                    _fetch_photon_places(client, "Health Center", lat, lng, photon_bbox, limit=15),
+                    _fetch_photon_places(client, "Barangay Hall", lat, lng, photon_bbox, limit=15),
+                    _fetch_nominatim_bounded(client, "Health Center", nom_viewbox, limit=12),
+                    _fetch_nominatim_bounded(client, "Barangay Hall", nom_viewbox, limit=12),
+                    _fetch_nominatim_bounded(client, "clinic", nom_viewbox, limit=8),
+                ]
+            elif category == "hospital":
+                coros = [
+                    _fetch_photon_places(client, "Hospital", lat, lng, photon_bbox, osm_tag="amenity:hospital", limit=15),
+                    _fetch_photon_places(client, "Medical Center", lat, lng, photon_bbox, limit=10),
+                    _fetch_nominatim_bounded(client, "hospital", nom_viewbox, limit=15),
+                ]
+            else:  # pharmacy
+                coros = [
+                    _fetch_photon_places(client, "Pharmacy", lat, lng, photon_bbox, osm_tag="amenity:pharmacy", limit=15),
+                    _fetch_photon_places(client, "Botika", lat, lng, photon_bbox, limit=12),
+                    _fetch_photon_places(client, "Mercury Drug", lat, lng, photon_bbox, limit=10),
+                    _fetch_photon_places(client, "Rose Pharmacy", lat, lng, photon_bbox, limit=10),
+                    _fetch_photon_places(client, "Generika", lat, lng, photon_bbox, limit=8),
+                    _fetch_photon_places(client, "ThreeSixty", lat, lng, photon_bbox, limit=8),
+                    _fetch_nominatim_bounded(client, "pharmacy", nom_viewbox, limit=15),
+                    _fetch_nominatim_bounded(client, "drugstore", nom_viewbox, limit=10),
+                ]
+
+            batches = await asyncio.gather(*coros, return_exceptions=True)
+
+        raw_items = []
+        any_ok = False
+        for b in batches:
+            if isinstance(b, list):
+                any_ok = True
+                raw_items.extend(b)
+
+        seen_keys = set()
+        parsed = []
+        for item in raw_items:
+            name = item.get("name", "").strip()
+            classified = _classify_fast_osm_item(category, name, item.get("osm_key", ""), item.get("osm_val", ""))
+            if not classified:
+                continue
+            place_type, note, priority = classified
+            el_lat = item["lat"]
+            el_lng = item["lng"]
+            dist_m = _haversine_meters(lat, lng, el_lat, el_lng)
+            if dist_m > max_dist:
+                continue
+
+            dedup_key = (re.sub(r"[^a-z0-9]", "", name.lower()), round(el_lat, 3), round(el_lng, 3))
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+
+            parsed.append(
+                _build_place_dict(
+                    name=name,
+                    place_type=place_type,
+                    note=note,
+                    address=item.get("address", ""),
+                    phone="",
+                    hours="",
+                    el_lat=el_lat,
+                    el_lng=el_lng,
+                    origin_lat=lat,
+                    origin_lng=lng,
+                    priority=priority,
+                )
+            )
+
+        # Always sort strictly nearest-first so closest spots to the user's live GPS always appear at the very top!
+        parsed.sort(key=lambda p: (p["distance_meters"], p["_priority"]))
+        for p in parsed:
+            p.pop("_priority", None)
+        return parsed, any_ok
+
+    # Pass 1: Tight hyper-local radius (~2.7 km) so immediate barangay botikas/centers aren't drowned out by across-bridge cities
+    places, any_ok = await _run_pass(deg=0.025, max_dist=3500)
+
+    # Pass 2: Widen only if fewer than 5 local places found (e.g., hospitals or rural barangays)
+    if len(places) < 5:
+        wider_places, wide_ok = await _run_pass(deg=0.065, max_dist=max(radius_m, 8000))
+        any_ok = any_ok or wide_ok
+        seen = {(re.sub(r"[^a-z0-9]", "", p["name"].lower()), round(p["lat"], 3), round(p["lng"], 3)) for p in places}
+        for wp in wider_places:
+            k = (re.sub(r"[^a-z0-9]", "", wp["name"].lower()), round(wp["lat"], 3), round(wp["lng"], 3))
+            if k not in seen:
+                places.append(wp)
+                seen.add(k)
+        places.sort(key=lambda p: p["distance_meters"])
+
+    return places[:15], any_ok
+
+
+def _build_google_maps_search_url(category: str, resolved_area: str, lat: Optional[float], lng: Optional[float]) -> str:
+    if category == "barangay":
+        term = "Barangay Health Center OR Barangay Hall"
+    elif category == "hospital":
+        term = "Hospital Emergency Room"
+    else:
+        term = "Pharmacy Botika"
+
+    if resolved_area and not re.match(r"^-?\d+\.\d+,\s*-?\d+\.\d+$", resolved_area):
+        q = f"{term} near {resolved_area}, Philippines"
+    elif lat is not None and lng is not None:
+        q = f"{term} near {lat:.5f},{lng:.5f}"
+    else:
+        q = f"{term} near me"
+    return f"https://www.google.com/maps/search/?api=1&query={quote_plus(q)}"
+
+
+@app.get("/api/nearby-places")
+async def get_nearby_places(
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    location: Optional[str] = None,
+    category: str = "pharmacy",
+    radius: int = 3500,
+):
+    """
+    Finds nearby Philippine Botikas/Pharmacies, Barangay Health Centers / Barangay Halls (for free meds),
+    or Hospitals/ER using 100% free OpenStreetMap (Nominatim + Overpass) with Google Maps fallback URLs.
+    """
+    cat = (category or "pharmacy").strip().lower()
+    if cat not in {"pharmacy", "barangay", "hospital"}:
+        cat = "pharmacy"
+
+    search_radius = max(500, min(int(radius or 3500), 15000))
+    resolved_area = ""
+    detected_barangay = ""
+    used_gps = False
+
+    if lat is not None and lng is not None:
+        used_gps = True
+        rev = await _osm_reverse_geocode(lat, lng)
+        resolved_area = rev.get("resolved_area", "")
+        detected_barangay = rev.get("detected_barangay", "")
+    elif location and location.strip():
+        fwd = await _osm_forward_geocode(location)
+        if fwd:
+            lat = fwd["lat"]
+            lng = fwd["lng"]
+            resolved_area = fwd.get("resolved_area", "")
+            detected_barangay = fwd.get("detected_barangay", "")
+        else:
+            cleaned_loc = _clean_ph_location_query(location).replace(", Philippines", "")
+            return {
+                "status": "fallback",
+                "category": cat,
+                "used_gps": False,
+                "resolved_area": cleaned_loc or location.strip(),
+                "detected_barangay": "",
+                "center": None,
+                "search_radius_m": search_radius,
+                "places": [],
+                "google_maps_search_url": _build_google_maps_search_url(cat, cleaned_loc or location.strip(), None, None),
+                "source": "Google Maps Direct Search Fallback",
+                "cached": False,
+            }
+    else:
+        return {
+            "status": "fallback",
+            "category": cat,
+            "used_gps": False,
+            "resolved_area": "Philippines",
+            "detected_barangay": "",
+            "center": None,
+            "search_radius_m": search_radius,
+            "places": [],
+            "google_maps_search_url": _build_google_maps_search_url(cat, "", None, None),
+            "source": "Google Maps Direct Search Fallback",
+            "cached": False,
+        }
+
+    # Check in-memory TTL cache (~110m spatial grid)
+    cache_key = (cat, round(lat, 3), round(lng, 3), search_radius)
+    now = time.time()
+    cached = _NEARBY_PLACES_CACHE.get(cache_key)
+    if cached and cached[0] > now:
+        cached_payload = dict(cached[1])
+        cached_payload["cached"] = True
+        cached_payload["used_gps"] = used_gps
+        return cached_payload
+
+    # Primary fast path: Parallel Photon + Nominatim Bounded Search (~0.5-1.5s, immune to Overpass 502s)
+    places, ok = await _query_fast_osm_places(cat, lat, lng, search_radius)
+    effective_radius = search_radius
+
+    # Optional secondary fallback to Overpass ONLY if fast path found < 2 places
+    if len(places) < 2:
+        elements, ov_ok = await _query_overpass_elements(cat, lat, lng, max(search_radius, 5000))
+        if ov_ok and elements:
+            ov_places = _parse_overpass_places(elements, cat, lat, lng)
+            seen_names = {re.sub(r"[^a-z0-9]", "", p["name"].lower()) for p in places}
+            for op in ov_places:
+                k = re.sub(r"[^a-z0-9]", "", op["name"].lower())
+                if k not in seen_names:
+                    places.append(op)
+                    seen_names.add(k)
+            places.sort(key=lambda p: p["distance_meters"])
+            places = places[:15]
+            ok = True
+
+    payload = {
+        "status": "ok" if (ok and places) else "fallback",
+        "category": cat,
+        "used_gps": used_gps,
+        "resolved_area": resolved_area,
+        "detected_barangay": detected_barangay,
+        "center": {"lat": round(lat, 6), "lng": round(lng, 6)},
+        "search_radius_m": effective_radius,
+        "places": places,
+        "google_maps_search_url": _build_google_maps_search_url(cat, resolved_area, lat, lng),
+        "source": "OpenStreetMap (Photon + Nominatim)",
+        "cached": False,
+    }
+
+    if ok and places:
+        if len(_NEARBY_PLACES_CACHE) > 300:
+            _NEARBY_PLACES_CACHE.clear()
+        _NEARBY_PLACES_CACHE[cache_key] = (now + _NEARBY_CACHE_TTL_SEC, payload)
+
+    return payload
 
 
 # --- APK DOWNLOAD ENDPOINT ---
