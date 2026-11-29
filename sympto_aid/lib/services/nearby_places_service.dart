@@ -66,6 +66,8 @@ class NearbyPlacesResult {
   final bool usedGps;
   final String resolvedArea;
   final String detectedBarangay;
+  final double? centerLat;
+  final double? centerLng;
   final int searchRadiusM;
   final List<NearbyPlace> places;
   final String googleMapsSearchUrl;
@@ -78,6 +80,8 @@ class NearbyPlacesResult {
     required this.usedGps,
     required this.resolvedArea,
     required this.detectedBarangay,
+    this.centerLat,
+    this.centerLng,
     required this.searchRadiusM,
     required this.places,
     required this.googleMapsSearchUrl,
@@ -170,30 +174,57 @@ class NearbyPlacesService {
     }
   }
 
+  static String _searchTermForCategory(String category) {
+    if (category == 'barangay') return 'barangay health center';
+    if (category == 'hospital') return 'hospital emergency room';
+    return 'pharmacy botika';
+  }
+
   static String buildFallbackGoogleMapsUrl({
     required String category,
     String? area,
     double? lat,
     double? lng,
   }) {
-    final String term;
-    if (category == 'barangay') {
-      term = 'Barangay Health Center OR Barangay Hall';
-    } else if (category == 'hospital') {
-      term = 'Hospital Emergency Room';
-    } else {
-      term = 'Pharmacy Botika';
+    final term = _searchTermForCategory(category);
+    if (lat != null && lng != null) {
+      return 'https://www.google.com/maps/search/${Uri.encodeQueryComponent(term)}/@${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)},17z';
     }
     final cleanArea = (area ?? '').trim();
-    final String query;
-    if (lat != null && lng != null) {
-      query = '$term near ${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}';
-    } else if (cleanArea.isNotEmpty) {
-      query = '$term near $cleanArea, Philippines';
-    } else {
-      query = '$term near me';
-    }
+    final query = cleanArea.isNotEmpty ? '$term near $cleanArea, Philippines' : '$term near me';
     return 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeQueryComponent(query)}';
+  }
+
+  /// Opens Google Maps centered & zoomed-in (street-level z=17) on the user's exact GPS coordinates
+  /// using Android's native `geo:` intent first, with a clean HTTPS web fallback.
+  static Future<bool> openGoogleMapsZoomedSearch({
+    required String category,
+    double? lat,
+    double? lng,
+    String? area,
+    String? fallbackUrl,
+  }) async {
+    final term = _searchTermForCategory(category);
+    if (lat != null && lng != null) {
+      final geoUri = Uri.parse(
+        'geo:${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}?z=17&q=${Uri.encodeQueryComponent(term)}',
+      );
+      try {
+        final ok = await launchUrl(geoUri, mode: LaunchMode.externalApplication);
+        if (ok) return true;
+      } catch (_) {
+        // Fall back to HTTPS Google Maps URL below
+      }
+    }
+    final webUrl = (fallbackUrl != null && fallbackUrl.trim().isNotEmpty)
+        ? fallbackUrl.trim()
+        : buildFallbackGoogleMapsUrl(
+            category: category,
+            area: area,
+            lat: lat,
+            lng: lng,
+          );
+    return openExternalUrl(webUrl);
   }
 
   static Future<NearbyPlacesResult> fetchNearbyPlaces({
@@ -228,6 +259,11 @@ class NearbyPlacesService {
             .whereType<Map<String, dynamic>>()
             .map(NearbyPlace.fromJson)
             .toList();
+        final centerMap = data['center'] is Map<String, dynamic>
+            ? data['center'] as Map<String, dynamic>
+            : null;
+        final resolvedLat = (centerMap?['lat'] as num?)?.toDouble() ?? lat;
+        final resolvedLng = (centerMap?['lng'] as num?)?.toDouble() ?? lng;
 
         return NearbyPlacesResult(
           status: (data['status'] ?? 'ok').toString(),
@@ -235,6 +271,8 @@ class NearbyPlacesService {
           usedGps: data['used_gps'] == true,
           resolvedArea: (data['resolved_area'] ?? locationQuery).toString(),
           detectedBarangay: (data['detected_barangay'] ?? '').toString(),
+          centerLat: resolvedLat,
+          centerLng: resolvedLng,
           searchRadiusM: (data['search_radius_m'] as num?)?.toInt() ?? 3500,
           places: places,
           googleMapsSearchUrl: (data['google_maps_search_url'] ?? '').toString().isNotEmpty
@@ -242,8 +280,8 @@ class NearbyPlacesService {
               : buildFallbackGoogleMapsUrl(
                   category: category,
                   area: locationQuery,
-                  lat: lat,
-                  lng: lng,
+                  lat: resolvedLat,
+                  lng: resolvedLng,
                 ),
           source: (data['source'] ?? 'OpenStreetMap').toString(),
           notice: notice,
@@ -259,6 +297,8 @@ class NearbyPlacesService {
       usedGps: lat != null && lng != null,
       resolvedArea: locationQuery.isNotEmpty ? locationQuery : 'Your Area',
       detectedBarangay: '',
+      centerLat: lat,
+      centerLng: lng,
       searchRadiusM: 3500,
       places: const [],
       googleMapsSearchUrl: buildFallbackGoogleMapsUrl(

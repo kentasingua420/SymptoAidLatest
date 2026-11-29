@@ -447,9 +447,238 @@ def _init_full_ml_model():
 threading.Thread(target=_init_full_ml_model, daemon=True).start()
 
 # --- 3. HELPER FUNCTIONS ---
+def _load_ph_symptom_lexicon() -> list[tuple[str, str]]:
+    """Loads Cebuano/Tagalog-to-clinical English symptom aliases (<1ms) so Random Forest reads local inputs."""
+    import csv
+    lex_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ph_symptom_lexicon.csv")
+    entries: list[tuple[str, str]] = []
+    if not os.path.exists(lex_path):
+        return entries
+    try:
+        with open(lex_path, "r", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                term = (row.get("local_term") or "").strip().lower()
+                mapped = (row.get("mapped_symptoms") or "").strip().lower().replace("|", " ")
+                if term and mapped:
+                    entries.append((term, mapped))
+    except Exception as e:
+        print(f"[ML Engine] Lexicon load skipped: {e}")
+    return entries
+
+_PH_SYMPTOM_LEXICON = _load_ph_symptom_lexicon()
+
+
+def _load_ph_fda_otc_dataset() -> list[dict]:
+    """Loads curated Philippine FDA-registered OTC/HR products (<2ms) from ph_fda_otc_dataset.csv."""
+    import csv
+    fda_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ph_fda_otc_dataset.csv")
+    items: list[dict] = []
+    if not os.path.exists(fda_path):
+        return items
+    try:
+        with open(fda_path, "r", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                cats = [c.strip().lower() for c in (row.get("symptom_categories") or "").split("|") if c.strip()]
+                if not cats:
+                    continue
+                items.append({
+                    "reg": (row.get("registration_number") or "").strip(),
+                    "brand": (row.get("brand_name") or "").strip(),
+                    "generic": (row.get("generic_name") or "").strip(),
+                    "strength": (row.get("dosage_strength") or "").strip(),
+                    "form": (row.get("dosage_form") or "").strip(),
+                    "cats": set(cats),
+                    "active_group": (row.get("active_group") or "").strip().lower(),
+                    "age_group": (row.get("age_group") or "adult").strip().lower(),
+                    "pregnancy_safe": (row.get("pregnancy_safe") or "no").strip().lower() == "yes",
+                    "hypertension_safe": (row.get("hypertension_safe") or "yes").strip().lower() == "yes",
+                    "hint": (row.get("usage_hint") or "").strip(),
+                })
+    except Exception as e:
+        print(f"[OTC Engine] PH FDA OTC dataset load skipped: {e}")
+    return items
+
+
+_PH_FDA_OTC_ITEMS = _load_ph_fda_otc_dataset()
+
+
+def _select_ph_fda_otc_prompt_block(
+    symptoms_text: str,
+    predicted_disease: str = "",
+    profile: Optional[dict] = None,
+    history_text: str = "",
+) -> str:
+    """
+    Fast (<0.3ms) lookup of up to 5 verified PH FDA OTC/HR options tailored to the patient's exact symptom,
+    age group, pregnancy/hypertension safety, and prior history (preventing repetitive Biogesic/Hydrite output).
+    """
+    if not _PH_FDA_OTC_ITEMS:
+        return ""
+
+    t = f"{symptoms_text or ''} {predicted_disease or ''}".lower()
+    p = profile or {}
+
+    # Detect Pediatric (<12), Pregnancy/Breastfeeding, and Hypertension
+    age_str = str(p.get("age", "")).lower()
+    is_pediatric = bool(
+        (p.get("is_dependent") and str(p.get("relationship", "")).lower() in {"child", "baby", "infant", "toddler", "son", "daughter", "kid"})
+        or "month" in age_str
+        or "mo" in age_str
+    )
+    if not is_pediatric:
+        m_age = re.search(r"\b(\d+)\b", age_str)
+        if m_age:
+            try:
+                is_pediatric = int(m_age.group(1)) < 12
+            except Exception:
+                pass
+
+    preg_str = str(p.get("pregnancy_status", "")).lower()
+    is_maternal = bool(
+        (preg_str and preg_str not in {"none", "not applicable", "not specified", "no"})
+        or re.search(r"\b(pregnant|buntis|mabdos|breastfeeding|nagpapasuso|nagpatotoy)\b", t)
+    )
+    chronic_str = str(p.get("chronic_condition", "")).lower()
+    has_htn = bool(re.search(r"\b(hypertension|high blood|bp|altapresyon)\b", chronic_str + " " + t))
+
+    # Map current complaint strictly to target FDA OTC categories (including Bisaya/Tagalog verb prefixes)
+    target_cats: list[str] = []
+    if re.search(r"\b(diarrhea|lbm|kalibanga|nagkalibanga|gikalibanga|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsuka|nagsusuka|kasukaon|dehydrat|heat exhaustion)\b", t):
+        target_cats.append("diarrhea")
+    if re.search(r"\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b", t):
+        target_cats.append("singaw")
+    if re.search(r"\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|nagmuta|itchy eye|dry eye|eye redness)\b", t):
+        target_cats.append("sore_eyes")
+    if re.search(r"\b(buni|alipunga|ringworm|athlete'?s foot|fungal|tinea)\b", t):
+        target_cats.append("fungal_skin")
+    if re.search(r"\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b", t):
+        target_cats.append("constipation")
+    if re.search(r"\b(vertigo|spinning|dizzy|dizziness|hilo|nahihilo|kalipong|lipong|nalipong|motion sickness)\b", t):
+        target_cats.append("vertigo")
+    if re.search(r"\b(kabuhi|gikabuhi|ginakabuhi|kabuhion|acid|heartburn|gerd|esophagitis|gastritis|hyperacid|sikmura|sinisikmura|bloated|kabag|gas)\b", t):
+        target_cats.append("acid_kabuhi")
+    if re.search(r"\b(stomach cramp|abdominal cramp|hilab|spasm|colic)\b", t):
+        target_cats.append("stomach_cramp")
+    if re.search(r"\b(sore throat|tonsill|strep|laryngitis|tutunlan|lalamunan|swallow|lunok)\b", t):
+        target_cats.append("sore_throat")
+    if re.search(r"\b(dry cough|tuyo.*ubo|uga.*ubo|tickly cough|hacking cough)\b", t):
+        target_cats.append("dry_cough")
+    if re.search(r"\b(phlegm|plema|sputum|wet cough|chesty|productive cough|bronchitis)\b", t):
+        target_cats.append("wet_cough")
+    elif re.search(r"\b(cough|ubo|giubo|nag-ubo|inuubo)\b", t) and "dry_cough" not in target_cats:
+        target_cats.extend(["wet_cough", "dry_cough"])
+    if re.search(r"\b(cold|colds|sipon|sinisipon|sip-on|gisip-on|runny nose|stuffy|congestion|sinus|sneez|bahing)\b", t):
+        target_cats.append("colds")
+    if re.search(r"\b(allergy|allergic|rash|hives|itch|katol|kati|nangangati|pantal|eczema|dermatitis|insect bite)\b", t):
+        target_cats.append("allergy")
+    if re.search(r"\b(tooth|ngipin|ngipon|dental|bagang|gums)\b", t):
+        target_cats.append("toothache")
+    if re.search(r"\b(menstrual|regla|dysmenorrhea|puson|period cramp)\b", t):
+        target_cats.append("menstrual")
+    if re.search(r"\b(wound|cut|scrape|sugat|nasugatan|samad|nasamad|hiwa|gasgas|burn|napaso)\b", t):
+        target_cats.append("wound")
+    if re.search(r"\b(muscle|joint|back pain|likod|bukobuko|neck|leeg|liog|shoulder|sprain|strain|panuhot|piang|pilay|foot|leg|knee|gout|arthritis)\b", t):
+        target_cats.append("body_pain")
+    if re.search(r"\b(headache|migraine|labad|sakit.*ulo)\b", t):
+        target_cats.append("headache")
+    if re.search(r"\b(insomnia|sleepless|can't sleep|cant sleep|cannot sleep|trouble sleeping|dili katulog|diko katulog|hindi makatulog|lisod matulog)\b", t):
+        target_cats.append("insomnia")
+    if re.search(r"\b(fever|hilanat|gihilantan|hilantan|lagnat|nilalagnat|chills|flu|influenza|dengue)\b", t):
+        target_cats.append("fever")
+
+    if not target_cats:
+        return ""
+
+    target_age = "pediatric" if is_pediatric else "adult"
+    hist_lower = (history_text or "").lower()
+    cat_set = set(target_cats)
+    iconic_priority = {
+        "biogesic", "tempra", "calpol", "saridon", "medicol", "advil", "alaxan", "flanax",
+        "skelan", "dolfenal", "solmux", "ascof", "mucosolvan", "robitussin", "sinecod",
+        "neozep", "bioflu", "decolgen", "sinutab", "symdex", "disudrin", "alnix", "virlix",
+        "allerta", "claritin", "benadryl", "allerkid", "kremil", "gaviscon", "maalox",
+        "diatabs", "imodium", "hydrite", "pedialyte", "buscopan", "bonamine", "senokot",
+        "strepsils", "dequadin", "difflam", "bactidol", "daktarin", "betadine", "canesten",
+        "calmoseptine", "caladryl", "salonpas", "voltaren", "eye mo", "tears naturale",
+        "dolan", "restime", "nin jiom", "vicks", "plemex", "loviscol",
+        "erceflora", "tuseran", "rexidol", "panadol", "midol", "katinko", "efficascent",
+        "omega pain", "white flower", "nasatapp", "katialis", "bioderm", "fungisol",
+        "c-lium", "visine", "sleepwell", "sleepasil", "myracof", "muconase", "drixine",
+    }
+
+    candidates = []
+    for item in _PH_FDA_OTC_ITEMS:
+        if item["age_group"] != target_age:
+            continue
+        if not (item["cats"] & cat_set):
+            continue
+        # STRICT HYDRITE/ORS GUARD: NEVER surface ORS unless diarrhea/vomiting/dehydration matched
+        if item["active_group"] == "ors" and "diarrhea" not in cat_set:
+            continue
+        if is_maternal and not item["pregnancy_safe"]:
+            continue
+        if has_htn and not item["hypertension_safe"]:
+            continue
+
+        # Prioritize iconic PH household brands first; demote brands already recommended in recent history
+        brand_l = item["brand"].lower()
+        brand_root = brand_l.split()[0] if brand_l else ""
+        is_iconic = 0 if any(ib in brand_l for ib in iconic_priority) else 1
+        recently_used = 1 if (brand_root and len(brand_root) >= 4 and brand_root in hist_lower) else 0
+        best_rank = min((target_cats.index(c) for c in item["cats"] if c in target_cats), default=99)
+        candidates.append((best_rank, recently_used, is_iconic, item))
+
+    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]["brand"]))
+
+    # Pick up to 5 diverse options across distinct active_groups (mixing pills + non-pills when applicable)
+    picked = []
+    used_groups = set()
+    used_brands = set()
+    for _, _, _, it in candidates:
+        b_key = it["brand"].lower().split()[0]
+        if b_key in used_brands:
+            continue
+        if it["active_group"] in used_groups and len(picked) < 4:
+            continue
+        picked.append(it)
+        used_groups.add(it["active_group"])
+        used_brands.add(b_key)
+        if len(picked) >= 5:
+            break
+    # Fill remaining slots if fewer than 4 picked
+    if len(picked) < 4:
+        for _, _, _, it in candidates:
+            b_key = it["brand"].lower().split()[0]
+            if b_key in used_brands:
+                continue
+            picked.append(it)
+            used_brands.add(b_key)
+            if len(picked) >= 4:
+                break
+
+    if not picked:
+        return ""
+
+    lines = [
+        f"     * VERIFIED PH FDA OTC OPTIONS FOR THIS SYMPTOM ({target_age.upper()}, FDA CPR Registry):"
+    ]
+    for it in picked:
+        gen_clean = it["generic"][:52] + ("..." if len(it["generic"]) > 52 else "")
+        str_clean = it["strength"][:32] + ("..." if len(it["strength"]) > 32 else "")
+        strength_part = f" {str_clean}" if str_clean else ""
+        form_part = f" [{it['form'][:28]}]" if it["form"] else ""
+        lines.append(
+            f"       - {it['brand']} ({gen_clean}{strength_part}){form_part} [FDA Reg: {it['reg']}] — {it['hint']}"
+        )
+    return "\n".join(lines)
+
 def extract_symptom_features(text: str):
-    text = text.lower()
-    features = [1 if sym in text else 0 for sym in SYMPTOMS]
+    t = (text or "").lower()
+    if _PH_SYMPTOM_LEXICON:
+        extras = [mapped for term, mapped in _PH_SYMPTOM_LEXICON if term in t]
+        if extras:
+            t = t + " " + " ".join(extras)
+    features = [1 if sym in t else 0 for sym in SYMPTOMS]
     return np.array([features])
 
 TAGALOG_WORDS = {
@@ -632,7 +861,9 @@ def check_social_greeting_or_gratitude(
         "kasukaon", "kalibanga", "tiil", "liog", "bukobuko", "hawak", "panuhot", "hangak",
         "kabuhi", "gikabuhi", "kabuhion", "ginakabuhi", "pitik-pitik", "nalipasan",
         "samad", "nasamad", "nasamaran", "sugat", "nasugatan", "napaso", "bun-og", "nabun-og",
-        "gipaak", "pinaakan", "nagdugo"
+        "gipaak", "pinaakan", "nagdugo", "nakuyapan", "gikuyapan", "kuyapan", "makuyapan",
+        "nahimatay", "himatay", "faint", "fainted", "fainting", "unconscious", "hubak", "hika",
+        "tutunlan", "dalunggan"
     ]
     for sym in symptom_triggers:
         if re.search(r'\b' + re.escape(sym) + r'\b', t):
@@ -1640,7 +1871,7 @@ def classify_conversational_followup(
         r'\b(crushing|squeezing)\b.*\b(chest|dibdib|dughan)\b',
         r'\b(chest|dibdib|dughan)\b.*\b(radiat|left arm|shortness of breath|difficulty breathing|cold sweat)\b',
         r'\b(shortness of breath|difficulty breathing|unable to breathe|gasping for air|lisod iginhawa|nahihirapan huminga|kinakapos ng hininga)\b',
-        r'\b(vomiting blood|blood in vomit|blood in stool|black tarry|bleeding gums|fainting|loss of consciousness|seizure|convulsion|slurred speech|paralysis|sudden vision loss)\b',
+        r'\b(vomiting blood|blood in vomit|blood in stool|black tarry|bleeding gums|fainting|fainted|passed out|unconscious|loss of consciousness|nakuyapan|gikuyapan|kuyapan|makuyapan|nahimatay|himatay|nawalan ng malay|walang malay|seizure|convulsion|kombulsyon|slurred speech|paralysis|sudden vision loss)\b',
         r'\b(deep gaping|still bleeding|unstoppable bleeding)\b',
         r'\b(dog bite|cat bite|animal bite|kagat ng aso|kagat ng pusa|kinagat|rabies)\b',
     ]
@@ -1876,6 +2107,7 @@ def _enforce_accurate_clinical_triage(
         r'\bconfusion\b',
         r'slurred speech',
         r'\bfainting\b',
+        r'\b(?:fainted|passed\s+out|unconscious|nakuyapan|gikuyapan|kuyapan|makuyapan|nahimatay|himatay|nawalan\s+ng\s+malay|walang\s+malay)\b',
         r'loss of consciousness',
         r'\bseizure\b',
         r'\bconvulsion\b',
@@ -2070,7 +2302,14 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
     has_fever = bool(re.search(r'\b(fever|chills|hilanat|gihilantan|hilantan|lagnat|nilalagnat|feverish)\b', t))
     has_cough = bool(re.search(r'\b(cough|coughing|ubo|inuubo|giubo|plema|phlegm)\b', t))
     has_colds = bool(re.search(r'\b(cold|colds|runny|sipon|sinisipon|sip-on|gisip-on|sneezing|congestion)\b', t))
-    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|sikmura|sinisikmura|diarrhea|kalibanga|nagtatae|tatae|tummy|bloated|vomit|suka|nagsusuka|kasukaon)\b', t))
+    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|sikmura|sinisikmura|diarrhea|lbm|kalibanga|nagtatae|tatae|tummy|bloated|vomit|suka|nagsusuka|kasukaon)\b', t))
+    has_fluid_loss = bool(re.search(r'\b(diarrhea|lbm|kalibanga|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsusuka|dehydrat|heat exhaustion)\b', t))
+    has_wet_cough = bool(re.search(r'\b(phlegm|plema|sputum|wet cough|productive cough|chesty|bronchitis)\b', t))
+    has_dry_cough = bool(re.search(r'\b(dry cough|tuyo.*ubo|uga.*ubo|tickly|hacking)\b', t))
+    has_singaw = bool(re.search(r'\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b', t))
+    has_eye = bool(re.search(r'\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|itchy eye|dry eye|eye redness)\b', t))
+    has_fungal = bool(re.search(r'\b(buni|alipunga|ringworm|athlete\'?s foot|fungal|tinea)\b', t))
+    has_constipation = bool(re.search(r'\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b', t))
     has_body_pain = bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|back|likod|bukobuko|hawak|neck|leeg|liog|shoulder|balikat|wrist|pulso|muscle|joint|sprain|kalamnan)\b', t))
     has_throat = bool(re.search(r'\b(throat|lalamunan|tutunlan|tonsil|swallow|lunok|sore throat)\b', t))
     has_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|gums|bagang)\b', t))
@@ -2112,14 +2351,20 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 ]
             elif has_kabuhi:
                 recs["otc_medications"] = [
-                    "Oral Rehydration Salts (Hydrite / Pedialyte 45) to restore fluids and electrolytes if child is experiencing cold sweats or weakness.",
-                    "Give small sips of warm water and a light biscuit or banana; consult pediatrician if child remains weak or pale."
+                    "Simethicone Pediatric Drops (Restime) for stomach gas, bloating, or discomfort (dosed strictly per pediatrician guidance).",
+                    "Give small sips of warm water and a light biscuit or banana immediately if the child skipped a meal; consult pediatrician if child remains weak or pale."
                 ]
             elif has_stomach:
-                recs["otc_medications"] = [
-                    "Oral Rehydration Salts (Pedialyte 45 / Hydrite) given in small, frequent sips to prevent dehydration.",
-                    "Continue breastmilk or regular milk feeding; consult pediatrician promptly if vomiting persists."
-                ]
+                if has_fluid_loss:
+                    recs["otc_medications"] = [
+                        "Oral Rehydration Salts (Pedialyte 45) given in small, frequent sips to prevent dehydration from diarrhea or vomiting.",
+                        "Continue breastmilk or regular feeding; consult pediatrician promptly if vomiting or watery stools persist."
+                    ]
+                else:
+                    recs["otc_medications"] = [
+                        "Simethicone Pediatric Drops (Restime) for trapped stomach gas or bloating (per pediatrician advice).",
+                        "Offer small warm sips of water and bland soft foods; consult a pediatrician if stomach pain worsens."
+                    ]
             elif has_insomnia:
                 recs["otc_medications"] = [
                     "No OTC painkiller or sleep pill is needed for children — focus on a calm, screen-free bedtime routine.",
@@ -2136,55 +2381,91 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
                 ]
         elif has_dizzy:
             recs["otc_medications"] = [
-                "Meclizine HCl (Bonamine) 25mg for dizziness, vertigo, or motion discomfort (consult doctor if pregnant)",
-                "Oral Rehydration Salts (Hydrite) to quickly restore electrolytes if dizziness is dehydration-related"
+                "Meclizine HCl (Bonamine) 25mg chewable tablet for spinning dizziness (vertigo) or motion discomfort (may cause drowsiness; consult doctor if pregnant)",
+                "Rest seated or lying still in a cool space and sip plain room-temperature water slowly"
+            ]
+        elif has_singaw:
+            recs["otc_medications"] = [
+                "Hexetidine (Bactidol) oral antiseptic gargle for 30 seconds twice daily after meals (do not swallow)",
+                "Miconazole Oral Gel (Daktarin) or Benzydamine (Difflam) soothing spray/gel for painful mouth sores (singaw)"
+            ]
+        elif has_eye:
+            recs["otc_medications"] = [
+                "Lubricating Artificial Tears (Tears Naturale II / Eye Mo Moisturizing) — 1-2 drops as needed for gritty, dry, or irritated eyes",
+                "Cetirizine (Alnix / Allerta) 10mg once daily ONLY if eye itchiness is triggered by allergies (never use steroid drops without a doctor)"
+            ]
+        elif has_fungal:
+            recs["otc_medications"] = [
+                "Clotrimazole Cream (Canesten 1%) — Apply a thin layer to clean, dry affected skin twice daily for ringworm (buni) or athlete's foot",
+                "Keep skin area completely dry and clean; avoid sharing towels or footwear"
+            ]
+        elif has_constipation:
+            recs["otc_medications"] = [
+                "Sennosides (Senokot) or Bisacodyl (Bisacod / Dulcolax) — Short-term bedtime OTC relief for occasional constipation",
+                "Increase water intake and high-fiber fruits (papaya, prunes, oats) before relying on stimulant laxatives"
             ]
         elif has_tooth:
             recs["otc_medications"] = [
-                "Mefenamic Acid (Dolfenal) 500mg or Ibuprofen (Medicol Advance) 400mg taken after meals for acute dental pain",
+                "Mefenamic Acid (Dolfenal) 500mg or Naproxen Sodium (Flanax) taken after meals for acute dental pain",
                 "Warm saltwater mouth rinse (1/2 tsp salt in warm water) every 3-4 hours to soothe inflamed gums",
                 "Consult a licensed dentist promptly for dental evaluation and treatment"
             ]
         elif has_throat:
             recs["otc_medications"] = [
-                "Dequalinium Chloride (Dequadin) or Strepsils lozenge dissolved slowly in mouth every 2-3 hours for throat relief",
-                "Hexetidine (Bactidol) oral antiseptic gargle for 30 seconds twice daily after meals"
+                "Benzydamine (Difflam) or Strepsils / Dequadin lozenge dissolved slowly every 2-3 hours for throat pain",
+                "Hexetidine (Bactidol) or Povidone-Iodine (Betadine) antiseptic throat gargle for 30 seconds twice daily (do not swallow)"
             ]
         elif has_body_pain:
             recs["otc_medications"] = [
-                "Ibuprofen + Paracetamol (Alaxan FR) 1 capsule every 6 hours after meals for muscular or joint pain",
-                "Paracetamol (Biogesic) 500mg every 4-6 hours if you have stomach sensitivity or gastric ulcers"
+                "Topical Relief: Salonpas Medicated Patch or Diclofenac (Voltaren Emulgel) applied directly over the sore muscle or joint",
+                "Naproxen Sodium (Flanax) or Ibuprofen + Paracetamol (Alaxan FR) taken after meals if oral relief is needed (choose only ONE oral pain reliever)"
             ]
         elif has_headache:
             recs["otc_medications"] = [
-                "Paracetamol (Biogesic / Tempra) 500mg every 4-6 hours as needed for headache (max 4,000mg/24 hours)",
-                "Ibuprofen (Medicol Advance) 200mg-400mg taken after meals if tension headache has muscle stiffness"
+                "Paracetamol (Biogesic / Tempra) 500mg or Saridon as needed for tension headache (max 4,000mg Paracetamol/24 hours)",
+                "Ibuprofen (Advil / Medicol Advance) 200mg-400mg taken after meals for throbbing headache or migraine (choose only ONE pain reliever)"
             ]
         elif has_fever:
             recs["otc_medications"] = [
                 "Paracetamol (Biogesic / Tempra) 500mg every 4-6 hours as needed for fever (max 4,000mg/day)"
             ]
         elif has_cough:
-            recs["otc_medications"] = [
-                "Carbocisteine (Solmux) 500mg 3x daily for cough with thick phlegm",
-                "Dextromethorphan (Robitussin DM) for dry irritating cough"
-            ]
+            if has_wet_cough:
+                recs["otc_medications"] = [
+                    "Vitex negundo L. (Ascof Lagundi) 600mg — DOH-recognized Philippine herbal cough relief",
+                    "Carbocisteine (Solmux) 500mg or Ambroxol (Mucosolvan) to loosen and clear thick phlegm (choose ONE cough medicine)"
+                ]
+            elif has_dry_cough:
+                recs["otc_medications"] = [
+                    "Butamirate Citrate (Sinecod Forte) or Dextromethorphan (Robitussin DX) for persistent dry, hacking cough without phlegm",
+                    "Nin Jiom Pei Pa Koa herbal soothing syrup or warm calamansi with honey for throat tickle"
+                ]
+            else:
+                recs["otc_medications"] = [
+                    "Vitex negundo L. (Ascof Lagundi) or Carbocisteine (Solmux) if cough has phlegm",
+                    "Butamirate Citrate (Sinecod Forte) or Robitussin DX if cough is dry without phlegm (choose ONE matching your cough type)"
+                ]
         elif has_colds:
             recs["otc_medications"] = [
-                "Phenylephrine + Chlorphenamine + Paracetamol (Neozep Forte / Bioflu) for colds and nasal congestion",
-                "Cetirizine (Alnix / Virlix) 10mg once daily for allergic rhinitis"
+                "Phenylephrine + Chlorphenamine + Paracetamol (Neozep Forte / Decolgen / Bioflu) for clogged nose and colds (avoid if hypertensive or pregnant)",
+                "Cetirizine (Alnix / Virlix) or Loratadine (Allerta / Claritin) 10mg once daily for sneezing and allergic rhinitis"
             ]
         elif has_kabuhi:
             recs["otc_medications"] = [
-                "Aluminum Hydroxide + Magnesium Hydroxide + Simethicone (Kremil-S) — Chew 1 tablet to neutralize excess stomach acid caused by fasting or coffee",
-                "Sodium Alginate + Sodium Bicarbonate (Gaviscon) — Fast-acting soothing liquid or chewable tablet to protect the stomach lining",
-                "Oral Rehydration Salts (Hydrite) — To quickly restore electrolyte balance if experiencing cold sweats (panugnaw), trembling, or weakness"
+                "Sodium Alginate + Sodium Bicarbonate (Gaviscon Double Action) — Fast-acting liquid or chewable tablet to coat and soothe stomach acid",
+                "Aluminum Hydroxide + Magnesium Hydroxide + Simethicone (Kremil-S / Maalox) — Chew 1 tablet to neutralize excess stomach acid and gas (eat a light biscuit first)"
             ]
         elif has_stomach:
-            recs["otc_medications"] = [
-                "Aluminum Hydroxide + Magnesium Hydroxide + Simethicone (Kremil-S) chewed after meals for hyperacidity/gas",
-                "Oral Rehydration Salts (Hydrite) to replace lost fluids in diarrhea and vomiting"
-            ]
+            if has_fluid_loss:
+                recs["otc_medications"] = [
+                    "Oral Rehydration Salts (Hydrite) — Essential fluid and electrolyte replacement specifically for diarrhea or vomiting",
+                    "Loperamide (Diatabs / Imodium) — For acute non-bloody watery diarrhea in adults (avoid if high fever or blood in stool)"
+                ]
+            else:
+                recs["otc_medications"] = [
+                    "Sodium Alginate (Gaviscon Double Action) or Antacid (Maalox / Kremil-S) for hyperacidity, heartburn, and gas",
+                    "Hyoscine-N-Butylbromide (Buscopan) 10mg if experiencing sharp stomach cramps or abdominal spasms"
+                ]
         elif has_urinary:
             recs["otc_medications"] = [
                 "Drink 2.5 to 3 liters of clean drinking water daily to help flush urinary tract bacteria",
@@ -2629,6 +2910,15 @@ async def call_gemini_analysis(
         skip_questions,
         recent_dialogue=recent_dialogue,
     )
+    # Instant RED Emergency Fast-Path: Never delay acute fainting/unconsciousness/seizure/airway emergencies with a 4-question survey
+    _acute_emergency_rx = re.compile(
+        r'\b(nakuyapan|gikuyapan|kuyapan|makuyapan|nahimatay|himatay|nawalan\s+ng\s+malay|walang\s+malay|'
+        r'unconscious|fainted|passed\s+out|seizure|convulsion|kombulsyon|vomiting\s+blood|nagsuka\s+og\s+dugo|'
+        r'unable\s+to\s+breathe|gasping\s+for\s+air|dili\s+kaginhawa|hindi\s+makahinga)\b',
+        re.IGNORECASE,
+    )
+    if not is_social_chat and _acute_emergency_rx.search(symptoms_text or ""):
+        is_turn_2 = True
     followup_mode = classify_conversational_followup(
         symptoms_text=symptoms_text,
         history_text=history_text,
@@ -2840,6 +3130,13 @@ async def call_gemini_analysis(
     - EMPATHETIC ADDRESS: Address the caregiver directly referring to {prof_name} by name or relationship (e.g., 'Para kay {prof_name}...', 'Para sa iyong {p.get('relationship', 'anak')}...', 'Kumusta po si {prof_name}?').
     """
 
+    ph_fda_otc_block = _select_ph_fda_otc_prompt_block(
+        full_symptom_context,
+        predicted_disease=predicted_disease,
+        profile=p,
+        history_text=history_text,
+    )
+
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
@@ -2898,16 +3195,12 @@ async def call_gemini_analysis(
          * DUPLICATE & INTERACTION CHECK: If a prescribed medicine on file shares an active ingredient or interacts with an OTC option (e.g., patient already has prescribed Paracetamol, Mefenamic Acid, Ibuprofen, Celecoxib, Aspirin, or hypertension maintenance drugs like Losartan/Amlodipine that clash with oral decongestants like Phenylephrine in Neozep/Bioflu), EXPLICITLY reference their doctor prescription by name, warn against duplicating or clashing medications, and recommend a safe non-clashing alternative or advise checking with their prescribing doctor/pharmacist.
          * TREATMENT ADHERENCE & SIDE-EFFECT VIGILANCE: NEVER tell the patient to stop a doctor-prescribed medicine (such as antibiotics or maintenance drugs) without consulting their physician. Respect the doctor's dosage instructions and notes (e.g., completing a 7-day course or taking after meals). If the patient's current symptoms could be a medication side effect (e.g., rash, hives, stomach upset) or worsening of the diagnosed condition on file, explicitly mention it and advise contacting their prescribing physician/clinic.
          * DEPENDENT ISOLATION: If PATIENT DOCTOR PRESCRIPTIONS ON FILE states "Not applicable (Dependent consultation...)", NEVER apply the caregiver's personal prescriptions to the dependent!
-    8. PHILIPPINE HOUSEHOLD PHARMACY BRANDS:
-       - When recommending OTC medications, prioritize recognizable Philippine pharmacy brands:
-         * Fever / Headache: Paracetamol (Biogesic / Tempra), Ibuprofen (Medicol Advance)
-         * Body / Joint / Toothache: Ibuprofen + Paracetamol (Alaxan FR), Mefenamic Acid (Dolfenal)
-         * Cough (with phlegm): Carbocisteine (Solmux), Ambroxol (Ambrolex)
-         * Dry Cough: Dextromethorphan (Robitussin DM)
-         * Colds / Runny nose / Allergy: Neozep Forte, Bioflu, Cetirizine (Alnix / Virlix), Loratadine (Allerta), Saline spray (Sterimar)
-         * Stomach / Acid / Diarrhea: Kremil-S, Gaviscon, Diatabs, Hydrite ORS, Buscopan
-         * Ordinary Wounds / Cuts: Povidone-Iodine (Betadine 10% Solution / Ointment), sterile gauze, Band-Aid, Paracetamol (Biogesic), Mefenamic Acid (Dolfenal)
-         * Animal Bites / Scratches: Immediate 10-15 minute soap & running water flush, Betadine, urgent Animal Bite Treatment Center (ABTC) Rabies Post-Exposure Prophylaxis (PEP) + Anti-Tetanus immunization
+    8. PHILIPPINE FDA-REGISTERED OTC PHARMACY FORMULARY & ANTI-REPETITION RULES:
+       - Prioritize the verified Philippine FDA-registered OTC/Household Remedy options tailored to this patient below (never invent Rx antibiotics):
+{ph_fda_otc_block if ph_fda_otc_block else "         * Match specific Philippine FDA-registered OTC remedies (pills, syrups, topicals, sprays, gargles, eye drops, or DOH herbal Lagundi) to the exact symptom."}
+       - STRICT HYDRITE / ORS RULE (NO REPETITION): Recommend Oral Rehydration Salts (Hydrite / Pedialyte) ONLY when the patient has actual fluid loss (diarrhea/LBM, vomiting, heat exhaustion, or true dehydration). NEVER default to Hydrite for ordinary dizziness/vertigo, simple kabuhi/acid reflux without vomiting, mild fever, or insomnia!
+       - DIVERSE & TARGETED RECOMMENDATIONS: Do NOT repeat the exact same brand (like Biogesic or Kremil-S) across unrelated complaints. Choose the most clinically targeted PH FDA OTC option for the symptom (e.g., topical patches/gels like Salonpas/Voltaren for muscle strain, Bonamine for vertigo, Difflam/Bactidol for throat, Daktarin for singaw, Ascof Lagundi/Solmux/Mucosolvan for wet cough, Sinecod Forte/Robitussin DX for dry cough, Gaviscon/Maalox for acid reflux, Canesten for fungal rash, Tears Naturale/Eye Mo for sore eyes).
+       - Animal Bites / Scratches: Immediate 10-15 minute soap & running water flush, Betadine, urgent Animal Bite Treatment Center (ABTC) Rabies Post-Exposure Prophylaxis (PEP) + Anti-Tetanus immunization.
     9. MATERNAL HEALTH & PREGNANCY / BREASTFEEDING SAFETY (CRITICAL MEDICAL RULE):
        - If Pregnancy/Maternal Status is "Pregnant" or "Breastfeeding", OR the patient mentions being pregnant / nursing:
          a) STRICT CONTRAINDICATION: NEVER recommend NSAIDs (Ibuprofen, Mefenamic Acid, Aspirin, Alaxan FR, Medicol Advance, Advil, Dolfenal) or oral vasoconstrictor decongestants (Pseudoephedrine, Phenylephrine in Neozep/Bioflu). NSAIDs carry severe risks of premature ductus arteriosus closure, oligohydramnios, and maternal bleeding.

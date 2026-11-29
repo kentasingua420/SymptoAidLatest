@@ -273,6 +273,24 @@ class _NearbyCareSheetState extends State<NearbyCareSheet> with WidgetsBindingOb
     }
   }
 
+  Future<void> _openGoogleMapsZoomed(NearbyPlacesResult? res) async {
+    final ok = await NearbyPlacesService.openGoogleMapsZoomedSearch(
+      category: _category,
+      lat: _livePosition?.latitude ?? res?.centerLat,
+      lng: _livePosition?.longitude ?? res?.centerLng,
+      area: res?.resolvedArea,
+      fallbackUrl: res?.googleMapsSearchUrl,
+    );
+    if (!ok && mounted) {
+      AppToast.show(
+        context,
+        message: 'Unable to open Google Maps on this device.',
+        accentColor: const Color(0xFFD97706),
+        icon: Icons.warning_amber_rounded,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = _accentColor(_category);
@@ -524,16 +542,7 @@ class _NearbyCareSheetState extends State<NearbyCareSheet> with WidgetsBindingOb
                     child: SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: () {
-                          final fallbackUrl = (res?.googleMapsSearchUrl ?? '').isNotEmpty
-                              ? res!.googleMapsSearchUrl
-                              : NearbyPlacesService.buildFallbackGoogleMapsUrl(
-                                  category: _category,
-                                  lat: _livePosition?.latitude,
-                                  lng: _livePosition?.longitude,
-                                );
-                          _openUrl(fallbackUrl);
-                        },
+                        onPressed: () => _openGoogleMapsZoomed(res),
                         icon: Icon(Icons.map_outlined, size: 18, color: accent),
                         label: Text(
                           _category == 'barangay'
@@ -1038,16 +1047,7 @@ class _NearbyCareSheetState extends State<NearbyCareSheet> with WidgetsBindingOb
             ),
             const SizedBox(height: 14),
             ElevatedButton.icon(
-              onPressed: () {
-                final url = (res?.googleMapsSearchUrl ?? '').isNotEmpty
-                    ? res!.googleMapsSearchUrl
-                    : NearbyPlacesService.buildFallbackGoogleMapsUrl(
-                        category: _category,
-                        lat: _livePosition?.latitude,
-                        lng: _livePosition?.longitude,
-                      );
-                _openUrl(url);
-              },
+              onPressed: () => _openGoogleMapsZoomed(res),
               icon: const Icon(Icons.map_rounded, size: 18),
               label: const Text('Open in Google Maps'),
               style: ElevatedButton.styleFrom(
