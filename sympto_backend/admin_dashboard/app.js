@@ -267,18 +267,89 @@ function maskName(name) {
     }).join(' ');
 }
 
+function maskPhraseWords(val, maxWords = 8) {
+    if (!val || typeof val !== 'string') return 'None';
+    const trimmed = val.trim().replace(/\s+/g, ' ');
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || lower === 'none' || lower === 'not specified' || lower === 'n/a') {
+        return trimmed || 'None';
+    }
+    const words = trimmed.split(' ');
+    const masked = words.slice(0, maxWords).map(w => {
+        if (w.length <= 2) return w[0] + '*';
+        if (w.length <= 4) return w.slice(0, 2) + '**';
+        return w.slice(0, 3) + '***';
+    });
+    return masked.join(' ') + (words.length > maxWords ? ' ...' : '');
+}
+
+let cachedActivityLogs = [];
+let currentActivityFilter = 'all';
+
+function getActivityCategory(activity) {
+    const act = (activity || '').trim();
+    if (act === 'AI Symptom Consultation' || act === 'Offline Symptom Assessment' || act === 'AI Response Feedback') {
+        return 'chat';
+    }
+    if (act === 'Doctor Prescription Added' || act === 'Doctor Prescription Updated' || act === 'Doctor Prescription Deleted') {
+        return 'rx';
+    }
+    if (act === 'Personal Profile Updated' || act === 'Medical Profile Updated' || act === 'Health Report Exported') {
+        return 'profile';
+    }
+    return 'security';
+}
+
+function updateActivityFilterUI() {
+    const counts = { all: cachedActivityLogs.length, chat: 0, rx: 0, profile: 0, security: 0 };
+    cachedActivityLogs.forEach(item => {
+        const cat = getActivityCategory(item.activity);
+        if (counts[cat] !== undefined) counts[cat]++;
+    });
+    ['all', 'chat', 'rx', 'profile', 'security'].forEach(key => {
+        const countEl = document.getElementById(`actCount-${key}`);
+        if (countEl) countEl.textContent = `(${counts[key]})`;
+        const btn = document.getElementById(`actFilter-${key}`);
+        if (btn) {
+            const isActive = currentActivityFilter === key;
+            btn.style.background = isActive ? '#0284c7' : '#ffffff';
+            btn.style.color = isActive ? '#ffffff' : '#334155';
+            btn.style.borderColor = isActive ? '#0284c7' : '#cbd5e1';
+            btn.style.fontWeight = isActive ? '700' : '600';
+            const icon = btn.querySelector('i');
+            if (icon) {
+                if (isActive) {
+                    icon.style.color = '#ffffff';
+                } else {
+                    const colorMap = { chat: '#0891b2', rx: '#059669', profile: '#4338ca', security: '#d97706' };
+                    icon.style.color = colorMap[key] || '#334155';
+                }
+            }
+        }
+    });
+}
+
+function setActivityFilter(cat) {
+    currentActivityFilter = cat || 'all';
+    updateActivityFilterUI();
+    const filtered = currentActivityFilter === 'all'
+        ? cachedActivityLogs
+        : cachedActivityLogs.filter(item => getActivityCategory(item.activity) === currentActivityFilter);
+    renderActivityLog(filtered);
+}
+
 async function fetchActivityLog() {
     const body = document.getElementById('activityLogBody');
     body.innerHTML = '<tr><td colspan="6" class="loading-row"><i class="fa-solid fa-spinner fa-spin"></i> Loading activity...</td></tr>';
     try {
-        const response = await fetch('/api/admin/activity?limit=150', {
+        const response = await fetch('/api/admin/activity?limit=200', {
             headers: { 'Authorization': `Bearer ${getToken()}` }
         });
         if (response.status === 401) { logout(); return; }
         if (response.ok) {
             const data = await response.json();
-            const logs = data.activities || data.logs || [];
-            renderActivityLog(logs);
+            cachedActivityLogs = data.activities || data.logs || [];
+            setActivityFilter(currentActivityFilter);
         } else {
             body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#ef4444;padding:20px;">Failed to load activity log.</td></tr>';
         }
@@ -289,18 +360,44 @@ async function fetchActivityLog() {
 
 function getActivityBadgeHtml(activity) {
     const act = (activity || '').trim();
-    if (act === 'Account Registration') {
+    if (act === 'AI Symptom Consultation') {
+        return `<span class="badge-status" style="background:#ecfeff; color:#0e7490; border:1px solid #a5f3fc;"><i class="fa-solid fa-robot" style="font-size:9px"></i> AI Symptom Consultation</span>`;
+    } else if (act === 'Offline Symptom Assessment') {
+        return `<span class="badge-status" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4;"><i class="fa-solid fa-house-medical" style="font-size:9px"></i> Offline Assessment</span>`;
+    } else if (act === 'AI Response Feedback') {
+        return `<span class="badge-status" style="background:#eef2ff; color:#4f46e5; border:1px solid #c7d2fe;"><i class="fa-solid fa-thumbs-up" style="font-size:9px"></i> AI Response Feedback</span>`;
+    } else if (act === 'Doctor Prescription Added') {
+        return `<span class="badge-status" style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;"><i class="fa-solid fa-file-prescription" style="font-size:9px"></i> Doctor Prescription Added</span>`;
+    } else if (act === 'Doctor Prescription Updated') {
+        return `<span class="badge-status" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;"><i class="fa-solid fa-file-pen" style="font-size:9px"></i> Doctor Prescription Updated</span>`;
+    } else if (act === 'Doctor Prescription Deleted') {
+        return `<span class="badge-status" style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca;"><i class="fa-solid fa-file-circle-minus" style="font-size:9px"></i> Doctor Prescription Deleted</span>`;
+    } else if (act === 'Account Registration') {
         return `<span class="badge-status" style="background:#ecfdf5; color:#059669; border:1px solid #a7f3d0;"><i class="fa-solid fa-user-plus" style="font-size:9px"></i> Account Registration</span>`;
+    } else if (act === 'User Login') {
+        return `<span class="badge-status" style="background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd;"><i class="fa-solid fa-right-to-bracket" style="font-size:9px"></i> User Login</span>`;
+    } else if (act === 'User Logout') {
+        return `<span class="badge-status" style="background:#f8fafc; color:#475569; border:1px solid #cbd5e1;"><i class="fa-solid fa-right-from-bracket" style="font-size:9px"></i> User Logout</span>`;
     } else if (act === 'Password Change / Reset') {
         return `<span class="badge-status" style="background:#fff7ed; color:#ea580c; border:1px solid #fed7aa;"><i class="fa-solid fa-key" style="font-size:9px"></i> Password Change / Reset</span>`;
     } else if (act === 'Email Change') {
         return `<span class="badge-status" style="background:#eff6ff; color:#0284c7; border:1px solid #bae6fd;"><i class="fa-solid fa-envelope" style="font-size:9px"></i> Email Change</span>`;
     } else if (act === 'Security PIN Setup') {
         return `<span class="badge-status" style="background:#fffbeb; color:#d97706; border:1px solid #fde68a;"><i class="fa-solid fa-shield-halved" style="font-size:9px"></i> Security PIN Setup</span>`;
+    } else if (act === 'Security PIN Removed') {
+        return `<span class="badge-status" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca;"><i class="fa-solid fa-unlock" style="font-size:9px"></i> Security PIN Removed</span>`;
     } else if (act === 'Personal Profile Updated') {
         return `<span class="badge-status" style="background:#faf5ff; color:#7c3aed; border:1px solid #e9d5ff;"><i class="fa-solid fa-id-card" style="font-size:9px"></i> Personal Profile Updated</span>`;
     } else if (act === 'Medical Profile Updated') {
         return `<span class="badge-status" style="background:#eff6ff; color:#4338ca; border:1px solid #c7d2fe;"><i class="fa-solid fa-heart-pulse" style="font-size:9px"></i> Medical Profile Updated</span>`;
+    } else if (act === 'Health Report Exported') {
+        return `<span class="badge-status" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4;"><i class="fa-solid fa-file-arrow-down" style="font-size:9px"></i> Health Report Exported</span>`;
+    } else if (act === 'Bug Report Submitted') {
+        return `<span class="badge-status" style="background:#fff7ed; color:#c2410c; border:1px solid #fed7aa;"><i class="fa-solid fa-bug" style="font-size:9px"></i> Bug Report Submitted</span>`;
+    } else if (act === 'Account Deactivated' || act === 'Account Deletion Requested') {
+        return `<span class="badge-status" style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca;"><i class="fa-solid fa-user-slash" style="font-size:9px"></i> ${escapeActivityHtml(act)}</span>`;
+    } else if (act === 'Account Reactivated') {
+        return `<span class="badge-status" style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;"><i class="fa-solid fa-user-check" style="font-size:9px"></i> Account Reactivated</span>`;
     }
     return `<span class="badge-status" style="background:#f1f5f9; color:#475569; border:1px solid #e2e8f0;"><i class="fa-solid fa-bell" style="font-size:9px"></i> ${escapeActivityHtml(act || 'Activity')}</span>`;
 }
@@ -492,6 +589,149 @@ async function viewEncryptedAuditLog(logId) {
                             <tr>
                                 <td style="padding:8px 0; color:#64748b; font-weight:600;">Phone Number:</td>
                                 <td style="padding:8px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(maskGeneralText(data.phone_number))}</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else if (activity === 'AI Symptom Consultation' || activity === 'Offline Symptom Assessment') {
+            const tier = String(data.triage_tier || 'MONITOR').toUpperCase();
+            const sev = (data.severity_score !== undefined && data.severity_score !== null) ? data.severity_score : 0;
+            const tierPalette = tier === 'RED'
+                ? { bg: '#fef2f2', color: '#dc2626', border: '#fecaca' }
+                : tier === 'YELLOW'
+                    ? { bg: '#fffbeb', color: '#d97706', border: '#fde68a' }
+                    : tier === 'GREEN'
+                        ? { bg: '#ecfdf5', color: '#059669', border: '#a7f3d0' }
+                        : { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' };
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#0e7490; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-robot"></i> AI Triage Audit Summary (Privacy-Masked)
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; font-size:13px;">
+                            <div style="background:${tierPalette.bg}; padding:10px 12px; border-radius:6px; border:1px solid ${tierPalette.border};">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">TRIAGE TIER</div>
+                                <div style="font-weight:800; color:${tierPalette.color}; margin-top:3px; font-size:14px;">${escapeActivityHtml(tier)}</div>
+                            </div>
+                            <div style="background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">SEVERITY</div>
+                                <div style="font-weight:700; color:#0f172a; margin-top:3px; font-size:14px;">${escapeActivityHtml(String(sev))} / 10</div>
+                            </div>
+                            <div style="background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
+                                <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase;">OTC SUGGESTIONS</div>
+                                <div style="font-weight:700; color:#0f172a; margin-top:3px; font-size:14px;">${escapeActivityHtml(String(data.otc_count || 0))} item(s)</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#475569; font-size:12.5px; text-transform:uppercase; margin-bottom:10px;">
+                            Masked Consultation Metadata
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:170px; font-weight:600;">Consultation Stage:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:600;">${escapeActivityHtml(data.consultation_stage || 'Clinical Assessment')}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Patient Profile:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(data.profile_target || 'Account Holder (Self)')}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Symptom Query (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(maskPhraseWords(data.symptom_excerpt || '', 10))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">ML Category (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(data.predicted_condition ? maskPhraseWords(data.predicted_condition, 6) : 'Not classified')}</td>
+                            </tr>
+                        </table>
+                    </div>
+                    <div style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.45;">
+                        <i class="fa-solid fa-lock"></i> <strong>RA 10173 Privacy Protection:</strong> Patient symptom messages are AES-256 encrypted at rest and displayed privacy-masked so administrators can audit consultation activity without reading personal health disclosures.
+                    </div>
+                </div>
+            `;
+        } else if (activity === 'Doctor Prescription Added' || activity === 'Doctor Prescription Updated' || activity === 'Doctor Prescription Deleted') {
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    ${changedFieldsHtml}
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#047857; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-file-prescription"></i> Doctor Prescription Record (Privacy-Masked)
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:175px; font-weight:600;">Action &amp; Reference:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:700;">${escapeActivityHtml(data.action || 'Modified')} (Ref #RX-${escapeActivityHtml(String(data.prescription_id || '—'))})</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Diagnosis (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(maskPhraseWords(data.diagnosis || 'Not specified', 8))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Prescribed Medicine (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(maskPhraseWords(data.prescribed_medicine || 'Not specified', 8))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Dosage Instruction (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(maskPhraseWords(data.dosage_instruction || 'Not specified', 8))}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Issued Date:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:500;">${escapeActivityHtml(data.issued_date || 'Not specified')}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Prescription Photo:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:600;">${data.has_image ? 'Attached (Protected Media)' : 'No photo uploaded'}</td>
+                            </tr>
+                        </table>
+                    </div>
+                    <div style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.45;">
+                        <i class="fa-solid fa-lock"></i> <strong>RA 10173 Privacy Protection:</strong> Prescription diagnosis, medication names, and instructions are AES-256 encrypted and masked on view.
+                    </div>
+                </div>
+            `;
+        } else if (activity === 'AI Response Feedback') {
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#4f46e5; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-thumbs-up"></i> AI Response Feedback (Privacy-Masked)
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:165px; font-weight:600;">Rating Submitted:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:700;">${escapeActivityHtml(data.feedback_rating || 'Submitted')}</td>
+                            </tr>
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Consultation Ref:</td>
+                                <td style="padding:8px 0; color:#0f172a;">#LOG-${escapeActivityHtml(String(data.consultation_ref || '—'))}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Comment (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${data.has_comment ? escapeActivityHtml(maskPhraseWords(data.comment_excerpt || '', 10)) : 'No written comment'}</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else if (activity === 'Bug Report Submitted') {
+            content.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
+                        <div style="font-weight:700; color:#c2410c; font-size:12.5px; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-bug"></i> Bug Report Activity (Privacy-Masked)
+                        </div>
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <tr style="border-bottom:1px solid #f1f5f9;">
+                                <td style="padding:8px 0; color:#64748b; width:165px; font-weight:600;">Screenshot Attached:</td>
+                                <td style="padding:8px 0; color:#0f172a; font-weight:600;">${data.has_screenshot ? 'Yes' : 'No'}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding:8px 0; color:#64748b; font-weight:600;">Description (Masked):</td>
+                                <td style="padding:8px 0; color:#334155; font-family:monospace;">${escapeActivityHtml(maskPhraseWords(data.description_excerpt || '', 10))}</td>
                             </tr>
                         </table>
                     </div>

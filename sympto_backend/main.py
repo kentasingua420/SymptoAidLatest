@@ -612,6 +612,52 @@ def _mask_audit_details_text(details_text: str) -> str:
         str(details_text),
     )
 
+
+def _mask_phrase_words(val: Optional[str], max_words: int = 8) -> str:
+    """Privacy-masks sensitive clinical phrases word-by-word (RA 10173 compliant)."""
+    if not val or not isinstance(val, str):
+        return "None"
+    trimmed = " ".join(val.strip().split())
+    if not trimmed or trimmed.lower() in {"none", "not specified", "n/a"}:
+        return trimmed or "None"
+    words = trimmed.split(" ")
+    masked = []
+    for w in words[:max_words]:
+        if len(w) <= 2:
+            masked.append(w[0] + "*")
+        elif len(w) <= 4:
+            masked.append(w[:2] + "**")
+        else:
+            masked.append(w[:3] + "***")
+    suffix = " ..." if len(words) > max_words else ""
+    return " ".join(masked) + suffix
+
+
+ADMIN_VISIBLE_ACTIVITIES = (
+    "Account Registration",
+    "User Login",
+    "User Logout",
+    "Password Change / Reset",
+    "Email Change",
+    "Security PIN Setup",
+    "Security PIN Removed",
+    "Personal Profile Updated",
+    "Medical Profile Updated",
+    "AI Symptom Consultation",
+    "Offline Symptom Assessment",
+    "AI Response Feedback",
+    "Doctor Prescription Added",
+    "Doctor Prescription Updated",
+    "Doctor Prescription Deleted",
+    "Health Report Exported",
+    "Bug Report Submitted",
+    "Account Deactivated",
+    "Account Reactivated",
+    "Account Deletion Requested",
+    "ACCOUNT_DELETE_REQUESTED",
+)
+_ADMIN_ACTIVITY_IN_SQL = ", ".join(f"'{a}'" for a in ADMIN_VISIBLE_ACTIVITIES)
+
 def log_important_user_activity(conn, user_id: int, activity: str, details: str = "", user_email: str = None, user_name: str = None):
     """Write an audit entry as part of the current database transaction."""
     cursor = None
@@ -1956,6 +2002,15 @@ async def login(request: LoginRequest):
                             cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
                             p_row = cursor.fetchone()
                             user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
+                            log_important_user_activity(
+                                conn,
+                                user["id"],
+                                "User Login",
+                                f"Signed in on trusted device ({(request.device_name or 'Mobile Device')[:40]})",
+                                user_email=email,
+                                user_name=user_full_name,
+                            )
+                            conn.commit()
 
                             cursor.execute("SELECT gender, age, is_completed FROM medical_profiles WHERE user_id = %s", (user["id"],))
                             mp_row = cursor.fetchone()
@@ -1997,6 +2052,15 @@ async def login(request: LoginRequest):
                     has_med_profile = False
                     if mp_row:
                         has_med_profile = bool(mp_row.get("is_completed") or (mp_row.get("gender") not in [None, "", "Not specified"] and mp_row.get("age") not in [None, "", "Not specified"]))
+                    log_important_user_activity(
+                        conn,
+                        user["id"],
+                        "User Login",
+                        "Signed in to SymptoAid account",
+                        user_email=email,
+                        user_name=user_full_name,
+                    )
+                    conn.commit()
 
                     return {"status": "success", "user_id": user["id"], "message": "Login successful", "has_pin": has_pin, "has_medical_profile": has_med_profile, "requires_2fa": False, "full_name": user_full_name}
             except ValueError:
@@ -2088,6 +2152,15 @@ async def verify_2fa_login(request: Verify2FALoginRequest):
         cursor.execute("SELECT full_name FROM user_profiles WHERE user_id = %s", (user["id"],))
         p_row = cursor.fetchone()
         user_full_name = p_row["full_name"] if p_row and p_row.get("full_name") else ""
+        log_important_user_activity(
+            conn,
+            user["id"],
+            "User Login",
+            f"Signed in with Email 2FA verification ({(request.device_name or 'Mobile Device')[:40]})",
+            user_email=email,
+            user_name=user_full_name,
+        )
+        conn.commit()
 
         return {
             "status": "success",
@@ -2170,6 +2243,7 @@ async def logout_session(request: LogoutSessionRequest):
             cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s AND device_id = %s", (request.user_id, request.device_id))
         else:
             cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s", (request.user_id,))
+        log_important_user_activity(conn, request.user_id, "User Logout", "User signed out of active session")
         conn.commit()
         return {"status": "success"}
     except Exception as e:
@@ -2320,9 +2394,10 @@ async def deactivate_account(request: UserDeleteRequest):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("UPDATE users SET account_status = 'DEACTIVATED' WHERE id = %s", (request.user_id,))
-        conn.commit()
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="User not found")
+        log_important_user_activity(conn, request.user_id, "Account Deactivated", "Account voluntarily deactivated by user")
+        conn.commit()
         return {"status": "success", "message": "Account deactivated successfully"}
     except mysql.connector.Error as err:
         raise HTTPException(status_code=500, detail=str(err))
@@ -2346,16 +2421,12 @@ async def request_account_deletion(request: UserDeleteRequest):
             cursor.execute("DELETE FROM user_active_sessions WHERE user_id = %s", (request.user_id,))
         except Exception:
             pass
-        try:
-            cursor.execute("SELECT email FROM users WHERE id = %s", (request.user_id,))
-            urow = cursor.fetchone()
-            uemail = urow.get("email", "") if urow else ""
-            cursor.execute(
-                "INSERT INTO user_activity_logs (user_id, user_email, user_name, activity, details) VALUES (%s, %s, '', 'ACCOUNT_DELETE_REQUESTED', 'Scheduled for 15-day deletion')",
-                (request.user_id, uemail)
-            )
-        except Exception:
-            pass
+        log_important_user_activity(
+            conn,
+            request.user_id,
+            "Account Deletion Requested",
+            "Account scheduled for 15-day permanent deletion",
+        )
         conn.commit()
         pht_sched = to_pht(scheduled_date)
         return {
@@ -2380,6 +2451,7 @@ async def reactivate_account(request: UserDeleteRequest):
             "UPDATE users SET account_status = 'ACTIVE', delete_requested = FALSE, deletion_scheduled_at = NULL WHERE id = %s",
             (request.user_id,)
         )
+        log_important_user_activity(conn, request.user_id, "Account Reactivated", "Account reactivated and restored to active status")
         conn.commit()
         return {"status": "success", "message": "Account reactivated successfully"}
     except mysql.connector.Error as err:
@@ -2520,6 +2592,7 @@ async def remove_pin(request: PinRequest):
         if user and user['pin_hash']:
             if bcrypt.checkpw(request.current_pin.encode('utf-8'), user['pin_hash'].encode('utf-8')):
                 cursor.execute("UPDATE users SET pin_hash = NULL WHERE id = %s", (request.user_id,))
+                log_important_user_activity(conn, request.user_id, "Security PIN Removed", "4-digit security PIN removed by account owner")
                 conn.commit()
                 return {"status": "success", "message": "PIN removed"}
         raise HTTPException(status_code=401, detail="Incorrect PIN")
@@ -3583,22 +3656,17 @@ async def get_admin_activity(limit: int = 100, authorization: str = Header(None)
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT id, user_id, user_email, user_name, activity, details, created_at
             FROM user_activity_logs
-            WHERE activity IN (
-                'Account Registration',
-                'Password Change / Reset',
-                'Email Change',
-                'Security PIN Setup',
-                'Personal Profile Updated',
-                'Medical Profile Updated'
-            )
+            WHERE activity IN ({_ADMIN_ACTIVITY_IN_SQL})
             ORDER BY created_at DESC, id DESC
             LIMIT %s
         """, (limit,))
         activities = cursor.fetchall()
         for a in activities:
+            if a.get("activity") == "ACCOUNT_DELETE_REQUESTED":
+                a["activity"] = "Account Deletion Requested"
             if a.get("created_at"):
                 a["created_at"] = a["created_at"].isoformat()
             details_str = str(a.get("details") or "")
@@ -4666,8 +4734,20 @@ async def add_prescription(request: PrescriptionRequest):
             "INSERT INTO doctor_prescriptions (user_id, diagnosis, prescribed_medicine, dosage_instruction, notes, prescription_image, issued_date) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (request.user_id, request.diagnosis, request.prescribed_medicine, request.dosage_instruction, request.notes, request.prescription_image, request.issued_date)
         )
+        new_rx_id = cursor.lastrowid
+        rx_audit = {
+            "action": "Added",
+            "prescription_id": new_rx_id,
+            "diagnosis": request.diagnosis or "",
+            "prescribed_medicine": request.prescribed_medicine or "",
+            "dosage_instruction": request.dosage_instruction or "",
+            "issued_date": str(request.issued_date or ""),
+            "has_image": bool(request.prescription_image),
+            "has_notes": bool((request.notes or "").strip()),
+        }
+        log_important_user_activity(conn, request.user_id, "Doctor Prescription Added", encrypt_audit_details(rx_audit))
         conn.commit()
-        return {"status": "success", "prescription_id": cursor.lastrowid}
+        return {"status": "success", "prescription_id": new_rx_id}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -4678,7 +4758,12 @@ async def add_prescription(request: PrescriptionRequest):
 async def update_prescription(prescription_id: int, request: PrescriptionUpdateRequest):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT user_id, diagnosis, prescribed_medicine, dosage_instruction, notes, prescription_image, issued_date FROM doctor_prescriptions WHERE prescription_id=%s",
+            (prescription_id,),
+        )
+        prev_rx = cursor.fetchone()
         if request.prescription_image is not None:
             cursor.execute(
                 "UPDATE doctor_prescriptions SET diagnosis=%s, prescribed_medicine=%s, dosage_instruction=%s, notes=%s, prescription_image=%s, issued_date=%s WHERE prescription_id=%s",
@@ -4689,6 +4774,32 @@ async def update_prescription(prescription_id: int, request: PrescriptionUpdateR
                 "UPDATE doctor_prescriptions SET diagnosis=%s, prescribed_medicine=%s, dosage_instruction=%s, notes=%s, issued_date=%s WHERE prescription_id=%s",
                 (request.diagnosis, request.prescribed_medicine, request.dosage_instruction, request.notes, request.issued_date, prescription_id)
             )
+        if prev_rx and prev_rx.get("user_id"):
+            changed_fields = []
+            if (prev_rx.get("diagnosis") or "") != (request.diagnosis or ""):
+                changed_fields.append("Diagnosis")
+            if (prev_rx.get("prescribed_medicine") or "") != (request.prescribed_medicine or ""):
+                changed_fields.append("Prescribed Medicine")
+            if (prev_rx.get("dosage_instruction") or "") != (request.dosage_instruction or ""):
+                changed_fields.append("Dosage Instruction")
+            if (prev_rx.get("notes") or "") != (request.notes or ""):
+                changed_fields.append("Doctor Notes")
+            if str(prev_rx.get("issued_date") or "") != str(request.issued_date or ""):
+                changed_fields.append("Issued Date")
+            if request.prescription_image is not None and (prev_rx.get("prescription_image") or "") != (request.prescription_image or ""):
+                changed_fields.append("Prescription Photo")
+            rx_audit = {
+                "action": "Updated",
+                "prescription_id": prescription_id,
+                "diagnosis": request.diagnosis or "",
+                "prescribed_medicine": request.prescribed_medicine or "",
+                "dosage_instruction": request.dosage_instruction or "",
+                "issued_date": str(request.issued_date or ""),
+                "has_image": bool(request.prescription_image if request.prescription_image is not None else prev_rx.get("prescription_image")),
+                "has_notes": bool((request.notes or "").strip()),
+                "changed_fields": changed_fields or ["Prescription Record"],
+            }
+            log_important_user_activity(conn, int(prev_rx["user_id"]), "Doctor Prescription Updated", encrypt_audit_details(rx_audit))
         conn.commit()
         return {"status": "success"}
     except Exception as e:
@@ -4703,11 +4814,22 @@ async def delete_prescription(prescription_id: int):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute(
-            "SELECT prescription_image FROM doctor_prescriptions WHERE prescription_id=%s",
+            "SELECT user_id, diagnosis, prescribed_medicine, dosage_instruction, issued_date, prescription_image FROM doctor_prescriptions WHERE prescription_id=%s",
             (prescription_id,),
         )
         row = cursor.fetchone()
         cursor.execute("DELETE FROM doctor_prescriptions WHERE prescription_id=%s", (prescription_id,))
+        if row and row.get("user_id"):
+            rx_audit = {
+                "action": "Deleted",
+                "prescription_id": prescription_id,
+                "diagnosis": row.get("diagnosis") or "",
+                "prescribed_medicine": row.get("prescribed_medicine") or "",
+                "dosage_instruction": row.get("dosage_instruction") or "",
+                "issued_date": str(row.get("issued_date") or ""),
+                "has_image": bool(row.get("prescription_image")),
+            }
+            log_important_user_activity(conn, int(row["user_id"]), "Doctor Prescription Deleted", encrypt_audit_details(rx_audit))
         conn.commit()
         if row and row.get("prescription_image"):
             img_name = os.path.basename(str(row["prescription_image"]))
@@ -5167,6 +5289,40 @@ async def check_symptoms(request: SymptomRequest):
         except Exception as act_err:
             print(f"[ACTIVITY LOG NOTICE] {act_err}")
 
+        # 3. Record privacy-protected AES-256 encrypted AI Symptom Consultation entry for Admin Audit Trail
+        try:
+            if tier == "RED":
+                consult_stage = "Emergency Triage (RED Alert)"
+            elif ai_data.get("is_social"):
+                consult_stage = "General Chat"
+            elif ai_data.get("is_intake_question"):
+                consult_stage = "Initial Symptom Intake"
+            else:
+                consult_stage = "Clinical Assessment"
+
+            recs_audit = ai_data.get("recommendations") or {}
+            otc_items_audit = recs_audit.get("otc_medications", []) if isinstance(recs_audit, dict) else []
+            sev_audit = int(ai_data.get("severity_score", 0)) if ai_data.get("severity_score") is not None else 0
+            consult_payload = {
+                "consultation_stage": consult_stage,
+                "triage_tier": str(tier or "MONITOR").upper(),
+                "severity_score": sev_audit,
+                "profile_target": "Dependent Profile" if dependent_tag else "Account Holder (Self)",
+                "symptom_excerpt": (request.symptoms_text or "").strip()[:160],
+                "predicted_condition": str(ai_data.get("ml_prediction") or ai_data.get("predicted_disease") or "").strip(),
+                "otc_count": len(otc_items_audit) if isinstance(otc_items_audit, list) else 0,
+            }
+            log_important_user_activity(
+                conn_log,
+                user_id,
+                "AI Symptom Consultation",
+                encrypt_audit_details(consult_payload),
+                user_email=profile.get("email", ""),
+                user_name=profile.get("full_name", "User"),
+            )
+        except Exception as consult_audit_err:
+            print(f"[CONSULT AUDIT LOG NOTICE] {consult_audit_err}")
+
         conn_log.commit()
     except mysql.connector.Error as db_err:
         print(f"\n--- DATABASE SAVE ERROR (MySQL) ---")
@@ -5384,11 +5540,21 @@ async def check_symptoms_stream(request: SymptomRequest):
 async def save_chat_feedback(request: FeedbackRequest):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
         if request.comment:
             cursor.execute("UPDATE symptom_logs SET user_feedback = %s, admin_comment = %s WHERE id = %s", (request.feedback, request.comment, request.log_id))
         else:
             cursor.execute("UPDATE symptom_logs SET user_feedback = %s WHERE id = %s", (request.feedback, request.log_id))
+        cursor.execute("SELECT user_id FROM symptom_logs WHERE id = %s", (request.log_id,))
+        log_owner = cursor.fetchone()
+        if log_owner and log_owner.get("user_id"):
+            fb_payload = {
+                "feedback_rating": str(request.feedback or "").strip().title() or "Submitted",
+                "has_comment": bool((request.comment or "").strip()),
+                "comment_excerpt": (request.comment or "").strip()[:140],
+                "consultation_ref": request.log_id,
+            }
+            log_important_user_activity(conn, int(log_owner["user_id"]), "AI Response Feedback", encrypt_audit_details(fb_payload))
         conn.commit()
         return {"status": "success"}
     except Exception as e:
@@ -5627,6 +5793,23 @@ async def export_medical_report(user_id: int, log_id: Optional[int] = None):
                 ORDER BY sl.created_at DESC, sl.id DESC
             """, (user_id,))
         logs = cursor.fetchall()
+        try:
+            report_scope = (
+                f"Exported single consultation PDF report (Ref #{log_id})"
+                if log_id is not None
+                else f"Exported full clinical summary PDF ({len(logs)} consultation record(s))"
+            )
+            log_important_user_activity(
+                conn,
+                user_id,
+                "Health Report Exported",
+                report_scope,
+                user_email=profile.get("email", ""),
+                user_name=profile.get("full_name", ""),
+            )
+            conn.commit()
+        except Exception:
+            pass
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database error: {e}")
@@ -6192,6 +6375,29 @@ def _format_masked_audit_summary(activity: str, details_raw: str) -> tuple:
         changed_prefix = f"Changed: {', '.join(changed[:3])} | " if isinstance(changed, list) and changed else ""
         return f"{changed_prefix}Name: {_mask_name(decoded.get('full_name'))} | Email: {_mask_email(decoded.get('email'))}", decoded
 
+    if activity in ("AI Symptom Consultation", "Offline Symptom Assessment") and isinstance(decoded, dict):
+        tier = str(decoded.get("triage_tier") or "MONITOR").upper()
+        sev = decoded.get("severity_score", 0)
+        stage = str(decoded.get("consultation_stage") or "Consultation")
+        sym_m = _mask_phrase_words(decoded.get("symptom_excerpt") or "", max_words=5)
+        return f"Tier: {tier} (Sev {sev}/10) | {stage} | Query: {sym_m}", decoded
+
+    if activity in ("Doctor Prescription Added", "Doctor Prescription Updated", "Doctor Prescription Deleted") and isinstance(decoded, dict):
+        diag_m = _mask_phrase_words(decoded.get("diagnosis") or "Not specified", max_words=4)
+        med_m = _mask_phrase_words(decoded.get("prescribed_medicine") or "Not specified", max_words=4)
+        img_tag = " | Photo: Yes" if decoded.get("has_image") else ""
+        return f"Dx: {diag_m} | Med: {med_m}{img_tag}", decoded
+
+    if activity == "AI Response Feedback" and isinstance(decoded, dict):
+        rating = str(decoded.get("feedback_rating") or "Submitted")
+        comment_m = _mask_phrase_words(decoded.get("comment_excerpt") or "", max_words=5) if decoded.get("has_comment") else "No comment"
+        return f"Rating: {rating} | Note: {comment_m}", decoded
+
+    if activity == "Bug Report Submitted" and isinstance(decoded, dict):
+        desc_m = _mask_phrase_words(decoded.get("description_excerpt") or "", max_words=5)
+        ss = "Yes" if decoded.get("has_screenshot") else "No"
+        return f"Issue: {desc_m} | Screenshot: {ss}", decoded
+
     return _mask_audit_details_text(details_str), decoded
 
 
@@ -6219,21 +6425,17 @@ async def export_admin_activity_pdf(
                 raise HTTPException(status_code=404, detail="Activity log entry not found.")
         else:
             cursor.execute(
-                """SELECT id, user_id, user_email, user_name, activity, details, created_at
+                f"""SELECT id, user_id, user_email, user_name, activity, details, created_at
                    FROM user_activity_logs
-                   WHERE activity IN (
-                       'Account Registration',
-                       'Password Change / Reset',
-                       'Email Change',
-                       'Security PIN Setup',
-                       'Personal Profile Updated',
-                       'Medical Profile Updated'
-                   )
+                   WHERE activity IN ({_ADMIN_ACTIVITY_IN_SQL})
                    ORDER BY created_at DESC, id DESC
                    LIMIT %s""",
                 (limit,),
             )
             rows = cursor.fetchall() or []
+            for r in rows:
+                if r.get("activity") == "ACCOUNT_DELETE_REQUESTED":
+                    r["activity"] = "Account Deletion Requested"
     except HTTPException:
         raise
     except Exception as e:
@@ -6304,6 +6506,37 @@ async def export_admin_activity_pdf(
                 ("Updated Full Name", _mask_name(decoded.get("full_name"))),
                 ("Updated Email Address", _mask_email(decoded.get("email"))),
                 ("Phone Number", _mask_general_text(decoded.get("phone_number") or "Not specified")),
+            ]
+        elif activity in ("AI Symptom Consultation", "Offline Symptom Assessment") and isinstance(decoded, dict):
+            detail_rows = [
+                ("Consultation Stage", str(decoded.get("consultation_stage") or "Clinical Assessment")),
+                ("Triage Tier & Severity", f"{str(decoded.get('triage_tier') or 'MONITOR').upper()}  (Severity {decoded.get('severity_score', 0)}/10)"),
+                ("Patient Target", str(decoded.get("profile_target") or "Account Holder (Self)")),
+                ("Symptom Query (Masked)", _mask_phrase_words(decoded.get("symptom_excerpt") or "Not recorded", max_words=10)),
+                ("ML Condition Category (Masked)", _mask_phrase_words(decoded.get("predicted_condition") or "Not classified", max_words=6)),
+                ("OTC Recommendations Count", f"{int(decoded.get('otc_count') or 0)} option(s) suggested"),
+                ("Privacy Protection", "Raw symptom text & clinical narrative masked under RA 10173 Data Privacy Policy."),
+            ]
+        elif activity in ("Doctor Prescription Added", "Doctor Prescription Updated", "Doctor Prescription Deleted") and isinstance(decoded, dict):
+            detail_rows = [
+                ("Prescription Action", f"Doctor Prescription {decoded.get('action') or 'Modified'} (Ref #RX-{decoded.get('prescription_id') or '-'})"),
+                ("Diagnosis (Masked)", _mask_phrase_words(decoded.get("diagnosis") or "Not specified", max_words=8)),
+                ("Prescribed Medicine (Masked)", _mask_phrase_words(decoded.get("prescribed_medicine") or "Not specified", max_words=8)),
+                ("Dosage Instruction (Masked)", _mask_phrase_words(decoded.get("dosage_instruction") or "Not specified", max_words=8)),
+                ("Issued Date", str(decoded.get("issued_date") or "Not specified")),
+                ("Prescription Photo Attached", "Yes (Encrypted media stored)" if decoded.get("has_image") else "No"),
+                ("Privacy Protection", "Doctor prescription details encrypted at rest and masked under RA 10173."),
+            ]
+        elif activity == "AI Response Feedback" and isinstance(decoded, dict):
+            detail_rows = [
+                ("Feedback Rating", str(decoded.get("feedback_rating") or "Submitted")),
+                ("Consultation Ref", f"#LOG-{decoded.get('consultation_ref') or '-'}"),
+                ("Comment (Masked)", _mask_phrase_words(decoded.get("comment_excerpt") or "None", max_words=10) if decoded.get("has_comment") else "No written comment"),
+            ]
+        elif activity == "Bug Report Submitted" and isinstance(decoded, dict):
+            detail_rows = [
+                ("Screenshot Attached", "Yes" if decoded.get("has_screenshot") else "No"),
+                ("Report Summary (Masked)", _mask_phrase_words(decoded.get("description_excerpt") or "Not specified", max_words=10)),
             ]
         else:
             detail_rows = [
@@ -6462,6 +6695,19 @@ async def save_offline_log(req: OfflineLogRequest):
             "INSERT IGNORE INTO hidden_symptom_logs (user_id, log_id) VALUES (%s, %s)",
             (req.user_id, log_id)
         )
+        try:
+            offline_audit = {
+                "consultation_stage": "Offline Assessment Synced",
+                "triage_tier": tier,
+                "severity_score": severity,
+                "profile_target": "Account Holder (Self)",
+                "symptom_excerpt": (req.symptoms_text or "").strip()[:160],
+                "predicted_condition": "",
+                "otc_count": len(req.otc_medications or []),
+            }
+            log_important_user_activity(conn, req.user_id, "Offline Symptom Assessment", encrypt_audit_details(offline_audit))
+        except Exception:
+            pass
         conn.commit()
         cursor.close()
         conn.close()
@@ -7165,6 +7411,11 @@ async def report_bug(
             "INSERT INTO bug_reports (user_id, description, image_path) VALUES (%s, %s, %s)",
             (user_id, description, image_path)
         )
+        bug_audit = {
+            "has_screenshot": bool(image_path),
+            "description_excerpt": (description or "").strip()[:140],
+        }
+        log_important_user_activity(conn, user_id, "Bug Report Submitted", encrypt_audit_details(bug_audit))
         conn.commit()
         return {"status": "success"}
     except Exception as e:

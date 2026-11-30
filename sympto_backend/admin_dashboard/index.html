@@ -529,7 +529,7 @@
                                 <i class="fa-solid fa-shield-halved" style="color:#0284c7;"></i> Audit Trail
                             </span>
                         </div>
-                        <p>Complete audit log of critical account modifications, security changes, and medical record updates.</p>
+                        <p>Complete privacy-masked audit trail of AI consultations, doctor prescriptions, security events, and medical profile updates.</p>
                     </div>
                     <div style="display: flex; gap: 10px; align-items: center;">
                         <button class="btn-primary" onclick="downloadActivityAuditPdf()" style="background-color:#0f766e;" onmouseover="this.style.backgroundColor='#0d9488'" onmouseout="this.style.backgroundColor='#0f766e'">
@@ -542,6 +542,30 @@
                             <i class="fa-solid fa-trash-can"></i> Clear All Logs
                         </button>
                     </div>
+                </div>
+
+                <!-- Category Filter Bar + Privacy Indicator -->
+                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:14px;">
+                    <div id="activityFilterBar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <button class="act-filter-pill active" id="actFilter-all" onclick="setActivityFilter('all')" style="padding:6px 13px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid #0284c7; background:#0284c7; color:#ffffff; transition:all 0.15s ease;">
+                            All <span id="actCount-all" style="opacity:0.9; margin-left:3px;">(0)</span>
+                        </button>
+                        <button class="act-filter-pill" id="actFilter-chat" onclick="setActivityFilter('chat')" style="padding:6px 13px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; border:1px solid #cbd5e1; background:#ffffff; color:#334155; transition:all 0.15s ease;">
+                            <i class="fa-solid fa-robot" style="margin-right:4px; color:#0891b2;"></i>AI Chat <span id="actCount-chat" style="opacity:0.75; margin-left:3px;">(0)</span>
+                        </button>
+                        <button class="act-filter-pill" id="actFilter-rx" onclick="setActivityFilter('rx')" style="padding:6px 13px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; border:1px solid #cbd5e1; background:#ffffff; color:#334155; transition:all 0.15s ease;">
+                            <i class="fa-solid fa-file-prescription" style="margin-right:4px; color:#059669;"></i>Prescriptions <span id="actCount-rx" style="opacity:0.75; margin-left:3px;">(0)</span>
+                        </button>
+                        <button class="act-filter-pill" id="actFilter-profile" onclick="setActivityFilter('profile')" style="padding:6px 13px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; border:1px solid #cbd5e1; background:#ffffff; color:#334155; transition:all 0.15s ease;">
+                            <i class="fa-solid fa-heart-pulse" style="margin-right:4px; color:#4338ca;"></i>Profile &amp; Records <span id="actCount-profile" style="opacity:0.75; margin-left:3px;">(0)</span>
+                        </button>
+                        <button class="act-filter-pill" id="actFilter-security" onclick="setActivityFilter('security')" style="padding:6px 13px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; border:1px solid #cbd5e1; background:#ffffff; color:#334155; transition:all 0.15s ease;">
+                            <i class="fa-solid fa-shield-halved" style="margin-right:4px; color:#d97706;"></i>Security &amp; Account <span id="actCount-security" style="opacity:0.75; margin-left:3px;">(0)</span>
+                        </button>
+                    </div>
+                    <span style="display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; font-size:11.5px; font-weight:700;">
+                        <i class="fa-solid fa-lock"></i> Privacy Masked &bull; RA 10173 Protected
+                    </span>
                 </div>
 
                 <div class="users-card" style="padding: 0; overflow: hidden;">
@@ -1068,6 +1092,6 @@
         </main>
     </div>
 
-    <script src="app.js?v=37"></script>
+    <script src="app.js?v=38"></script>
 </body>
 </html>
