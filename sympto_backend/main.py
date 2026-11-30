@@ -1370,7 +1370,7 @@ from email.utils import formataddr
 # --- Email Delivery Helpers (Brevo HTTP primary, Resend, SMTP fallback) ---
 async def _send_via_brevo(to_email: str, subject: str, html_body: str, plain_text: str = "") -> bool:
     """Send email via Brevo (Sendinblue) HTTP API. Works on Render for ALL recipient emails (300/day free)."""
-    api_key = os.getenv("BREVO_API_KEY", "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")
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
     if not api_key:
         return False
     try:
