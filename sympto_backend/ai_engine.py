@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import difflib
 import time
 import asyncio
 import threading
@@ -501,6 +502,146 @@ def _load_ph_fda_otc_dataset() -> list[dict]:
 
 _PH_FDA_OTC_ITEMS = _load_ph_fda_otc_dataset()
 
+# --- 3B. TYPO, VOWEL-SWAP & DIALECT NORMALIZER (LAYER 1 + LAYER 2) ---
+# Handles Bisaya/Tagalog vowel swaps (o<->u, e<->i), texting shortcuts, and built-in fuzzy edit-distance
+# correction (<1ms, zero external API cost) across BOTH the 14 Auto-RED emergencies and regular symptoms.
+_CLINICAL_SLANG_MAP: dict[str, str] = {
+    # Breathing & airway
+    "lisud": "lisod", "naglisud": "naglisod", "maglisud": "maglisod", "galisud": "naglisod",
+    "galisod": "naglisod", "glisod": "naglisod", "glisud": "naglisod",
+    "ginhwa": "ginhawa", "gnhawa": "ginhawa", "gnhwa": "ginhawa", "iginhwa": "iginhawa",
+    "kagnhawa": "kaginhawa", "kginhawa": "kaginhawa", "kaginhwa": "kaginhawa",
+    "hmnga": "huminga", "hminga": "huminga", "mkahinga": "makahinga", "mkhinga": "makahinga",
+    "brething": "breathing", "breathng": "breathing", "brethe": "breathe",
+    "hngak": "hangak", "hbak": "hubak",
+    # Severity & chest
+    "grabi": "grabe", "grbe": "grabe", "grbi": "grabe", "sobrng": "sobrang", "sbrang": "sobrang",
+    "kaau": "kaayo", "kaayu": "kaayo", "kayu": "kaayo",
+    "dughn": "dughan", "doghan": "dughan", "dugn": "dughan", "dbdib": "dibdib", "dibdb": "dibdib",
+    "saket": "sakit", "sakt": "sakit", "msakit": "masakit", "mskit": "masakit",
+    # Unconsciousness & fainting
+    "kmata": "kamata", "mkmata": "makamata", "mkamata": "makamata",
+    "mggising": "magising", "ngigising": "nagigising",
+    "unconcious": "unconscious", "unconsious": "unconscious", "unresposive": "unresponsive",
+    "nawadan": "nawad-an", "nwadan": "nawad-an", "nawad": "nawad-an",
+    "panimuut": "panimuot", "panimoot": "panimuot", "pnimuot": "panimuot",
+    "nakuyapn": "nakuyapan", "nkuyapan": "nakuyapan", "nhimatay": "nahimatay",
+    # Seizure
+    "kumbulsyon": "kombulsyon", "nagkumbulsyon": "nagkombulsyon", "gikumbulsyon": "gikombulsyon",
+    "kombulson": "kombulsyon", "kumbulson": "kombulsyon", "nagkombulson": "nagkombulsyon",
+    "nagkumbulson": "nagkombulsyon", "kombulsyun": "kombulsyon", "kumbulsyun": "kombulsyon",
+    "kirig": "nagkombulsyon", "nagkirig": "nagkombulsyon", "gikirig": "nagkombulsyon",
+    "seizre": "seizure", "siezure": "seizure", "convulson": "convulsion",
+    # Stroke
+    "nangaloya": "nangaluya", "ngluya": "nangaluya", "naloya": "naluya",
+    "tabingi": "ngiwi", "hiwe": "hiwi", "nawng": "nawong", "nwong": "nawong",
+    "paralyzd": "paralyzed", "slured": "slurred",
+    # Anaphylaxis & choking
+    "hobag": "hubag", "naghobag": "naghubag", "nghubag": "naghubag",
+    "dela": "dila", "tutonlan": "tutunlan", "totonlan": "tutunlan", "tutnlan": "tutunlan",
+    "llmunan": "lalamunan", "anaphylaxsis": "anaphylaxis",
+    "natukan": "natuk-an", "ntukan": "natuk-an", "nabulnan": "nabulunan", "chokng": "choking",
+    # Bleeding
+    "muhunong": "mohunong", "mohunung": "mohunong", "muhunung": "mohunong", "mhunong": "mohunong",
+    "muundang": "moundang", "moundng": "moundang", "dugu": "dugo", "pagdugu": "pagdugo",
+    "pgdugo": "pagdugo", "pagdurugu": "pagdurugo", "bleedng": "bleeding",
+    # Confusion
+    "kabalo": "kahibalo", "kbalo": "kahibalo", "kahibalu": "kahibalo", "khibalo": "kahibalo",
+    "khbalo": "kahibalo", "mkaila": "makaila", "confusd": "confused", "disorinted": "disoriented",
+    # Cyanosis
+    "nangalubug": "nangalubog", "nalubug": "nalubog", "lubug": "lubog",
+    "nanglagum": "nanglagom", "lagum": "lagom", "nangitum": "nangitom",
+    "ngabel": "ngabil", "ngabl": "ngabil",
+    # Burn, poisoning, shock/trauma
+    "nasunug": "nasunog", "nsunog": "nasunog", "npaso": "napaso",
+    "nakatulun": "nakatulon", "nkatulon": "nakatulon", "nkainom": "nakainom",
+    "daghn": "daghan", "dghang": "daghang", "tmbal": "tambal", "gamut": "gamot",
+    "overdos": "overdose", "poision": "poison", "poisonng": "poisoning",
+    "naaksidnti": "naaksidente", "aksidnti": "aksidente", "nabanga": "nabangga",
+    "kahoyang": "kahuyang", "khuyang": "kahuyang", "nmutla": "namutla",
+    # Common everyday Bisaya/Tagalog/English symptom shortcuts
+    "ghilantan": "gihilantan", "gihilantn": "gihilantan", "hilnat": "hilanat", "hlnt": "hilanat",
+    "nilalagnt": "nilalagnat", "lagnt": "lagnat", "faver": "fever", "fevr": "fever",
+    "giubu": "giubo", "ubu": "ubo", "couhg": "cough",
+    "sipun": "sipon", "gisipon": "gisip-on", "gisipun": "gisip-on", "sinisipun": "sinisipon",
+    "malipng": "malipong", "malipung": "malipong", "nalipung": "nalipong",
+    "kalipung": "kalipong", "lipung": "lipong", "nahihilu": "nahihilo", "hilu": "hilo",
+    "dizines": "dizziness", "dizzyness": "dizziness",
+    "nagkalibnga": "nagkalibanga", "kalibnga": "kalibanga", "diarhea": "diarrhea", "diarrea": "diarrhea",
+    "nagsoka": "nagsuka", "ngsuka": "nagsuka", "kasukaun": "kasukaon", "ngsusuka": "nagsusuka",
+    "vomitting": "vomiting",
+    "gikabhi": "gikabuhi", "kabhi": "kabuhi", "kabuhin": "kabuhion",
+    "sikmra": "sikmura", "tiyn": "tiyan", "stomachach": "stomachache", "stomache": "stomachache",
+    "hedache": "headache", "headche": "headache", "migrane": "migraine",
+    "ngipun": "ngipon", "ngpin": "ngipin", "toothach": "toothache",
+    "bukubuko": "bukobuko", "likud": "likod", "katul": "katol",
+    "akng": "akong", "imng": "imong", "iyng": "iyang", "nko": "nako", "kug": "kog",
+}
+
+_FUZZY_CLINICAL_VOCAB: tuple[str, ...] = (
+    # Strictly long (>=8 chars) unmistakable 14-RED & PH clinical words for zero-false-positive fuzzy matching
+    "kaginhawa", "iginhawa", "makahinga", "nahihirapan", "kinakapos",
+    "breathing", "makamata", "magising", "nagigising", "unconscious",
+    "unresponsive", "panimuot", "kombulsyon", "nagkombulsyon", "gikombulsyon", "nangingisay",
+    "convulsion", "nangaluya", "nanghina", "paralyzed", "paralysis",
+    "naghubag", "namamaga", "swelling", "tutunlan", "lalamunan", "anaphylaxis",
+    "natuk-an", "nabulunan", "mohunong", "moundang", "tumitigil", "pagdurugo",
+    "uncontrolled", "kahibalo", "confused", "confusion", "disoriented", "delirious",
+    "nangalubog", "nanglagom", "nangitom", "cyanosis", "nakuyapan", "gikuyapan", "nahimatay",
+    "nawad-an", "nakatulon", "nakainom", "overdose", "poisoning", "pesticide",
+    "naaksidente", "aksidente", "nabangga", "naligsan", "kahuyang",
+    "gihilantan", "hilantan", "nilalagnat", "headache", "migraine",
+    "malipong", "nalipong", "kalipong", "nahihilo", "dizziness",
+    "sinisipon", "kalibanga", "nagkalibanga", "diarrhea", "nagsusuka", "kasukaon",
+    "vomiting", "gikabuhi", "stomachache", "toothache", "bukobuko", "allergic", "insomnia",
+    "naglisod", "maraming",
+)
+_FUZZY_CLINICAL_VOCAB_SET: set[str] = set(_FUZZY_CLINICAL_VOCAB)
+
+# Common safe everyday words that must NEVER be fuzzy-mutated into a clinical term (e.g., namula != namutla, cooking != choking)
+_FUZZY_SKIP_WORDS: set[str] = {
+    "namula", "mamula", "pulang", "cooking", "working", "walking", "breaking", "breeding",
+    "drinking", "sleeping", "standing", "starting", "sweating", "speaking", "cleaning",
+    "training", "studying", "learning", "thinking", "bringing", "watching", "swimming",
+    "climbing", "building", "painting", "planning", "checking", "spending", "throwing",
+    "catching", "morning", "feeling", "started", "kagahapon", "kumusta", "kamusta",
+    "salamat", "palihug", "pagkaon", "makatulog",
+}
+
+
+def _normalize_clinical_typos(text: str) -> str:
+    """
+    Normalizes Bisaya/Tagalog vowel swaps (o<->u, e<->i), texting shortcuts, elongated letters,
+    and close keyboard typos (via stdlib difflib) in <1ms without altering the user's original display text.
+    """
+    raw = re.sub(r'\s+', ' ', (text or "").strip().lower())
+    if not raw:
+        return ""
+    # Collapse 3+ repeated letters (e.g. "lisuuuud" -> "lisud", "grabeee" -> "grabe")
+    collapsed = re.sub(r'([a-z])\1{2,}', r'\1', raw)
+
+    def _fix_token(match: re.Match) -> str:
+        tok = match.group(0)
+        if tok in _CLINICAL_SLANG_MAP:
+            return _CLINICAL_SLANG_MAP[tok]
+        if tok in _FUZZY_CLINICAL_VOCAB_SET or tok in _FUZZY_SKIP_WORDS:
+            return tok
+        # Try Bisaya/Tagalog o<->u normalization against exact clinical vocab/slang
+        if "u" in tok:
+            u_to_o = tok.replace("u", "o")
+            if u_to_o in _CLINICAL_SLANG_MAP:
+                return _CLINICAL_SLANG_MAP[u_to_o]
+            if u_to_o in _FUZZY_CLINICAL_VOCAB_SET:
+                return u_to_o
+        # Built-in fuzzy edit-distance match ONLY for long (>=8 letters) words with strict cutoff & same starting letter
+        if len(tok) >= 8:
+            matches = difflib.get_close_matches(tok, _FUZZY_CLINICAL_VOCAB, n=1, cutoff=0.86)
+            if matches and matches[0][0] == tok[0] and abs(len(matches[0]) - len(tok)) <= 2:
+                return matches[0]
+        return tok
+
+    return re.sub(r"[a-z]+(?:-[a-z]+)?", _fix_token, collapsed)
+
 
 def _select_ph_fda_otc_prompt_block(
     symptoms_text: str,
@@ -515,7 +656,7 @@ def _select_ph_fda_otc_prompt_block(
     if not _PH_FDA_OTC_ITEMS:
         return ""
 
-    sym_t = (symptoms_text or "").lower()
+    sym_t = _normalize_clinical_typos(symptoms_text)
     p = profile or {}
 
     # Detect Pediatric (<12), Pregnancy/Breastfeeding, and Hypertension
@@ -704,7 +845,9 @@ def _select_ph_fda_otc_prompt_block(
     return "\n".join(lines)
 
 def extract_symptom_features(text: str):
-    t = (text or "").lower()
+    raw_l = (text or "").lower()
+    norm_l = _normalize_clinical_typos(text)
+    t = f"{raw_l} {norm_l}" if norm_l and norm_l != raw_l else raw_l
     if _PH_SYMPTOM_LEXICON:
         extras = [mapped for term, mapped in _PH_SYMPTOM_LEXICON if term in t]
         if extras:
@@ -1072,7 +1215,7 @@ def _generate_default_intake_questions(symptoms_text: str, predicted_disease: st
             "is_kabuhi": bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t)),
         }
 
-    flags = _match_intake_flags((symptoms_text or "").lower())
+    flags = _match_intake_flags(_normalize_clinical_typos(symptoms_text))
     pred_clean = (predicted_disease or "").strip()
     if not any(flags.values()) and pred_clean and pred_clean.lower() not in {"unknown/general symptom", "unknown", "none"}:
         flags = _match_intake_flags(pred_clean.lower())
@@ -1865,19 +2008,20 @@ def is_answering_clarifying_questions(
     if any(text_lower.startswith(p) for p in symptom_starter_prefixes):
         return False
 
-    # Check for direct symptom words (e.g. toothache, tooth hurts, toothurt, fever, headache, etc.)
+    # Check for direct symptom words (typo-normalized, e.g. toothache, fever/faver, headache/hedache, gihilantan, etc.)
     new_symptom_keywords = [
-        "tooth", "teeth", "ngipin", "ngipon", "toothache", "headache", "migraine", "ulo",
-        "fever", "lagnat", "hilanat", "cough", "ubo", "colds", "sipon", "vomit", "suka",
-        "lbm", "diarrhea", "tatae", "stomach", "tiyan", "sikmura", "foot", "feet",
-        "paa", "leg", "binti", "back", "likod", "neck", "leeg", "throat", "lalamunan",
-        "chest", "dibdib", "ear", "tenga", "eye", "mata", "rash", "kati",
-        "dizzy", "hilo", "nausea", "hurt", "hurts", "pain", "swollen",
+        "tooth", "teeth", "ngipin", "ngipon", "toothache", "headache", "migraine", "ulo", "labad",
+        "fever", "lagnat", "hilanat", "gihilantan", "hilantan", "cough", "ubo", "giubo", "colds", "sipon", "sip-on", "gisip-on", "vomit", "suka", "nagsuka",
+        "lbm", "diarrhea", "tatae", "kalibanga", "nagkalibanga", "stomach", "stomachache", "tiyan", "sikmura", "kabuhi", "gikabuhi", "foot", "feet",
+        "paa", "leg", "binti", "back", "likod", "bukobuko", "neck", "leeg", "throat", "lalamunan", "tutunlan",
+        "chest", "dibdib", "dughan", "ear", "tenga", "eye", "mata", "rash", "kati", "katol",
+        "dizzy", "dizziness", "hilo", "lipong", "malipong", "nausea", "hurt", "hurts", "pain", "swollen",
         "wound", "wounds", "sugat", "samad", "nasamad", "nasamaran", "cut", "cuts",
         "napaso", "burn", "bun-og", "nabun-og", "bite", "bites", "scratch", "scratches",
         "kagat", "kalmot", "gipaak", "pinaakan", "rabies", "hayop"
     ]
-    if any(re.search(rf'\b{re.escape(kw)}\b', text_lower) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in text_lower:
+    norm_text = _normalize_clinical_typos(text)
+    if any(re.search(rf'\b{re.escape(kw)}\b', norm_text) for kw in new_symptom_keywords) or "toothurt" in text_lower or "toothache" in norm_text:
         return False
 
     # 3. Survey / Questionnaire patterns & short answers (checked even when Flutter sends is_explicit_turn_2=False)
@@ -2110,17 +2254,18 @@ def _extract_user_slider_severity(symptoms_text: str) -> Optional[int]:
 
 def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
     """
-    Detects the 14 immediate life-threatening RED emergency categories across Bisaya, Tagalog, and English.
+    Detects the 14 immediate life-threatening RED emergency categories across Bisaya, Tagalog, and English,
+    tolerant of Bisaya vowel swaps (o<->u, e<->i), texting shortcuts, missing filler words, and keyboard typos.
     Returns (True, category_label) ONLY for unmistakable acute emergencies so Step 1 clarifying questions
     are immediately bypassed (zero delay) while ordinary GREEN/YELLOW complaints keep their normal follow-up flow.
     """
-    t = re.sub(r'\s+', ' ', (symptoms_text or "").strip().lower())
+    t = _normalize_clinical_typos(symptoms_text)
     if not t:
         return False, ""
 
     # 1. Severe choking
     if re.search(
-        r'\b(natuk-?an|nabulunan|choking|stuck\s+in\s+(?:my|his|her|the)\s+throat.{0,25}(?:breathe|ginhawa|hinga)|naa(?:y)?\s+nabara\s+sa\s+tutunlan)\b',
+        r'\b(na\s*tuk-?an|nabulunan|choking|stuck\s+in\s+(?:my|his|her|the)\s+throat.{0,25}(?:breathe|ginhawa|hinga)|naa(?:y)?\s+nabara\s+sa\s+tutunlan)\b',
         t,
     ):
         return True, "Severe Choking"
@@ -2128,10 +2273,10 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
     # 2. Severe allergic reaction (Anaphylaxis)
     if (
         re.search(r'\b(anaphylax\w*|severe\s+allergic\s+reaction|allergic\s+shock|throat\s+(?:is\s+)?closing)\b', t)
-        or re.search(r'\b(?:naghubag|hubag|namamaga|maga|swollen|swelling)\b.{0,35}\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b', t)
-        or re.search(r'\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b.{0,35}\b(?:naghubag|hubag|namamaga|maga|swollen|swelling|closing|huot\s+kaayo)\b', t)
+        or re.search(r'\b(?:nag\s*hubag|hubag|namamaga|maga|swollen|swelling)\b.{0,35}\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b', t)
+        or re.search(r'\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b.{0,35}\b(?:nag\s*hubag|hubag|namamaga|maga|swollen|swelling|closing|huot\s+kaayo)\b', t)
         or re.search(
-            r'\b(?:naghubag|namamaga|swollen|swelling)\b.{0,30}\b(?:ngabil|labi|nawong|mukha|lips?|face)\b.{0,45}\b(?:ginhawa|hinga|breath|rash|pantal|allergy|allergic|hives|katol|kati)\b',
+            r'\b(?:nag\s*hubag|hubag|namamaga|swollen|swelling)\b.{0,30}\b(?:ngabil|labi|nawong|mukha|lips?|face)\b.{0,45}\b(?:ginhawa|hinga|breath|rash|pantal|allergy|allergic|hives|katol|kati)\b',
             t,
         )
     ):
@@ -2139,29 +2284,27 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
 
     # 3. Severe burn with breathing difficulty / airway or smoke inhalation
     if re.search(
-        r'\b(nasunog|napaso|burn(?:ed|s|t)?|smoke\s+inhalation|nalanghap.{0,20}aso|nakalanghap.{0,20}aso)\b',
+        r'\b(na\s*sunog|na\s*paso|burn(?:ed|s|t)?|smoke\s+inhalation|nalanghap.{0,20}aso|nakalanghap.{0,20}aso)\b',
         t,
     ) and re.search(
-        r'\b(ginhawa|iginhawa|kaginhawa|hinga|makahinga|huminga|breath|breathing|smoke\s+inhalation|aso|airway|severe\s+burn|3rd\s+degree|third[\s-]degree|charred|grabe\s+ang\s+paso|tibook\s+lawas)\b',
+        r'\b(ginhawa|iginhawa|kaginhawa|hinga|makahinga|huminga|breath|breathing|smoke\s+inhalation|aso|airway|severe\s+burn|3rd\s+degree|third[\s-]degree|charred|grabe\s+(?:ang\s+)?paso|tibook\s+lawas)\b',
         t,
     ):
         return True, "Severe Burn with Breathing Difficulty"
 
-    # 4. Difficulty breathing (guarded against explicit negation like "no difficulty breathing")
+    # 4. Difficulty breathing (supports short forms like "lisud ginhawa", "di kaginhawa", "hirap huminga", guarded against negation)
     if re.search(
         r'(?<!\bno\s)(?<!\bnot\s)(?<!\bwala\s)(?<!\bwalang\s)(?<!\bwalay\s)\b('
-        r'lisod\s+(?:ko\s+|kog\s+|kaayo\s+|og\s+|ang\s+|siya\s+)?(?:i?ginhawa|pagginhawa)|'
-        r'naglisod\s+(?:ko\s+|kog\s+|siya\s+|og\s+)?(?:i?ginhawa|pagginhawa)|'
-        r'dili\s+(?:ko\s+|siya\s+|na\s+)?kaginhawa|'
-        r'di\s+(?:ko\s+|siya\s+|na\s+)?kaginhawa|'
-        r'nahihirapan(?:g)?\s+(?:po\s+)?(?:ako(?:ng)?\s+|siya(?:ng)?\s+|na\s+)?(?:po\s+)?huminga|'
-        r'hirap\s+(?:na\s+hirap\s+)?(?:ako(?:ng)?\s+|siya(?:ng)?\s+)?huminga|'
-        r'hindi\s+(?:ako\s+|siya\s+|na\s+)?makahinga|'
-        r'kinakapos\s+(?:ako\s+|siya\s+)?ng\s+hininga|'
+        r'(?:nag\s*|mag\s*)?lisod\s+(?:(?:ko|kog|kaayo|og|ug|ang|siya|man|gyud|jud|na)\s+){0,3}(?:i?ginhawa|pagginhawa|ka\s*ginhawa)|'
+        r'(?:dili|di|d)\s+(?:(?:ko|nako|siya|na|gyud|jud|man)\s+){0,3}(?:ka\s*ginhawa|ginhawa|makaginhawa)|'
+        r'nahihirapan(?:g)?\s+(?:(?:po|ako|akong|siya|siyang|na)\s+){0,3}huminga|'
+        r'hirap\s+(?:(?:na\s+hirap|ako|akong|siya|siyang|po)\s+){0,3}huminga|'
+        r'(?:hindi|di)\s+(?:(?:ako|siya|na|po)\s+){0,3}(?:maka\s*hinga|kahinga)|'
+        r'(?:kinakapos|kapos)\s+(?:(?:ako|siya|ng|sa)\s+){0,3}hininga|'
         r'difficulty\s+breathing|hard\s+to\s+breathe|trouble\s+breathing|'
-        r'unable\s+to\s+breathe|can\'?t\s+breathe|cannot\s+breathe|'
+        r'unable\s+to\s+breathe|can\'?t\s+breathe|cannot\s+breathe|cant\s+breathe|'
         r'gasping\s+for\s+air|short(?:ness)?\s+of\s+breath|struggling\s+to\s+breathe|'
-        r'severe\s+wheezing|grabe\s+ang\s+hangak|grabe\s+ang\s+hubak)\b',
+        r'severe\s+wheezing|grabe\s+(?:ang\s+)?hangak|grabe\s+(?:ang\s+)?hubak)\b',
         t,
     ):
         return True, "Difficulty Breathing"
@@ -2171,7 +2314,7 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
         re.search(r'\b(chest|dibdib|dughan)\b', t)
         and re.search(
             r'\b(grabe|sobra|sobrang|severe|crushing|squeezing|unbearable|intense|worst|stabbing|piercing|matinding|'
-            r'huot\s+kaayo|sakit\s+kaayo|radiat\w*|left\s+arm|bukton|braso|jaw|panga|cold\s+sweat|bugnaw.{0,12}singot|malamig.{0,12}pawis)\b',
+            r'huot\s+kaayo|sakit\s+kaayo|masakit\s+kaayo|radiat\w*|left\s+arm|bukton|braso|jaw|panga|cold\s+sweat|bugnaw.{0,12}singot|malamig.{0,12}pawis)\b',
             t,
         )
     ):
@@ -2179,18 +2322,19 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
 
     # 6. Unconsciousness / unresponsive
     if re.search(
-        r'\b(wala\s+(?:siya\s+|na\s+)?kamata|wa\s+(?:siya\s+|na\s+)?kamata|'
-        r'dili\s+(?:na\s+)?(?:siya\s+)?(?:ma)?kamata(?!\s+sayo)|di\s+(?:na\s+)?(?:siya\s+)?(?:ma)?kamata(?!\s+sayo)|'
-        r'hindi\s+(?:siya\s+|na\s+)?(?:ma|na)?gigising|hindi\s+(?:siya\s+|na\s+)?magising|'
-        r'won\'?t\s+wake\s+up|not\s+waking\s+up|can\'?t\s+wake\s+(?:up|him|her)|'
-        r'unconscious|unresponsive|walay\s+panimuot|walang\s+malay|nawalan\s+ng\s+malay|loss\s+of\s+consciousness)\b',
+        r'\b((?:wala|wa)\s+(?:(?:siya|na|gyud|jud|pa)\s+){0,2}kamata|'
+        r'(?:dili|di)\s+(?:(?:na|siya|gyud|jud)\s+){0,2}(?:ma)?kamata(?!\s+sayo)|'
+        r'(?:hindi|di)\s+(?:(?:siya|na|po)\s+){0,2}(?:ma|na)?gigising|'
+        r'(?:hindi|di)\s+(?:(?:siya|na|po)\s+){0,2}magising|'
+        r'won\'?t\s+wake\s+up|wont\s+wake\s+up|not\s+waking\s+up|can\'?t\s+wake\s+(?:up|him|her)|cant\s+wake\s+(?:up|him|her)|'
+        r'unconscious|unresponsive|(?:walay|wa\s+nay|wala\s+nay)\s+panimuot|walang\s+malay|nawalan\s+ng\s+malay|loss\s+of\s+consciousness)\b',
         t,
     ):
         return True, "Unconsciousness"
 
     # 7. Active seizure
     if re.search(
-        r'\b(seizures?|convuls(?:ing|ions?)|(?:nag|gi|ma|ga)?kombulsyon|(?:nag|gi|ma|ga)?kumbulsyon|'
+        r'\b(seizures?|convuls(?:ing|ions?)|(?:nag\s*|gi\s*|ma\s*|ga\s*)?kombulsyon|'
         r'nangingisay|nagkikisay|having\s+a\s+fit|epileptic\s+fit)\b',
         t,
     ):
@@ -2200,19 +2344,19 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
     if (
         re.search(r'\b(stroke|na-?stroke)\b', t)
         or re.search(
-            r'\b(nangaluya|naluya|nanhuy-?o|nanghina|namamanhid|manhid|paralyzed|paralysis|weak(?:ness)?|numb(?:ness)?|dili\s+malihok|hindi\s+maigalaw)\b'
+            r'\b(nangaluya|naluya|luya|nanhuy-?o|nanghina|namamanhid|manhid|paralyzed|paralysis|weak(?:ness)?|numb(?:ness)?|dili\s+malihok|di\s+malihok|hindi\s+maigalaw)\b'
             r'.{0,35}\b(usa\s+ka\s+(?:side|kilid|bahin)|isang\s+(?:bahagi|gilid|side)|one\s+side|half\s+of\s+(?:my|his|her|the)\s+body|left\s+side|right\s+side)\b',
             t,
         )
         or re.search(
-            r'\b(usa\s+ka\s+(?:side|kilid|bahin)|isang\s+(?:bahagi|gilid|side)|one\s+side)\b'
-            r'.{0,35}\b(nangaluya|naluya|nanghina|manhid|paralyzed|paralysis|weak|numb|dili\s+malihok|hindi\s+maigalaw)\b',
+            r'\b(usa\s+ka\s+(?:side|kilid|bahin)|isang\s+(?:bahagi|gilid|side)|one\s+side|left\s+side|right\s+side)\b'
+            r'.{0,35}\b(nangaluya|naluya|luya|nanghina|manhid|paralyzed|paralysis|weak|numb|dili\s+malihok|di\s+malihok|hindi\s+maigalaw)\b',
             t,
         )
         or re.search(
-            r'\b(hiwi\s+(?:ang\s+|iyang\s+)?(?:nawong|baba|ngabil)|ngiwi\s+(?:ang\s+|kanyang\s+)?(?:mukha|bibig)|'
+            r'\b(hiwi\s+(?:(?:ang|iyang)\s+)?(?:nawong|baba|ngabil)|ngiwi\s+(?:(?:ang|kanyang)\s+)?(?:mukha|bibig|nawong|baba)|'
             r'face\s+droop(?:ing)?|facial\s+droop|drooping\s+face|slurred\s+speech|bulol\s+(?:na\s+)?magsalita|'
-            r'lisod\s+(?:kaayo\s+)?(?:mo)?sulti|kalit\s+dili\s+kasulti|biglang\s+hindi\s+makapagsalita|'
+            r'lisod\s+(?:kaayo\s+)?(?:mo)?sulti|kalit\s+(?:dili|di)\s+kasulti|biglang\s+hindi\s+makapagsalita|'
             r'sudden\s+(?:vision\s+loss|blindness)|kalit\s+nabuta)\b',
             t,
         )
@@ -2221,23 +2365,23 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
 
     # 9. Uncontrolled bleeding / vomiting or coughing blood
     if re.search(
-        r'\b(dili\s+(?:siya\s+)?(?:mo|ma)?hunong\s+(?:ang\s+)?(?:pag)?dugo|'
-        r'dili\s+(?:siya\s+)?(?:mo|ma)?undang\s+(?:ang\s+)?(?:pag)?dugo|'
-        r'hindi\s+tumitigil\s+(?:ang\s+)?(?:pag)?durugo|ayaw\s+tumigil\s+(?:ang\s+)?dugo|'
-        r'uncontrolled\s+bleeding|won\'?t\s+stop\s+bleeding|bleeding\s+won\'?t\s+stop|'
+        r'\b((?:dili|di)\s+(?:(?:siya|na)\s+)?(?:mo|ma)?(?:hunong|undang)\s+(?:ang\s+)?(?:pag)?dugo|'
+        r'(?:hindi|di|ayaw)\s+tumitigil\s+(?:ang\s+)?(?:pag)?(?:durugo|dugo)|'
+        r'uncontrolled\s+bleeding|won\'?t\s+stop\s+bleeding|wont\s+stop\s+bleeding|bleeding\s+won\'?t\s+stop|'
         r'heavy\s+bleeding|severe\s+bleeding|profuse\s+bleeding|'
-        r'grabe\s+(?:ang\s+|kaayo\s+ang\s+)?(?:pag)?dugo|sobrang\s+pagdurugo|daghan(?:g)?\s+kaayo(?:ng)?\s+dugo|'
-        r'gushing\s+blood|spurting\s+blood|vomiting\s+blood|nagsuka\s+(?:og|ng)\s+dugo|sumusuka\s+ng\s+dugo|'
-        r'coughing\s+up\s+blood|giubo\s+(?:og|ng)\s+dugo|umuubo\s+ng\s+dugo)\b',
+        r'grabe\s+(?:(?:ang|kaayo|kaayo\s+ang)\s+)?(?:pag)?dugo|sobrang\s+pagdurugo|daghan(?:g)?\s+kaayo(?:ng)?\s+dugo|'
+        r'gushing\s+blood|spurting\s+blood|vomiting\s+blood|nagsuka\s+(?:(?:og|ug|ng)\s+)?dugo|sumusuka\s+ng\s+dugo|'
+        r'coughing\s+up\s+blood|giubo\s+(?:(?:og|ug|ng)\s+)?dugo|umuubo\s+ng\s+dugo)\b',
         t,
     ):
         return True, "Uncontrolled Bleeding"
 
     # 10. Severe confusion / acute disorientation
     if re.search(
-        r'\b(wala\s+(?:na\s+)?(?:siya\s+)?kahibalo\s+asa\s+(?:siya|ko)|wa\s+(?:na\s+)?(?:siya\s+)?kahibalo\s+asa|'
-        r'dili\s+(?:na\s+)?(?:siya\s+)?makaila|hindi\s+(?:na\s+)?(?:siya\s+)?alam\s+kung\s+nasaan|'
-        r'hindi\s+(?:na\s+)?makakilala|kalit\s+(?:ra\s+)?naglibog\s+kaayo|'
+        r'\b((?:wala|wa)\s+(?:(?:na|siya|ko)\s+){0,2}kahibalo\s+asa(?:\s+(?:siya|ko))?|'
+        r'(?:dili|di)\s+(?:(?:na|siya)\s+){0,2}makaila|'
+        r'(?:hindi|di)\s+(?:(?:na|siya)\s+){0,2}alam\s+(?:kung\s+)?nasaan|'
+        r'(?:hindi|di)\s+(?:(?:na|siya)\s+){0,2}makakilala|kalit\s+(?:ra\s+)?naglibog\s+kaayo|'
         r'severe\s+confusion|sudden(?:ly)?\s+confused|very\s+confused|disoriented|delirious|'
         r'talking\s+nonsense|doesn\'?t\s+know\s+where\s+(?:he|she|they)\s+(?:is|are)|does\s+not\s+recognize)\b',
         t,
@@ -2246,19 +2390,19 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
 
     # 11. Blue/gray lips or face (Cyanosis)
     if re.search(
-        r'\b(nangalubog|nalubog|nanglagom|lagom|nangitom|nag-?asul|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|cyanosis|cyanotic)\b'
+        r'\b(nangalubog|nalubog|lubog|nanglagom|lagom|nangitom|nag-?asul|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|cyanosis|cyanotic)\b'
         r'.{0,35}\b(ngabil|labi|lips?|nawong|mukha|face|panit|skin|kuko|nails?|fingers?)\b',
         t,
     ) or re.search(
         r'\b(ngabil|labi|lips?|nawong|mukha|face)\b'
-        r'.{0,35}\b(nangalubog|nalubog|nanglagom|lagom|nangitom|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|turning\s+blue)\b',
+        r'.{0,35}\b(nangalubog|nalubog|lubog|nanglagom|lagom|nangitom|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|turning\s+blue)\b',
         t,
     ):
         return True, "Blue/Gray Lips or Face (Cyanosis)"
 
     # 12. Fainting with ongoing symptoms / acute syncope
     if re.search(
-        r'\b(nawad-?an\s+(?:ko\s+|kog\s+|siya\s+|og\s+)?panimuot|nakuyapan|gikuyapan|kuyapan|makuyapan|'
+        r'\b(nawad-?an\s+(?:(?:ko|kog|siya|og|ug)\s+){0,2}panimuot|nakuyapan|gikuyapan|kuyapan|makuyapan|'
         r'nahimatay|himatay|fainted|passed\s+out|blacked\s+out)\b',
         t,
     ):
@@ -2266,7 +2410,7 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
 
     # 13. Suspected poisoning or overdose
     if re.search(r'\b(overdos(?:e|ed|ing)|poison(?:ed|ing)?|nahiloan|nalason|nag-?overdose)\b', t) or re.search(
-        r'\b(nakatulon|nakainom|niinom|uminom|nilunok|swallowed|ingested|drank|took)\b'
+        r'\b(naka\s*tulon|naka\s*inom|niinom|uminom|nilunok|swallowed|ingested|drank|took)\b'
         r'.{0,35}\b(daghan(?:g)?\s+tambal|maraming\s+gamot|too\s+many\s+(?:pills|tablets|meds|medicines?)|'
         r'hilo|lason|poison|bleach|zonrox|pesticide|insecticide|kerosene|gasolina|gaas|kemikal|chemical|detergent|sabon\s+panglaba|rat\s+poison|muriatic)\b',
         t,
@@ -2276,14 +2420,14 @@ def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
     # 14. Severe injury with signs of shock (or penetrating/major vehicular trauma)
     if re.search(r'\b(stab(?:bed|bing)?|gidunggab|nasaksak|gunshot|napusilan|naligsan|nasagasaan)\b', t) or (
         re.search(
-            r'\b(naaksidente|aksidente|nabangga|nahulog\s+sa\s+(?:taas|building|bubong|kahoy)|'
+            r'\b(na\s*aksidente|aksidente|nabangga|nahulog\s+sa\s+(?:taas|building|bubong|kahoy)|'
             r'severe\s+injury|major\s+trauma|car\s+(?:crash|accident)|motorcycle\s+(?:crash|accident)|head\s+injury|nabali\s+ang\s+bukog)\b',
             t,
         )
         and re.search(
-            r'\b(kahuyang|grabe\s+ang\s+luya|luya\s+kaayo|namutla|putla|pale|cold\s+sweat|'
+            r'\b(kahuyang|grabe\s+(?:ang\s+)?luya|luya\s+kaayo|namutla|putla|pale|cold\s+sweat|'
             r'bugnaw\s+(?:nga\s+)?singot|malamig\s+(?:na\s+)?pawis|shock|unconscious|bleeding|dugo|'
-            r'dili\s+kalihok|hindi\s+makagalaw|nagsuka|vomiting|confused|lipong\s+kaayo|severe\s+pain|grabe\s+ang\s+sakit)\b',
+            r'(?:dili|di)\s+kalihok|hindi\s+makagalaw|nagsuka|vomiting|confused|lipong\s+kaayo|severe\s+pain|grabe\s+(?:ang\s+)?sakit)\b',
             t,
         )
     ):
@@ -2572,7 +2716,7 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
         recs = {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
         data["recommendations"] = recs
 
-    sym_t = (symptoms_text or "").lower()
+    sym_t = _normalize_clinical_typos(symptoms_text)
     tier = str(data.get("triage_tier", "GREEN")).upper()
 
     p = profile or {}
@@ -3451,6 +3595,9 @@ async def call_gemini_analysis(
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
          Do NOT provide OTC medications, dietary advice, or lifestyle advice cards yet. The patient has not answered your clarifying questions!
+       - EXCEPTION — UNSEEN TYPO/SLANG LIFE-THREATENING RED EMERGENCY ONLY:
+         * ONLY if the patient's message unmistakably describes one of the 14 immediate life-threatening emergencies (difficulty breathing, severe/crushing chest pain, unconsciousness/unresponsive, active seizure, stroke warning signs, anaphylaxis/swollen tongue or throat, choking, uncontrolled bleeding, severe sudden confusion, blue/gray lips or face, fainting with ongoing abnormal state, severe burn with breathing trouble, suspected poisoning/overdose, or severe accident/trauma with signs of shock) — even with heavy typos, missing letters, or Bisaya/Tagalog slang — DO NOT ask clarifying questions! Set "triage_tier": "RED", "severity_score": 10 (or 9), "is_auto_red_emergency": true, "clarifying_questions": [], give immediate Hospital ER / 911 instructions, and NO OTC pills.
+         * For ALL ordinary/non-life-threatening symptoms (fever, headache, cough, colds, diarrhea, mild chest discomfort, dizziness, kabuhi, stomachache, sore throat, rash, minor cut/burn, toothache, sprain, UTI, insomnia), you MUST keep "triage_tier": "MONITOR", "severity_score": 0, "is_auto_red_emergency": false, and ask your normal 3–4 clarifying questions!
         """
 
     dep_header = ""
@@ -3920,24 +4067,41 @@ async def call_gemini_analysis(
         _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
         _apply_prescription_safety_guard(data, prescriptions_block, profile)
     else:
-        # STEP 1: INITIAL SYMPTOM INTAKE (ASKING CLARIFYING QUESTIONS ONLY)
-        # 1. Programmatic guarantee: No premature triage tier badge or severity score before answers are given!
-        data["triage_tier"] = "MONITOR"
-        data["severity_score"] = 0
-        data["is_intake_question"] = True
-        # 2. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
-        data["recommendations"] = {
-            "otc_medications": [],
-            "foods_to_eat": [],
-            "foods_to_avoid": [],
-            "lifestyle_changes": []
-        }
-        # 3. Programmatic guarantee: ALWAYS provide valid clarifying questions for Quick Reply buttons
-        questions = data.get("clarifying_questions")
-        if not isinstance(questions, list) or len(questions) < 2:
-            data["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+        # STEP 1: INITIAL SYMPTOM INTAKE (with Triple-Locked Layer-3 AI Escape Hatch for unseen typo/slang 14 RED emergencies)
+        try:
+            _step1_sev = int(data.get("severity_score") or 0)
+        except Exception:
+            _step1_sev = 0
+        ai_flagged_auto_red = (
+            str(data.get("triage_tier", "")).upper().strip() == "RED"
+            and data.get("is_auto_red_emergency") is True
+            and _step1_sev >= 9
+        )
+        if ai_flagged_auto_red:
+            data["triage_tier"] = "RED"
+            data["severity_score"] = max(9, min(10, _step1_sev))
+            data["clarifying_questions"] = []
+            data["is_intake_question"] = False
+            _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
+            _apply_prescription_safety_guard(data, prescriptions_block, profile)
         else:
-            data["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
+            # 1. Programmatic guarantee: No premature triage tier badge or severity score before answers are given!
+            data["triage_tier"] = "MONITOR"
+            data["severity_score"] = 0
+            data["is_intake_question"] = True
+            # 2. Programmatic guarantee: Empty all recommendation arrays so NO cards appear in Flutter yet
+            data["recommendations"] = {
+                "otc_medications": [],
+                "foods_to_eat": [],
+                "foods_to_avoid": [],
+                "lifestyle_changes": []
+            }
+            # 3. Programmatic guarantee: ALWAYS provide valid clarifying questions for Quick Reply buttons
+            questions = data.get("clarifying_questions")
+            if not isinstance(questions, list) or len(questions) < 2:
+                data["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+            else:
+                data["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
 
     # Sanitize any accidental clinical or translation artifacts in reply
     if isinstance(data.get("reply"), str):
@@ -4204,6 +4368,9 @@ async def stream_gemini_analysis(
        - CRITICAL RULE: In this initial Step 1 intake phase, you MUST leave all recommendation arrays COMPLETELY EMPTY:
          "recommendations": {{"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}}
          Do NOT provide OTC medications, dietary advice, or lifestyle advice cards yet. The patient has not answered your clarifying questions!
+       - EXCEPTION — UNSEEN TYPO/SLANG LIFE-THREATENING RED EMERGENCY ONLY:
+         * ONLY if the patient's message unmistakably describes one of the 14 immediate life-threatening emergencies (difficulty breathing, severe/crushing chest pain, unconsciousness/unresponsive, active seizure, stroke warning signs, anaphylaxis/swollen tongue or throat, choking, uncontrolled bleeding, severe sudden confusion, blue/gray lips or face, fainting with ongoing abnormal state, severe burn with breathing trouble, suspected poisoning/overdose, or severe accident/trauma with signs of shock) — even with heavy typos, missing letters, or Bisaya/Tagalog slang — DO NOT ask clarifying questions! Set "triage_tier": "RED", "severity_score": 10 (or 9), "is_auto_red_emergency": true, "clarifying_questions": [], give immediate Hospital ER / 911 instructions, and NO OTC pills.
+         * For ALL ordinary/non-life-threatening symptoms (fever, headache, cough, colds, diarrhea, mild chest discomfort, dizziness, kabuhi, stomachache, sore throat, rash, minor cut/burn, toothache, sprain, UTI, insomnia), you MUST keep "triage_tier": "MONITOR", "severity_score": 0, "is_auto_red_emergency": false, and ask your normal 3–4 clarifying questions!
         """
 
     prompt = f"""
@@ -4333,20 +4500,35 @@ async def stream_gemini_analysis(
                         _enforce_accurate_clinical_triage(parsed, symptoms_text, full_symptom_context, profile)
                         _ensure_clinical_recommendations(parsed, full_symptom_context, predicted_disease, profile)
                     else:
-                        parsed["triage_tier"] = "MONITOR"
-                        parsed["severity_score"] = 0
-                        parsed["is_intake_question"] = True
-                        parsed["recommendations"] = {
-                            "otc_medications": [],
-                            "foods_to_eat": [],
-                            "foods_to_avoid": [],
-                            "lifestyle_changes": []
-                        }
-                        questions = parsed.get("clarifying_questions")
-                        if not isinstance(questions, list) or len(questions) < 2:
-                            parsed["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+                        try:
+                            _stream_sev = int(parsed.get("severity_score") or 0)
+                        except Exception:
+                            _stream_sev = 0
+                        if (
+                            str(parsed.get("triage_tier", "")).upper().strip() == "RED"
+                            and parsed.get("is_auto_red_emergency") is True
+                            and _stream_sev >= 9
+                        ):
+                            parsed["triage_tier"] = "RED"
+                            parsed["severity_score"] = max(9, min(10, _stream_sev))
+                            parsed["clarifying_questions"] = []
+                            parsed["is_intake_question"] = False
+                            _ensure_clinical_recommendations(parsed, full_symptom_context, predicted_disease, profile)
                         else:
-                            parsed["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
+                            parsed["triage_tier"] = "MONITOR"
+                            parsed["severity_score"] = 0
+                            parsed["is_intake_question"] = True
+                            parsed["recommendations"] = {
+                                "otc_medications": [],
+                                "foods_to_eat": [],
+                                "foods_to_avoid": [],
+                                "lifestyle_changes": []
+                            }
+                            questions = parsed.get("clarifying_questions")
+                            if not isinstance(questions, list) or len(questions) < 2:
+                                parsed["clarifying_questions"] = _generate_default_intake_questions(symptoms_text, predicted_disease)
+                            else:
+                                parsed["clarifying_questions"] = _sanitize_clarifying_questions(questions, symptoms_text, predicted_disease)
 
                     # Sanitize any accidental clinical or translation artifacts in reply
                     if isinstance(parsed.get("reply"), str):

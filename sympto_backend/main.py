@@ -113,12 +113,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 63
-APP_LATEST_VERSION_NAME = "1.3.32"
+APP_LATEST_VERSION_CODE = 64
+APP_LATEST_VERSION_NAME = "1.3.33"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Instant Auto-RED Emergency Bypass: Life-threatening emergencies (difficulty breathing, severe chest pain, unconsciousness, active seizure, stroke signs, anaphylaxis, choking, uncontrolled bleeding, severe confusion, cyanosis, fainting, severe burn with breathing trouble, poisoning/overdose, and trauma with shock) now immediately show urgent RED ER/911 guidance without delaying for follow-up questions.\n"
-    "• Higher AI Clinical Accuracy: Added Random Forest ML confidence gating, balanced multi-symptom PH FDA OTC selection, and expanded Bisaya/Tagalog symptom understanding while preserving normal follow-up questions for everyday symptoms."
+    "• 3-Layer Typo & Bisaya/Tagalog Dialect Normalizer: Handles vowel swaps (e.g. 'lisud ginhawa' / 'lisod ginhawa'), texting shortcuts, and spelling typos across all 14 Auto-RED emergencies AND everyday symptoms.\n"
+    "• Triple-Locked AI Emergency Escape Hatch: Immediately triggers RED ER/911 guidance with zero follow-up questions even on unseen emergency phrasing, while keeping normal follow-up questions 100% intact for regular symptoms."
 )
 
 @app.get("/api/app-version")
