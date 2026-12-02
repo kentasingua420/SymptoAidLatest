@@ -129,7 +129,27 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
   }
 
   Future<void> _initScreenData() async {
+    unawaited(_logHealthTrackerOpened());
     await _loadData();
+  }
+
+  Future<void> _logHealthTrackerOpened() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final int? userId = prefs.getInt('user_id');
+      if (userId == null) return;
+      await http.post(
+        Uri.parse('$backendUrl/api/user/log-activity'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'user_id': userId,
+          'activity': 'Health Tracker Opened',
+          'details': 'Opened My Health Track recovery progress & symptom logs',
+        }),
+      ).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Non-blocking audit telemetry; ignore when offline
+    }
   }
 
   @override

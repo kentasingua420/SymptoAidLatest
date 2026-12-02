@@ -113,13 +113,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 61
-APP_LATEST_VERSION_NAME = "1.3.30"
+APP_LATEST_VERSION_CODE = 62
+APP_LATEST_VERSION_NAME = "1.3.31"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Ultra-Zoom Nearest Botika & Brgy Finder: Now scans within ~900m of your street first to surface closer neighborhood pharmacies, and opens Google Maps zoomed straight into your exact GPS street (z=17).\n"
-    "• Expanded 100-Disease ML Model & Bisaya/Tagalog Lexicon: Upgraded Random Forest triage engine (19,002 real clinical records, 294 symptoms, 106 local Bisaya/Tagalog mappings) with instant RED emergency alerts for fainting (nakuyapan / nahimatay).\n"
-    "• Verified Philippine FDA OTC Formulary: Added 148 real FDA Philippines registered OTC & Household Remedy products for more tailored, diverse medicine guidance."
+    "• Dashboard Triage Color Legend: Added a quick GREEN (Self-Care), YELLOW (Consultation), and RED (Urgent/ER) guide right inside the home screen Welcome card.\n"
+    "• Expanded Activity Audit Tracking: Logs Health Tracker opens, PDF downloads, and Login/Logout events (including 4-digit PIN unlocks) cleanly in the Admin Activity Log."
 )
 
 @app.get("/api/app-version")
@@ -2252,6 +2251,34 @@ async def logout_session(request: LogoutSessionRequest):
         if cursor: cursor.close()
         if conn: conn.close()
 
+class ClientActivityLogRequest(BaseModel):
+    user_id: int
+    activity: str
+    details: Optional[str] = ""
+
+_ALLOWED_CLIENT_ACTIVITIES = {
+    "Health Tracker Opened",
+    "Health Report Exported",
+}
+
+@app.post("/api/user/log-activity")
+async def log_client_user_activity(request: ClientActivityLogRequest):
+    """Records allowlisted non-sensitive client navigation/export events in the Admin User Activity Log."""
+    act = (request.activity or "").strip()
+    if act not in _ALLOWED_CLIENT_ACTIVITIES:
+        raise HTTPException(status_code=400, detail="Unsupported client activity type.")
+    conn = None
+    try:
+        conn = get_db_connection()
+        clean_details = (request.details or "").strip()[:220] or act
+        log_important_user_activity(conn, request.user_id, act, clean_details)
+        conn.commit()
+        return {"status": "success"}
+    except Exception as e:
+        return {"status": "error", "detail": str(e)}
+    finally:
+        if conn: conn.close()
+
 # --- PASSWORD VERIFICATION & CHANGE ENDPOINTS ---
 @app.post("/api/verify-current-password")
 async def verify_current_password(request: VerifyPasswordRequest):
@@ -2540,6 +2567,14 @@ async def verify_pin(request: PinRequest):
                 has_med_profile = False
                 if mp_row:
                     has_med_profile = bool(mp_row.get("is_completed") or (mp_row.get("gender") not in [None, "", "Not specified"] and mp_row.get("age") not in [None, "", "Not specified"]))
+
+                log_important_user_activity(
+                    conn,
+                    user_id,
+                    "User Login",
+                    "Unlocked account via 4-digit security PIN",
+                )
+                conn.commit()
 
                 return {"status": "success", "message": "PIN correct", "has_medical_profile": has_med_profile}
         

@@ -294,7 +294,7 @@ function getActivityCategory(activity) {
     if (act === 'Doctor Prescription Added' || act === 'Doctor Prescription Updated' || act === 'Doctor Prescription Deleted') {
         return 'rx';
     }
-    if (act === 'Personal Profile Updated' || act === 'Medical Profile Updated' || act === 'Health Report Exported') {
+    if (act === 'Personal Profile Updated' || act === 'Medical Profile Updated' || act === 'Health Report Exported' || act === 'Health Tracker Opened') {
         return 'profile';
     }
     return 'security';
@@ -390,8 +390,10 @@ function getActivityBadgeHtml(activity) {
         return `<span class="badge-status" style="background:#faf5ff; color:#7c3aed; border:1px solid #e9d5ff;"><i class="fa-solid fa-id-card" style="font-size:9px"></i> Personal Profile Updated</span>`;
     } else if (act === 'Medical Profile Updated') {
         return `<span class="badge-status" style="background:#eff6ff; color:#4338ca; border:1px solid #c7d2fe;"><i class="fa-solid fa-heart-pulse" style="font-size:9px"></i> Medical Profile Updated</span>`;
+    } else if (act === 'Health Tracker Opened') {
+        return `<span class="badge-status" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;"><i class="fa-solid fa-heart-circle-check" style="font-size:9px"></i> Health Tracker Opened</span>`;
     } else if (act === 'Health Report Exported') {
-        return `<span class="badge-status" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4;"><i class="fa-solid fa-file-arrow-down" style="font-size:9px"></i> Health Report Exported</span>`;
+        return `<span class="badge-status" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4;"><i class="fa-solid fa-file-pdf" style="font-size:9px"></i> PDF Report Downloaded</span>`;
     } else if (act === 'Bug Report Submitted') {
         return `<span class="badge-status" style="background:#fff7ed; color:#c2410c; border:1px solid #fed7aa;"><i class="fa-solid fa-bug" style="font-size:9px"></i> Bug Report Submitted</span>`;
     } else if (act === 'Account Deactivated' || act === 'Account Deletion Requested') {

@@ -668,6 +668,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Widget _buildTriageLegendItem(String label, String meaning, Color color) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.circle, size: 11, color: color),
+          const SizedBox(width: 5),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+              Text(
+                meaning,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -974,6 +1008,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       'Your intelligent companion for symptom tracking and health management.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.black54, fontSize: 14, height: 1.5),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: _buildTriageLegendItem('GREEN', 'Self-Care', Colors.green.shade600),
+                          ),
+                          Flexible(
+                            child: _buildTriageLegendItem('YELLOW', 'Consultation', Colors.amber.shade700),
+                          ),
+                          Flexible(
+                            child: _buildTriageLegendItem('RED', 'Urgent/ER', Colors.red.shade600),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
