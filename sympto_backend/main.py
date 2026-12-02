@@ -113,12 +113,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 62
-APP_LATEST_VERSION_NAME = "1.3.31"
+APP_LATEST_VERSION_CODE = 63
+APP_LATEST_VERSION_NAME = "1.3.32"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• Dashboard Triage Color Legend: Added a quick GREEN (Self-Care), YELLOW (Consultation), and RED (Urgent/ER) guide right inside the home screen Welcome card.\n"
-    "• Expanded Activity Audit Tracking: Logs Health Tracker opens, PDF downloads, and Login/Logout events (including 4-digit PIN unlocks) cleanly in the Admin Activity Log."
+    "• Instant Auto-RED Emergency Bypass: Life-threatening emergencies (difficulty breathing, severe chest pain, unconsciousness, active seizure, stroke signs, anaphylaxis, choking, uncontrolled bleeding, severe confusion, cyanosis, fainting, severe burn with breathing trouble, poisoning/overdose, and trauma with shock) now immediately show urgent RED ER/911 guidance without delaying for follow-up questions.\n"
+    "• Higher AI Clinical Accuracy: Added Random Forest ML confidence gating, balanced multi-symptom PH FDA OTC selection, and expanded Bisaya/Tagalog symptom understanding while preserving normal follow-up questions for everyday symptoms."
 )
 
 @app.get("/api/app-version")

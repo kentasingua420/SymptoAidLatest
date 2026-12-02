@@ -515,7 +515,7 @@ def _select_ph_fda_otc_prompt_block(
     if not _PH_FDA_OTC_ITEMS:
         return ""
 
-    t = f"{symptoms_text or ''} {predicted_disease or ''}".lower()
+    sym_t = (symptoms_text or "").lower()
     p = profile or {}
 
     # Detect Pediatric (<12), Pregnancy/Breastfeeding, and Hypertension
@@ -536,62 +536,74 @@ def _select_ph_fda_otc_prompt_block(
     preg_str = str(p.get("pregnancy_status", "")).lower()
     is_maternal = bool(
         (preg_str and preg_str not in {"none", "not applicable", "not specified", "no"})
-        or re.search(r"\b(pregnant|buntis|mabdos|breastfeeding|nagpapasuso|nagpatotoy)\b", t)
+        or re.search(r"\b(pregnant|buntis|mabdos|breastfeeding|nagpapasuso|nagpatotoy)\b", sym_t)
     )
     chronic_str = str(p.get("chronic_condition", "")).lower()
-    has_htn = bool(re.search(r"\b(hypertension|high blood|bp|altapresyon)\b", chronic_str + " " + t))
+    has_htn = bool(re.search(r"\b(hypertension|high blood|bp|altapresyon)\b", chronic_str + " " + sym_t))
 
-    # Map current complaint strictly to target FDA OTC categories (including Bisaya/Tagalog verb prefixes)
-    target_cats: list[str] = []
-    if re.search(r"\b(diarrhea|lbm|kalibanga|nagkalibanga|gikalibanga|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsuka|nagsusuka|kasukaon|dehydrat|heat exhaustion)\b", t):
-        target_cats.append("diarrhea")
-    if re.search(r"\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b", t):
-        target_cats.append("singaw")
-    if re.search(r"\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|nagmuta|itchy eye|dry eye|eye redness)\b", t):
-        target_cats.append("sore_eyes")
-    if re.search(r"\b(buni|alipunga|ringworm|athlete'?s foot|fungal|tinea)\b", t):
-        target_cats.append("fungal_skin")
-    if re.search(r"\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b", t):
-        target_cats.append("constipation")
-    if re.search(r"\b(vertigo|spinning|dizzy|dizziness|hilo|nahihilo|kalipong|lipong|nalipong|motion sickness)\b", t):
-        target_cats.append("vertigo")
-    if re.search(r"\b(kabuhi|gikabuhi|ginakabuhi|kabuhion|acid|heartburn|gerd|esophagitis|gastritis|hyperacid|sikmura|sinisikmura|bloated|kabag|gas)\b", t):
-        target_cats.append("acid_kabuhi")
-    if re.search(r"\b(stomach cramp|abdominal cramp|hilab|spasm|colic)\b", t):
-        target_cats.append("stomach_cramp")
-    if re.search(r"\b(sore throat|tonsill|strep|laryngitis|tutunlan|lalamunan|swallow|lunok)\b", t):
-        target_cats.append("sore_throat")
-    if re.search(r"\b(dry cough|tuyo.*ubo|uga.*ubo|tickly cough|hacking cough)\b", t):
-        target_cats.append("dry_cough")
-    if re.search(r"\b(phlegm|plema|sputum|wet cough|chesty|productive cough|bronchitis)\b", t):
-        target_cats.append("wet_cough")
-    elif re.search(r"\b(cough|ubo|giubo|nag-ubo|inuubo)\b", t) and "dry_cough" not in target_cats:
-        target_cats.extend(["wet_cough", "dry_cough"])
-    if re.search(r"\b(cold|colds|sipon|sinisipon|sip-on|gisip-on|runny nose|stuffy|congestion|sinus|sneez|bahing)\b", t):
-        target_cats.append("colds")
-    if re.search(r"\b(allergy|allergic|rash|hives|itch|katol|kati|nangangati|pantal|eczema|dermatitis|insect bite)\b", t):
-        target_cats.append("allergy")
-    if re.search(r"\b(tooth|ngipin|ngipon|dental|bagang|gums)\b", t):
-        target_cats.append("toothache")
-    if re.search(r"\b(menstrual|regla|dysmenorrhea|puson|period cramp)\b", t):
-        target_cats.append("menstrual")
-    if re.search(r"\b(wound|cut|scrape|sugat|nasugatan|samad|nasamad|hiwa|gasgas|burn|napaso)\b", t):
-        target_cats.append("wound")
-    if re.search(r"\b(muscle|joint|back pain|likod|bukobuko|neck|leeg|liog|shoulder|sprain|strain|panuhot|piang|pilay|foot|leg|knee|gout|arthritis)\b", t):
-        target_cats.append("body_pain")
-    if re.search(r"\b(headache|migraine|labad|sakit.*ulo)\b", t):
-        target_cats.append("headache")
-    if re.search(r"\b(insomnia|sleepless|can't sleep|cant sleep|cannot sleep|trouble sleeping|dili katulog|diko katulog|hindi makatulog|lisod matulog)\b", t):
-        target_cats.append("insomnia")
-    if re.search(r"\b(fever|hilanat|gihilantan|hilantan|lagnat|nilalagnat|chills|flu|influenza|dengue)\b", t):
-        target_cats.append("fever")
+    # Map current complaint strictly to target FDA OTC category groups (including Bisaya/Tagalog verb prefixes).
+    # Match strictly from the patient's reported symptoms FIRST so an uncertain ML label never contaminates OTC selection.
+    def _extract_cat_groups(text: str) -> list[set[str]]:
+        groups: list[set[str]] = []
+        if re.search(r"\b(diarrhea|lbm|kalibanga|nagkalibanga|gikalibanga|nagkalibang|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsuka|nagsusuka|kasukaon|dehydrat|heat exhaustion)\b", text):
+            groups.append({"diarrhea"})
+        if re.search(r"\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b", text):
+            groups.append({"singaw"})
+        if re.search(r"\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|nagmuta|itchy eye|dry eye|eye redness)\b", text):
+            groups.append({"sore_eyes"})
+        if re.search(r"\b(buni|alipunga|ringworm|athlete'?s foot|fungal|tinea)\b", text):
+            groups.append({"fungal_skin"})
+        if re.search(r"\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b", text):
+            groups.append({"constipation"})
+        if re.search(r"\b(vertigo|spinning|dizzy|dizziness|hilo|nahihilo|kalipong|lipong|nalipong|malipong|gikalipong|galipong|motion sickness)\b", text):
+            groups.append({"vertigo"})
+        if re.search(r"\b(kabuhi|gikabuhi|ginakabuhi|kabuhion|acid|heartburn|gerd|esophagitis|gastritis|hyperacid|sikmura|sinisikmura|bloated|kabag|gas)\b", text):
+            groups.append({"acid_kabuhi"})
+        if re.search(r"\b(stomach\s*cramp|stomach\s*ache|stomachache|stomach\s*pain|abdominal\s*cramp|abdominal\s*pain|tummy\s*ache|tiyan|hilab|spasm|colic)\b", text):
+            groups.append({"stomach_cramp"})
+        if re.search(r"\b(sore throat|tonsill|strep|laryngitis|tutunlan|lalamunan|swallow|lunok)\b", text):
+            groups.append({"sore_throat"})
+        has_dry_c = bool(re.search(r"\b(dry cough|tuyo.*ubo|uga.*ubo|tickly cough|hacking cough)\b", text))
+        has_wet_c = bool(re.search(r"\b(phlegm|plema|sputum|wet cough|chesty|productive cough|bronchitis)\b", text))
+        if has_dry_c and has_wet_c:
+            groups.append({"dry_cough", "wet_cough"})
+        elif has_dry_c:
+            groups.append({"dry_cough"})
+        elif has_wet_c:
+            groups.append({"wet_cough"})
+        elif re.search(r"\b(cough|ubo|giubo|nag-ubo|inuubo)\b", text):
+            groups.append({"wet_cough", "dry_cough"})
+        if re.search(r"\b(cold|colds|sipon|sinisipon|sip-on|gisip-on|runny nose|stuffy|congestion|sinus|sneez|bahing)\b", text):
+            groups.append({"colds"})
+        if re.search(r"\b(allergy|allergic|rash|hives|itch|katol|kati|nangangati|pantal|eczema|dermatitis|insect bite)\b", text):
+            groups.append({"allergy"})
+        if re.search(r"\b(tooth|ngipin|ngipon|dental|bagang|gums)\b", text):
+            groups.append({"toothache"})
+        if re.search(r"\b(menstrual|regla|dysmenorrhea|puson|period cramp)\b", text):
+            groups.append({"menstrual"})
+        if re.search(r"\b(wound|cut|scrape|sugat|nasugatan|samad|nasamad|hiwa|gasgas|burn|napaso)\b", text):
+            groups.append({"wound"})
+        if re.search(r"\b(muscle|joint|back pain|likod|bukobuko|neck|leeg|liog|shoulder|sprain|strain|panuhot|piang|pilay|foot|leg|knee|gout|arthritis)\b", text):
+            groups.append({"body_pain"})
+        if re.search(r"\b(headache|migraine|labad|sakit.*ulo|masakit.*ulo|head\s+pain|head\s+hurts)\b", text):
+            groups.append({"headache"})
+        if re.search(r"\b(insomnia|sleepless|can't sleep|cant sleep|cannot sleep|trouble sleeping|dili katulog|diko katulog|hindi makatulog|lisod matulog|lisod katulog)\b", text):
+            groups.append({"insomnia"})
+        if re.search(r"\b(fever|hilanat|gihilantan|hilantan|lagnat|nilalagnat|chills|flu|influenza|dengue)\b", text):
+            groups.append({"fever"})
+        return groups
 
-    if not target_cats:
+    cat_groups = _extract_cat_groups(sym_t)
+    pred_clean = (predicted_disease or "").strip()
+    if not cat_groups and pred_clean and pred_clean.lower() not in {"unknown/general symptom", "unknown", "none"}:
+        cat_groups = _extract_cat_groups(pred_clean.lower())
+
+    if not cat_groups:
         return ""
 
     target_age = "pediatric" if is_pediatric else "adult"
     hist_lower = (history_text or "").lower()
-    cat_set = set(target_cats)
+    cat_set = set().union(*cat_groups)
     iconic_priority = {
         "biogesic", "tempra", "calpol", "saridon", "medicol", "advil", "alaxan", "flanax",
         "skelan", "dolfenal", "solmux", "ascof", "mucosolvan", "robitussin", "sinecod",
@@ -606,55 +618,74 @@ def _select_ph_fda_otc_prompt_block(
         "c-lium", "visine", "sleepwell", "sleepasil", "myracof", "muconase", "drixine",
     }
 
-    candidates = []
-    for item in _PH_FDA_OTC_ITEMS:
-        if item["age_group"] != target_age:
-            continue
-        if not (item["cats"] & cat_set):
-            continue
-        # STRICT HYDRITE/ORS GUARD: NEVER surface ORS unless diarrhea/vomiting/dehydration matched
-        if item["active_group"] == "ors" and "diarrhea" not in cat_set:
-            continue
-        if is_maternal and not item["pregnancy_safe"]:
-            continue
-        if has_htn and not item["hypertension_safe"]:
-            continue
-
-        # Prioritize iconic PH household brands first; demote brands already recommended in recent history
-        brand_l = item["brand"].lower()
-        brand_root = brand_l.split()[0] if brand_l else ""
-        is_iconic = 0 if any(ib in brand_l for ib in iconic_priority) else 1
-        recently_used = 1 if (brand_root and len(brand_root) >= 4 and brand_root in hist_lower) else 0
-        best_rank = min((target_cats.index(c) for c in item["cats"] if c in target_cats), default=99)
-        candidates.append((best_rank, recently_used, is_iconic, item))
-
-    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]["brand"]))
-
-    # Pick up to 5 diverse options across distinct active_groups (mixing pills + non-pills when applicable)
-    picked = []
-    used_groups = set()
-    used_brands = set()
-    for _, _, _, it in candidates:
-        b_key = it["brand"].lower().split()[0]
-        if b_key in used_brands:
-            continue
-        if it["active_group"] in used_groups and len(picked) < 4:
-            continue
-        picked.append(it)
-        used_groups.add(it["active_group"])
-        used_brands.add(b_key)
-        if len(picked) >= 5:
-            break
-    # Fill remaining slots if fewer than 4 picked
-    if len(picked) < 4:
-        for _, _, _, it in candidates:
-            b_key = it["brand"].lower().split()[0]
-            if b_key in used_brands:
+    # Build sorted candidate buckets per matched symptom group so multi-symptom complaints get balanced OTC coverage
+    group_buckets: list[list[dict]] = []
+    for g in cat_groups:
+        g_cands = []
+        for item in _PH_FDA_OTC_ITEMS:
+            if item["age_group"] != target_age:
                 continue
-            picked.append(it)
-            used_brands.add(b_key)
+            if not (item["cats"] & g):
+                continue
+            # STRICT HYDRITE/ORS GUARD: NEVER surface ORS unless diarrhea/vomiting/dehydration matched
+            if item["active_group"] == "ors" and "diarrhea" not in cat_set:
+                continue
+            if is_maternal and not item["pregnancy_safe"]:
+                continue
+            if has_htn and not item["hypertension_safe"]:
+                continue
+
+            # Prioritize iconic PH household brands first; demote brands already recommended in recent history
+            brand_l = item["brand"].lower()
+            brand_root = brand_l.split()[0] if brand_l else ""
+            is_iconic = 0 if any(ib in brand_l for ib in iconic_priority) else 1
+            recently_used = 1 if (brand_root and len(brand_root) >= 4 and brand_root in hist_lower) else 0
+            g_cands.append((recently_used, is_iconic, item["brand"], item))
+        g_cands.sort(key=lambda x: (x[0], x[1], x[2]))
+        if g_cands:
+            group_buckets.append([x[3] for x in g_cands])
+
+    # Round-robin pick up to 5 diverse options across matched symptom groups & distinct active_groups
+    picked: list[dict] = []
+    used_groups: set[str] = set()
+    used_brands: set[str] = set()
+
+    # Pass 1: Round-robin preferring distinct active_groups across every matched symptom group
+    while len(picked) < 5:
+        added_any = False
+        for bucket in group_buckets:
+            if len(picked) >= 5:
+                break
+            for it in bucket:
+                b_key = it["brand"].lower().split()[0]
+                if b_key in used_brands:
+                    continue
+                if it["active_group"] in used_groups and len(picked) < 4:
+                    continue
+                picked.append(it)
+                used_groups.add(it["active_group"])
+                used_brands.add(b_key)
+                added_any = True
+                break
+        if not added_any:
+            break
+
+    # Pass 2: Fill remaining slots round-robin if fewer than 4 picked (allowing same active_group if distinct brand)
+    while len(picked) < 4:
+        added_any = False
+        for bucket in group_buckets:
             if len(picked) >= 4:
                 break
+            for it in bucket:
+                b_key = it["brand"].lower().split()[0]
+                if b_key in used_brands:
+                    continue
+                picked.append(it)
+                used_brands.add(b_key)
+                added_any = True
+                break
+        if not added_any:
+            break
 
     if not picked:
         return ""
@@ -680,6 +711,58 @@ def extract_symptom_features(text: str):
             t = t + " " + " ".join(extras)
     features = [1 if sym in t else 0 for sym in SYMPTOMS]
     return np.array([features])
+
+
+def predict_disease_with_confidence(features) -> tuple[str, str]:
+    """
+    Runs the Random Forest model with probability confidence gating.
+    Returns (gated_disease_label, prompt_hint_text).
+    Prevents low-confidence 1-2 symptom ML guesses (e.g., 2% 'Strep Throat' or 8% 'Gastritis')
+    from misleading Gemini or contaminating OTC formulary selection.
+    """
+    low_conf_hint = (
+        "Unknown/General Symptom (Low ML confidence — too few or overlapping symptoms for single-disease lock; "
+        "base your clinical assessment strictly on the patient's exact reported symptoms and follow-up answers.)"
+    )
+    if features is None or len(features) == 0:
+        return "Unknown/General Symptom", low_conf_hint
+
+    n_active = int(sum(features[0]))
+    if n_active < 2:
+        return "Unknown/General Symptom", low_conf_hint
+
+    model = ml_model
+    expected_n = getattr(model, "n_features_in_", None)
+    if expected_n is not None and features.shape[1] != expected_n:
+        return "Unknown/General Symptom", low_conf_hint
+
+    try:
+        if hasattr(model, "predict_proba") and hasattr(model, "classes_"):
+            probs = model.predict_proba(features)[0]
+            top_indices = np.argsort(probs)[::-1]
+            top1_idx = int(top_indices[0])
+            top1_label = str(model.classes_[top1_idx])
+            top1_prob = float(probs[top1_idx])
+            top2_prob = float(probs[int(top_indices[1])]) if len(top_indices) > 1 else 0.0
+
+            # Require meaningful confidence (>=11%) AND clear separation over runner-up (1.35x) or strong >=25%
+            if top1_prob >= 0.11 and (top1_prob >= 0.25 or top1_prob >= top2_prob * 1.35):
+                top_candidates = [
+                    f"{model.classes_[int(i)]} {int(round(float(probs[int(i)]) * 100))}%"
+                    for i in top_indices[:3]
+                    if float(probs[int(i)]) >= 0.05
+                ]
+                cand_str = ", ".join(top_candidates) if top_candidates else f"{top1_label} {int(round(top1_prob * 100))}%"
+                hint = (
+                    f"{top1_label} (ML Confidence: {int(round(top1_prob * 100))}%; "
+                    f"Top candidates: {cand_str} — verify against the patient's exact reported symptoms and follow-up answers)"
+                )
+                return top1_label, hint
+            return "Unknown/General Symptom", low_conf_hint
+    except Exception as e:
+        print(f"[ML Engine] Confidence check fallback: {e}")
+
+    return "Unknown/General Symptom", low_conf_hint
 
 TAGALOG_WORDS = {
     'ay', 'dahil', 'kasi', 'hindi', 'meron', 'mayroon',
@@ -967,26 +1050,51 @@ def check_social_greeting_or_gratitude(
 
 def _generate_default_intake_questions(symptoms_text: str, predicted_disease: str = "") -> list:
     """Generates 2 to 3 clinically targeted intake questions tailored to the root causes of the specific symptom."""
-    t = (symptoms_text + " " + (predicted_disease or "")).lower()
+    def _match_intake_flags(t: str) -> dict[str, bool]:
+        return {
+            "is_digestive": bool(re.search(r'\b(vomit|vomiting|suka|nagsuka|nagsusuka|kasukaon|lbm|diarrhea|kalibanga|nagkalibanga|gikalibanga|nagkalibang|nagtatae|tatae|nausea|sikmura|sinisikmura|stomach|tiyan|acid|heartburn|bloated|food poison)\b', t)),
+            "is_foot_leg": bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|walk|walking|standing|lakad|sore foot)\b', t)),
+            "is_back_neck": bool(re.search(r'\b(back|likod|bukobuko|neck|leeg|liog|shoulder|balikat|sprain|muscle|kalamnan|stiff)\b', t)),
+            "is_headache": bool(re.search(r'\b(headache|migraine|ulo|labad|head pain|head hurts)\b', t)),
+            "is_fever": bool(re.search(r'\b(fever|lagnat|nilalagnat|hilanat|gihilantan|hilantan|mainit|chills|giniginaw)\b', t)),
+            "is_cough": bool(re.search(r'\b(cough|ubo|giubo|nag-ubo|inuubo|plema|phlegm|cold|colds|sipon|sinisipon|sip-on|gisip-on)\b', t)),
+            "is_throat": bool(re.search(r'\b(throat|lalamunan|tutunlan|swallow|lunok|tonsil|tonsils|tonsillitis|namamaos|husky voice|sore throat)\b', t)),
+            "is_chest": bool(re.search(r'\b(chest|dibdib|dughan|heart|palpitation|palpitations|tightness|tibok|paninikip|shortness of breath|hingal|hangak)\b', t)),
+            "is_tooth": bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|pangingilo|ngilo|gums|bagang|wisdom)\b', t)),
+            "is_eye": bool(re.search(r'\b(eye|eyes|mata|sore eyes|red eye|mutang|muta|glare|nagluluha|blurry vision|malabong paningin)\b', t)),
+            "is_ear": bool(re.search(r'\b(ear|ears|tainga|tenga|dalunggan|earache|tulak|swimmer|ear pain|pungot)\b', t)),
+            "is_urinary": bool(re.search(r'\b(urinary|urine|ihi|umihi|mangihi|mahapdi ang ihi|hapdi umihi|uti|pantog|balasbas)\b', t)),
+            "is_menstrual": bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t)),
+            "is_dizzy": bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong|malipong|nalipong|gikalipong|galipong)\b', t)),
+            "is_rash": bool(re.search(r'\b(rash|itch|katol|kati|nangangati|pantal|allergy|allergic|hives)\b', t)),
+            "is_animal_bite": bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|gipaak|pinaakan|gikalmot|iro|iring|rabies|kagat|hayop)\b', t)),
+            "is_wound": bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|samad|nasamad|nasamaran|garas|nagasgas|nagdugo|pako|rusty|turok)\b', t)),
+            "is_kabuhi": bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t)),
+        }
 
-    is_digestive = bool(re.search(r'\b(vomit|vomiting|suka|nagsusuka|lbm|diarrhea|kalibanga|nagtatae|tatae|nausea|sikmura|sinisikmura|stomach|tiyan|acid|heartburn|bloated|food poison)\b', t))
-    is_foot_leg = bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|walk|walking|standing|lakad|sore foot)\b', t))
-    is_back_neck = bool(re.search(r'\b(back|likod|bukobuko|neck|leeg|liog|shoulder|balikat|sprain|muscle|kalamnan|stiff)\b', t))
-    is_headache = bool(re.search(r'\b(headache|migraine|ulo|labad|head pain|head hurts)\b', t))
-    is_fever = bool(re.search(r'\b(fever|lagnat|hilanat|hilantan|mainit|chills|giniginaw)\b', t))
-    is_cough = bool(re.search(r'\b(cough|ubo|inuubo|plema|phlegm|cold|colds|sipon)\b', t))
-    is_throat = bool(re.search(r'\b(throat|lalamunan|swallow|lunok|tonsil|tonsils|tonsillitis|namamaos|husky voice|sore throat)\b', t))
-    is_chest = bool(re.search(r'\b(chest|dibdib|heart|palpitation|palpitations|tightness|tibok|paninikip|shortness of breath|hingal)\b', t))
-    is_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|pangingilo|ngilo|gums|bagang|wisdom)\b', t))
-    is_eye = bool(re.search(r'\b(eye|eyes|mata|sore eyes|red eye|mutang|glare|nagluluha|blurry vision|malabong paningin)\b', t))
-    is_ear = bool(re.search(r'\b(ear|ears|tainga|tenga|dalunggan|earache|tulak|swimmer|ear pain|pungot)\b', t))
-    is_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|mahapdi ang ihi|hapdi umihi|uti|pantog|balasbas)\b', t))
-    is_menstrual = bool(re.search(r'\b(period|regla|mens|menstruation|dysmenorrhea|puson|cramp|cramps|dalaw)\b', t))
-    is_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong)\b', t))
-    is_rash = bool(re.search(r'\b(rash|itch|kati|nangangati|pantal|allergy|allergic|hives)\b', t))
-    is_animal_bite = bool(re.search(r'\b(animal|bite|bites|bitten|scratch|scratched|scratches|dog|dogs|puppy|puppies|cat|cats|kitten|kittens|aso|kagat ng aso|pusa|kagat ng pusa|kalmot|kinalmot|kinagat|gipaak|pinaakan|gikalmot|iro|iring|rabies|kagat|hayop)\b', t))
-    is_wound = bool(re.search(r'\b(wound|wounds|cut|cuts|scrape|scrapes|graze|grazes|scratch|laceration|lacerations|puncture|punctured|bleeding|bleed|sugat|hiwa|gasgas|nasugatan|nahiwa|samad|nasamad|nasamaran|garas|nagasgas|nagdugo|pako|rusty|turok)\b', t))
-    is_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
+    flags = _match_intake_flags((symptoms_text or "").lower())
+    pred_clean = (predicted_disease or "").strip()
+    if not any(flags.values()) and pred_clean and pred_clean.lower() not in {"unknown/general symptom", "unknown", "none"}:
+        flags = _match_intake_flags(pred_clean.lower())
+
+    is_digestive = flags["is_digestive"]
+    is_foot_leg = flags["is_foot_leg"]
+    is_back_neck = flags["is_back_neck"]
+    is_headache = flags["is_headache"]
+    is_fever = flags["is_fever"]
+    is_cough = flags["is_cough"]
+    is_throat = flags["is_throat"]
+    is_chest = flags["is_chest"]
+    is_tooth = flags["is_tooth"]
+    is_eye = flags["is_eye"]
+    is_ear = flags["is_ear"]
+    is_urinary = flags["is_urinary"]
+    is_menstrual = flags["is_menstrual"]
+    is_dizzy = flags["is_dizzy"]
+    is_rash = flags["is_rash"]
+    is_animal_bite = flags["is_animal_bite"]
+    is_wound = flags["is_wound"]
+    is_kabuhi = flags["is_kabuhi"]
 
     # 0a. Animal bites or scratches
     if is_animal_bite:
@@ -2000,6 +2108,190 @@ def _extract_user_slider_severity(symptoms_text: str) -> Optional[int]:
     return None
 
 
+def detect_auto_red_emergency(symptoms_text: str) -> tuple[bool, str]:
+    """
+    Detects the 14 immediate life-threatening RED emergency categories across Bisaya, Tagalog, and English.
+    Returns (True, category_label) ONLY for unmistakable acute emergencies so Step 1 clarifying questions
+    are immediately bypassed (zero delay) while ordinary GREEN/YELLOW complaints keep their normal follow-up flow.
+    """
+    t = re.sub(r'\s+', ' ', (symptoms_text or "").strip().lower())
+    if not t:
+        return False, ""
+
+    # 1. Severe choking
+    if re.search(
+        r'\b(natuk-?an|nabulunan|choking|stuck\s+in\s+(?:my|his|her|the)\s+throat.{0,25}(?:breathe|ginhawa|hinga)|naa(?:y)?\s+nabara\s+sa\s+tutunlan)\b',
+        t,
+    ):
+        return True, "Severe Choking"
+
+    # 2. Severe allergic reaction (Anaphylaxis)
+    if (
+        re.search(r'\b(anaphylax\w*|severe\s+allergic\s+reaction|allergic\s+shock|throat\s+(?:is\s+)?closing)\b', t)
+        or re.search(r'\b(?:naghubag|hubag|namamaga|maga|swollen|swelling)\b.{0,35}\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b', t)
+        or re.search(r'\b(?:dila|tutunlan|lalamunan|tongue|throat|airway)\b.{0,35}\b(?:naghubag|hubag|namamaga|maga|swollen|swelling|closing|huot\s+kaayo)\b', t)
+        or re.search(
+            r'\b(?:naghubag|namamaga|swollen|swelling)\b.{0,30}\b(?:ngabil|labi|nawong|mukha|lips?|face)\b.{0,45}\b(?:ginhawa|hinga|breath|rash|pantal|allergy|allergic|hives|katol|kati)\b',
+            t,
+        )
+    ):
+        return True, "Severe Allergic Reaction (Anaphylaxis)"
+
+    # 3. Severe burn with breathing difficulty / airway or smoke inhalation
+    if re.search(
+        r'\b(nasunog|napaso|burn(?:ed|s|t)?|smoke\s+inhalation|nalanghap.{0,20}aso|nakalanghap.{0,20}aso)\b',
+        t,
+    ) and re.search(
+        r'\b(ginhawa|iginhawa|kaginhawa|hinga|makahinga|huminga|breath|breathing|smoke\s+inhalation|aso|airway|severe\s+burn|3rd\s+degree|third[\s-]degree|charred|grabe\s+ang\s+paso|tibook\s+lawas)\b',
+        t,
+    ):
+        return True, "Severe Burn with Breathing Difficulty"
+
+    # 4. Difficulty breathing (guarded against explicit negation like "no difficulty breathing")
+    if re.search(
+        r'(?<!\bno\s)(?<!\bnot\s)(?<!\bwala\s)(?<!\bwalang\s)(?<!\bwalay\s)\b('
+        r'lisod\s+(?:ko\s+|kog\s+|kaayo\s+|og\s+|ang\s+|siya\s+)?(?:i?ginhawa|pagginhawa)|'
+        r'naglisod\s+(?:ko\s+|kog\s+|siya\s+|og\s+)?(?:i?ginhawa|pagginhawa)|'
+        r'dili\s+(?:ko\s+|siya\s+|na\s+)?kaginhawa|'
+        r'di\s+(?:ko\s+|siya\s+|na\s+)?kaginhawa|'
+        r'nahihirapan(?:g)?\s+(?:po\s+)?(?:ako(?:ng)?\s+|siya(?:ng)?\s+|na\s+)?(?:po\s+)?huminga|'
+        r'hirap\s+(?:na\s+hirap\s+)?(?:ako(?:ng)?\s+|siya(?:ng)?\s+)?huminga|'
+        r'hindi\s+(?:ako\s+|siya\s+|na\s+)?makahinga|'
+        r'kinakapos\s+(?:ako\s+|siya\s+)?ng\s+hininga|'
+        r'difficulty\s+breathing|hard\s+to\s+breathe|trouble\s+breathing|'
+        r'unable\s+to\s+breathe|can\'?t\s+breathe|cannot\s+breathe|'
+        r'gasping\s+for\s+air|short(?:ness)?\s+of\s+breath|struggling\s+to\s+breathe|'
+        r'severe\s+wheezing|grabe\s+ang\s+hangak|grabe\s+ang\s+hubak)\b',
+        t,
+    ):
+        return True, "Difficulty Breathing"
+
+    # 5. Severe chest pain (plain/mild unspecified "sakit akong dughan" stays Step 1 intake)
+    if re.search(r'\b(heart\s+attack|atake\s+sa\s+puso|atake\s+sa\s+kasingkasing|crushing\s+chest\s+pain|severe\s+chest\s+pain)\b', t) or (
+        re.search(r'\b(chest|dibdib|dughan)\b', t)
+        and re.search(
+            r'\b(grabe|sobra|sobrang|severe|crushing|squeezing|unbearable|intense|worst|stabbing|piercing|matinding|'
+            r'huot\s+kaayo|sakit\s+kaayo|radiat\w*|left\s+arm|bukton|braso|jaw|panga|cold\s+sweat|bugnaw.{0,12}singot|malamig.{0,12}pawis)\b',
+            t,
+        )
+    ):
+        return True, "Severe Chest Pain"
+
+    # 6. Unconsciousness / unresponsive
+    if re.search(
+        r'\b(wala\s+(?:siya\s+|na\s+)?kamata|wa\s+(?:siya\s+|na\s+)?kamata|'
+        r'dili\s+(?:na\s+)?(?:siya\s+)?(?:ma)?kamata(?!\s+sayo)|di\s+(?:na\s+)?(?:siya\s+)?(?:ma)?kamata(?!\s+sayo)|'
+        r'hindi\s+(?:siya\s+|na\s+)?(?:ma|na)?gigising|hindi\s+(?:siya\s+|na\s+)?magising|'
+        r'won\'?t\s+wake\s+up|not\s+waking\s+up|can\'?t\s+wake\s+(?:up|him|her)|'
+        r'unconscious|unresponsive|walay\s+panimuot|walang\s+malay|nawalan\s+ng\s+malay|loss\s+of\s+consciousness)\b',
+        t,
+    ):
+        return True, "Unconsciousness"
+
+    # 7. Active seizure
+    if re.search(
+        r'\b(seizures?|convuls(?:ing|ions?)|(?:nag|gi|ma|ga)?kombulsyon|(?:nag|gi|ma|ga)?kumbulsyon|'
+        r'nangingisay|nagkikisay|having\s+a\s+fit|epileptic\s+fit)\b',
+        t,
+    ):
+        return True, "Active Seizure"
+
+    # 8. Stroke warning signs
+    if (
+        re.search(r'\b(stroke|na-?stroke)\b', t)
+        or re.search(
+            r'\b(nangaluya|naluya|nanhuy-?o|nanghina|namamanhid|manhid|paralyzed|paralysis|weak(?:ness)?|numb(?:ness)?|dili\s+malihok|hindi\s+maigalaw)\b'
+            r'.{0,35}\b(usa\s+ka\s+(?:side|kilid|bahin)|isang\s+(?:bahagi|gilid|side)|one\s+side|half\s+of\s+(?:my|his|her|the)\s+body|left\s+side|right\s+side)\b',
+            t,
+        )
+        or re.search(
+            r'\b(usa\s+ka\s+(?:side|kilid|bahin)|isang\s+(?:bahagi|gilid|side)|one\s+side)\b'
+            r'.{0,35}\b(nangaluya|naluya|nanghina|manhid|paralyzed|paralysis|weak|numb|dili\s+malihok|hindi\s+maigalaw)\b',
+            t,
+        )
+        or re.search(
+            r'\b(hiwi\s+(?:ang\s+|iyang\s+)?(?:nawong|baba|ngabil)|ngiwi\s+(?:ang\s+|kanyang\s+)?(?:mukha|bibig)|'
+            r'face\s+droop(?:ing)?|facial\s+droop|drooping\s+face|slurred\s+speech|bulol\s+(?:na\s+)?magsalita|'
+            r'lisod\s+(?:kaayo\s+)?(?:mo)?sulti|kalit\s+dili\s+kasulti|biglang\s+hindi\s+makapagsalita|'
+            r'sudden\s+(?:vision\s+loss|blindness)|kalit\s+nabuta)\b',
+            t,
+        )
+    ):
+        return True, "Stroke Warning Signs"
+
+    # 9. Uncontrolled bleeding / vomiting or coughing blood
+    if re.search(
+        r'\b(dili\s+(?:siya\s+)?(?:mo|ma)?hunong\s+(?:ang\s+)?(?:pag)?dugo|'
+        r'dili\s+(?:siya\s+)?(?:mo|ma)?undang\s+(?:ang\s+)?(?:pag)?dugo|'
+        r'hindi\s+tumitigil\s+(?:ang\s+)?(?:pag)?durugo|ayaw\s+tumigil\s+(?:ang\s+)?dugo|'
+        r'uncontrolled\s+bleeding|won\'?t\s+stop\s+bleeding|bleeding\s+won\'?t\s+stop|'
+        r'heavy\s+bleeding|severe\s+bleeding|profuse\s+bleeding|'
+        r'grabe\s+(?:ang\s+|kaayo\s+ang\s+)?(?:pag)?dugo|sobrang\s+pagdurugo|daghan(?:g)?\s+kaayo(?:ng)?\s+dugo|'
+        r'gushing\s+blood|spurting\s+blood|vomiting\s+blood|nagsuka\s+(?:og|ng)\s+dugo|sumusuka\s+ng\s+dugo|'
+        r'coughing\s+up\s+blood|giubo\s+(?:og|ng)\s+dugo|umuubo\s+ng\s+dugo)\b',
+        t,
+    ):
+        return True, "Uncontrolled Bleeding"
+
+    # 10. Severe confusion / acute disorientation
+    if re.search(
+        r'\b(wala\s+(?:na\s+)?(?:siya\s+)?kahibalo\s+asa\s+(?:siya|ko)|wa\s+(?:na\s+)?(?:siya\s+)?kahibalo\s+asa|'
+        r'dili\s+(?:na\s+)?(?:siya\s+)?makaila|hindi\s+(?:na\s+)?(?:siya\s+)?alam\s+kung\s+nasaan|'
+        r'hindi\s+(?:na\s+)?makakilala|kalit\s+(?:ra\s+)?naglibog\s+kaayo|'
+        r'severe\s+confusion|sudden(?:ly)?\s+confused|very\s+confused|disoriented|delirious|'
+        r'talking\s+nonsense|doesn\'?t\s+know\s+where\s+(?:he|she|they)\s+(?:is|are)|does\s+not\s+recognize)\b',
+        t,
+    ):
+        return True, "Severe Confusion"
+
+    # 11. Blue/gray lips or face (Cyanosis)
+    if re.search(
+        r'\b(nangalubog|nalubog|nanglagom|lagom|nangitom|nag-?asul|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|cyanosis|cyanotic)\b'
+        r'.{0,35}\b(ngabil|labi|lips?|nawong|mukha|face|panit|skin|kuko|nails?|fingers?)\b',
+        t,
+    ) or re.search(
+        r'\b(ngabil|labi|lips?|nawong|mukha|face)\b'
+        r'.{0,35}\b(nangalubog|nalubog|nanglagom|lagom|nangitom|asul|blue|bluish|gray(?:ish)?|grey(?:ish)?|purple|purplish|turning\s+blue)\b',
+        t,
+    ):
+        return True, "Blue/Gray Lips or Face (Cyanosis)"
+
+    # 12. Fainting with ongoing symptoms / acute syncope
+    if re.search(
+        r'\b(nawad-?an\s+(?:ko\s+|kog\s+|siya\s+|og\s+)?panimuot|nakuyapan|gikuyapan|kuyapan|makuyapan|'
+        r'nahimatay|himatay|fainted|passed\s+out|blacked\s+out)\b',
+        t,
+    ):
+        return True, "Fainting / Loss of Consciousness"
+
+    # 13. Suspected poisoning or overdose
+    if re.search(r'\b(overdos(?:e|ed|ing)|poison(?:ed|ing)?|nahiloan|nalason|nag-?overdose)\b', t) or re.search(
+        r'\b(nakatulon|nakainom|niinom|uminom|nilunok|swallowed|ingested|drank|took)\b'
+        r'.{0,35}\b(daghan(?:g)?\s+tambal|maraming\s+gamot|too\s+many\s+(?:pills|tablets|meds|medicines?)|'
+        r'hilo|lason|poison|bleach|zonrox|pesticide|insecticide|kerosene|gasolina|gaas|kemikal|chemical|detergent|sabon\s+panglaba|rat\s+poison|muriatic)\b',
+        t,
+    ):
+        return True, "Suspected Poisoning or Overdose"
+
+    # 14. Severe injury with signs of shock (or penetrating/major vehicular trauma)
+    if re.search(r'\b(stab(?:bed|bing)?|gidunggab|nasaksak|gunshot|napusilan|naligsan|nasagasaan)\b', t) or (
+        re.search(
+            r'\b(naaksidente|aksidente|nabangga|nahulog\s+sa\s+(?:taas|building|bubong|kahoy)|'
+            r'severe\s+injury|major\s+trauma|car\s+(?:crash|accident)|motorcycle\s+(?:crash|accident)|head\s+injury|nabali\s+ang\s+bukog)\b',
+            t,
+        )
+        and re.search(
+            r'\b(kahuyang|grabe\s+ang\s+luya|luya\s+kaayo|namutla|putla|pale|cold\s+sweat|'
+            r'bugnaw\s+(?:nga\s+)?singot|malamig\s+(?:na\s+)?pawis|shock|unconscious|bleeding|dugo|'
+            r'dili\s+kalihok|hindi\s+makagalaw|nagsuka|vomiting|confused|lipong\s+kaayo|severe\s+pain|grabe\s+ang\s+sakit)\b',
+            t,
+        )
+    ):
+        return True, "Severe Injury with Signs of Shock"
+
+    return False, ""
+
+
 def _enforce_accurate_clinical_triage(
     data: dict,
     symptoms_text: str,
@@ -2128,7 +2420,8 @@ def _enforce_accurate_clinical_triage(
         r'deep gaping cut',
     ]
 
-    has_true_red_flag = any(re.search(pat, ans_lower) or re.search(pat, ctx_lower) for pat in red_flag_patterns)
+    auto_red_hit, _ = detect_auto_red_emergency(symptoms_text)
+    has_true_red_flag = auto_red_hit or any(re.search(pat, ans_lower) or re.search(pat, ctx_lower) for pat in red_flag_patterns)
 
     if is_young_infant and has_fever_word:
         has_true_red_flag = True
@@ -2230,8 +2523,9 @@ def _enforce_accurate_clinical_triage(
     # 6. Assign accurate, medically consistent triage_tier
     if has_true_red_flag:
         new_tier = "RED"
-        if user_slider is None and sev < 8:
-            data["severity_score"] = 8
+        min_red_sev = 9 if auto_red_hit else 8
+        if user_slider is None and sev < min_red_sev:
+            data["severity_score"] = min_red_sev
     else:
         # No life-threatening red flag present -> NEVER allow false RED tier on 1-8/10 symptoms!
         if sev >= 9 and old_tier == "RED":
@@ -2278,7 +2572,7 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
         recs = {"otc_medications": [], "foods_to_eat": [], "foods_to_avoid": [], "lifestyle_changes": []}
         data["recommendations"] = recs
 
-    t = (symptoms_text + " " + (predicted_disease or "")).lower()
+    sym_t = (symptoms_text or "").lower()
     tier = str(data.get("triage_tier", "GREEN")).upper()
 
     p = profile or {}
@@ -2297,28 +2591,60 @@ def _ensure_clinical_recommendations(data: dict, symptoms_text: str, predicted_d
             except Exception:
                 pass
 
-    has_dizzy = bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong|nalipong|lightheaded|nausea|unsteady)\b', t))
-    has_headache = bool(re.search(r'\b(headache|migraine|ulo|labad)\b', t)) or bool(re.search(r'\bhead\s+pain\b|\bhead\s+hurts\b', t))
-    has_fever = bool(re.search(r'\b(fever|chills|hilanat|gihilantan|hilantan|lagnat|nilalagnat|feverish)\b', t))
-    has_cough = bool(re.search(r'\b(cough|coughing|ubo|inuubo|giubo|plema|phlegm)\b', t))
-    has_colds = bool(re.search(r'\b(cold|colds|runny|sipon|sinisipon|sip-on|gisip-on|sneezing|congestion)\b', t))
-    has_stomach = bool(re.search(r'\b(stomach|acid|heartburn|tiyan|sikmura|sinisikmura|diarrhea|lbm|kalibanga|nagtatae|tatae|tummy|bloated|vomit|suka|nagsusuka|kasukaon)\b', t))
-    has_fluid_loss = bool(re.search(r'\b(diarrhea|lbm|kalibanga|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsusuka|dehydrat|heat exhaustion)\b', t))
-    has_wet_cough = bool(re.search(r'\b(phlegm|plema|sputum|wet cough|productive cough|chesty|bronchitis)\b', t))
-    has_dry_cough = bool(re.search(r'\b(dry cough|tuyo.*ubo|uga.*ubo|tickly|hacking)\b', t))
-    has_singaw = bool(re.search(r'\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b', t))
-    has_eye = bool(re.search(r'\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|itchy eye|dry eye|eye redness)\b', t))
-    has_fungal = bool(re.search(r'\b(buni|alipunga|ringworm|athlete\'?s foot|fungal|tinea)\b', t))
-    has_constipation = bool(re.search(r'\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b', t))
-    has_body_pain = bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|back|likod|bukobuko|hawak|neck|leeg|liog|shoulder|balikat|wrist|pulso|muscle|joint|sprain|kalamnan)\b', t))
-    has_throat = bool(re.search(r'\b(throat|lalamunan|tutunlan|tonsil|swallow|lunok|sore throat)\b', t))
-    has_tooth = bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|gums|bagang)\b', t))
-    has_urinary = bool(re.search(r'\b(urinary|urine|ihi|umihi|uti|hapdi umihi)\b', t))
-    has_menstrual = bool(re.search(r'\b(period|regla|mens|dysmenorrhea|cramp|cramps|puson)\b', t))
-    has_rash = bool(re.search(r'\b(rash|itch|kati|pantal|allergy|allergic|hives)\b', t))
-    has_kabuhi = bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t))
-    has_insomnia = bool(re.search(r'\b(insomnia|sleepless|can\'t sleep|cant sleep|cannot sleep|trouble sleeping|hard to sleep|difficulty sleeping|katulog|matulog|pagtulog|tulog|puyat|hindi makatulog|di makatulog|diko katulog|dili katulog|lisod matulog)\b', t))
-    has_general_pain = bool(re.search(r'\b(pain|ache|aching|hurt|hurts|hurting|sore|cramp|cramps|sakit|masakit|sumasakit|kumikirot|kirot|ngalay|pamaol)\b', t))
+    def _match_rec_flags(t: str) -> dict[str, bool]:
+        return {
+            "has_dizzy": bool(re.search(r'\b(dizzy|dizziness|vertigo|spinning|hilo|nahihilo|kalipong|lipong|nalipong|malipong|gikalipong|galipong|lightheaded|nausea|unsteady)\b', t)),
+            "has_headache": bool(re.search(r'\b(headache|migraine|ulo|labad)\b', t)) or bool(re.search(r'\bhead\s+pain\b|\bhead\s+hurts\b', t)),
+            "has_fever": bool(re.search(r'\b(fever|chills|hilanat|gihilantan|hilantan|lagnat|nilalagnat|feverish)\b', t)),
+            "has_cough": bool(re.search(r'\b(cough|coughing|ubo|inuubo|giubo|nag-ubo|plema|phlegm)\b', t)),
+            "has_colds": bool(re.search(r'\b(cold|colds|runny|sipon|sinisipon|sip-on|gisip-on|sneezing|congestion)\b', t)),
+            "has_stomach": bool(re.search(r'\b(stomach|acid|heartburn|tiyan|sikmura|sinisikmura|diarrhea|lbm|kalibanga|nagkalibanga|gikalibanga|nagkalibang|nagtatae|tatae|tummy|bloated|vomit|suka|nagsuka|nagsusuka|kasukaon)\b', t)),
+            "has_fluid_loss": bool(re.search(r'\b(diarrhea|lbm|kalibanga|nagkalibanga|gikalibanga|nagkalibang|nagtatae|tatae|loose stool|watery stool|vomit|vomiting|suka|nagsuka|nagsusuka|dehydrat|heat exhaustion)\b', t)),
+            "has_wet_cough": bool(re.search(r'\b(phlegm|plema|sputum|wet cough|productive cough|chesty|bronchitis)\b', t)),
+            "has_dry_cough": bool(re.search(r'\b(dry cough|tuyo.*ubo|uga.*ubo|tickly|hacking)\b', t)),
+            "has_singaw": bool(re.search(r'\b(singaw|canker|aphthous|mouth ulcer|mouth sore)\b', t)),
+            "has_eye": bool(re.search(r'\b(sore eyes|conjunctivitis|red eye|pula ang mata|muta|itchy eye|dry eye|eye redness)\b', t)),
+            "has_fungal": bool(re.search(r'\b(buni|alipunga|ringworm|athlete\'?s foot|fungal|tinea)\b', t)),
+            "has_constipation": bool(re.search(r'\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b', t)),
+            "has_body_pain": bool(re.search(r'\b(foot|feet|paa|tiil|leg|binti|heel|ankle|knee|tuhod|back|likod|bukobuko|hawak|neck|leeg|liog|shoulder|balikat|wrist|pulso|muscle|joint|sprain|kalamnan)\b', t)),
+            "has_throat": bool(re.search(r'\b(throat|lalamunan|tutunlan|tonsil|swallow|lunok|sore throat)\b', t)),
+            "has_tooth": bool(re.search(r'\b(tooth|teeth|ngipin|ngipon|toothache|gums|bagang)\b', t)),
+            "has_urinary": bool(re.search(r'\b(urinary|urine|ihi|umihi|mangihi|uti|hapdi umihi)\b', t)),
+            "has_menstrual": bool(re.search(r'\b(period|regla|mens|dysmenorrhea|cramp|cramps|puson)\b', t)),
+            "has_rash": bool(re.search(r'\b(rash|itch|katol|kati|pantal|allergy|allergic|hives)\b', t)),
+            "has_kabuhi": bool(re.search(r'\b(kabuhi|gikabuhi|kabuhion|ginakabuhi)\b', t)),
+            "has_insomnia": bool(re.search(r'\b(insomnia|sleepless|can\'t sleep|cant sleep|cannot sleep|trouble sleeping|hard to sleep|difficulty sleeping|katulog|matulog|pagtulog|tulog|puyat|hindi makatulog|di makatulog|diko katulog|dili katulog|lisod matulog|lisod katulog)\b', t)),
+            "has_general_pain": bool(re.search(r'\b(pain|ache|aching|hurt|hurts|hurting|sore|cramp|cramps|sakit|masakit|sumasakit|kumikirot|kirot|ngalay|pamaol)\b', t)),
+        }
+
+    # Match strictly from reported symptoms FIRST so an uncertain ML label cannot override clinical recommendations
+    rflags = _match_rec_flags(sym_t)
+    pred_clean = (predicted_disease or "").strip()
+    if not any(rflags.values()) and pred_clean and pred_clean.lower() not in {"unknown/general symptom", "unknown", "none"}:
+        rflags = _match_rec_flags(pred_clean.lower())
+
+    has_dizzy = rflags["has_dizzy"]
+    has_headache = rflags["has_headache"]
+    has_fever = rflags["has_fever"]
+    has_cough = rflags["has_cough"]
+    has_colds = rflags["has_colds"]
+    has_stomach = rflags["has_stomach"]
+    has_fluid_loss = rflags["has_fluid_loss"]
+    has_wet_cough = rflags["has_wet_cough"]
+    has_dry_cough = rflags["has_dry_cough"]
+    has_singaw = rflags["has_singaw"]
+    has_eye = rflags["has_eye"]
+    has_fungal = rflags["has_fungal"]
+    has_constipation = rflags["has_constipation"]
+    has_body_pain = rflags["has_body_pain"]
+    has_throat = rflags["has_throat"]
+    has_tooth = rflags["has_tooth"]
+    has_urinary = rflags["has_urinary"]
+    has_menstrual = rflags["has_menstrual"]
+    has_rash = rflags["has_rash"]
+    has_kabuhi = rflags["has_kabuhi"]
+    has_insomnia = rflags["has_insomnia"]
+    has_general_pain = rflags["has_general_pain"]
 
     if "RED" in tier:
         # Strict Clinical Rule: For RED (Emergency) triage, NEVER recommend any Over-the-Counter (OTC) medications.
@@ -2820,11 +3146,11 @@ async def call_gemini_analysis(
         recent_is_offline=recent_is_offline
     )
 
-    # ML Prediction (combine recent chat session context with current message so Turn 2 answers retain Turn 1 symptom context)
+    # ML Prediction with Confidence Guard (combine recent chat session context with current message so Turn 2 answers retain Turn 1 symptom context)
     prior_session_text = " ".join([str(h).strip() for h in (chat_history or [])[-2:] if h and str(h).strip()])
     full_symptom_context = f"{prior_session_text}\n{symptoms_text}".strip() if prior_session_text else symptoms_text
     features = extract_symptom_features(full_symptom_context)
-    predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
+    predicted_disease, ml_prompt_hint = predict_disease_with_confidence(features)
     detected_language = detect_user_language(
         symptoms_text,
         chat_history=chat_history,
@@ -2910,14 +3236,10 @@ async def call_gemini_analysis(
         skip_questions,
         recent_dialogue=recent_dialogue,
     )
-    # Instant RED Emergency Fast-Path: Never delay acute fainting/unconsciousness/seizure/airway emergencies with a 4-question survey
-    _acute_emergency_rx = re.compile(
-        r'\b(nakuyapan|gikuyapan|kuyapan|makuyapan|nahimatay|himatay|nawalan\s+ng\s+malay|walang\s+malay|'
-        r'unconscious|fainted|passed\s+out|seizure|convulsion|kombulsyon|vomiting\s+blood|nagsuka\s+og\s+dugo|'
-        r'unable\s+to\s+breathe|gasping\s+for\s+air|dili\s+kaginhawa|hindi\s+makahinga)\b',
-        re.IGNORECASE,
-    )
-    if not is_social_chat and _acute_emergency_rx.search(symptoms_text or ""):
+    # Instant Auto-RED Emergency Fast-Path (14 life-threatening categories):
+    # Immediately bypass Step 1 clarifying questions without affecting regular GREEN/YELLOW symptom intake!
+    is_auto_red, auto_red_reason = (False, "") if is_social_chat else detect_auto_red_emergency(symptoms_text)
+    if is_auto_red:
         is_turn_2 = True
     followup_mode = classify_conversational_followup(
         symptoms_text=symptoms_text,
@@ -3031,6 +3353,18 @@ async def call_gemini_analysis(
        - Assign an accurate escalated triage tier (\"YELLOW\" for persistent/worsening/swollen non-life-threatening progression needing clinic/doctor evaluation, or \"RED\" ONLY if genuine life-threatening emergency red flags are present).
        - Populate \"recommendations\" with updated, practical guidance tailored to this progression (remember: if RED tier, zero OTC meds — ER referral only!).
         """
+    elif is_auto_red:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - IMMEDIATE AUTO-RED LIFE-THREATENING EMERGENCY ({auto_red_reason.upper()} — ZERO FOLLOW-UP QUESTIONS):
+       - LIFE-THREATENING EMERGENCY DETECTED: "{auto_red_reason}" from patient message ("{symptoms_text}").
+       - STRICT LIMIT: DO NOT ask ANY clarifying or follow-up questions! Every second counts.
+       - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
+       - Set "triage_tier": "RED" and "severity_score": 10 (or 9).
+       - BREVITY & URGENCY: In "reply" (2 to 4 calm, urgent, crystal-clear sentences in the patient's exact language), immediately instruct them to rush to the nearest Hospital Emergency Room (ER) or call emergency hotline 911 RIGHT NOW, and state 1–2 safe immediate life-saving first-aid actions while waiting for emergency help (e.g., do NOT leave the person alone, keep airway clear / side recovery position if unconscious or seizing, apply firm direct pressure if bleeding, sit upright if struggling to breathe, do NOT induce vomiting or give food/drinks if poisoned, choking, or drowsy).
+       - CRITICAL RED TIER MEDICATION RULE:
+         * In "recommendations.otc_medications": DO NOT recommend ANY Over-the-Counter (OTC) pills or home remedies — ONLY state an urgent Hospital Emergency Room (ER) / 911 referral.
+         * In "recommendations.foods_to_eat" / "foods_to_avoid" / "lifestyle_changes": give concise emergency safety instructions (e.g., avoid giving food or drinks to an unconscious/choking/seizing/poisoned patient; rush to nearest ER immediately).
+        """
     elif is_turn_2:
         conversational_diagnosis_rule = """
     4. CONVERSATIONAL DIAGNOSIS RULE - FINAL ASSESSMENT & ACTION PHASE (STRICT ZERO MORE QUESTIONS):
@@ -3130,11 +3464,15 @@ async def call_gemini_analysis(
     - EMPATHETIC ADDRESS: Address the caregiver directly referring to {prof_name} by name or relationship (e.g., 'Para kay {prof_name}...', 'Para sa iyong {p.get('relationship', 'anak')}...', 'Kumusta po si {prof_name}?').
     """
 
-    ph_fda_otc_block = _select_ph_fda_otc_prompt_block(
-        full_symptom_context,
-        predicted_disease=predicted_disease,
-        profile=p,
-        history_text=history_text,
+    ph_fda_otc_block = (
+        ""
+        if is_auto_red
+        else _select_ph_fda_otc_prompt_block(
+            full_symptom_context,
+            predicted_disease=predicted_disease,
+            profile=p,
+            history_text=history_text,
+        )
     )
 
     prompt = f"""
@@ -3156,7 +3494,7 @@ async def call_gemini_analysis(
     {history_text}
     {chat_thread_context}
     CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
-    LOCAL ML PREDICTION: {predicted_disease}
+    LOCAL ML PREDICTION: {ml_prompt_hint}
 
     CRITICAL INSTRUCTIONS:
     1. ALWAYS read the PATIENT HEALTH TRACKER RECOVERY CHECK-INS, PATIENT RECENT HISTORY LOGS, and ACTIVE PILL TRACKER first before responding.
@@ -3690,11 +4028,11 @@ async def stream_gemini_analysis(
         })
         return
 
-    # Run ML prediction synchronously (it's fast)
+    # Run ML prediction synchronously with Confidence Guard (it's fast)
     prior_session_text = " ".join([str(h).strip() for h in (chat_history or [])[-2:] if h and str(h).strip()])
     full_symptom_context = f"{prior_session_text}\n{symptoms_text}".strip() if prior_session_text else symptoms_text
     features = extract_symptom_features(full_symptom_context)
-    predicted_disease = "Unknown/General Symptom" if sum(features[0]) == 0 else str(ml_model.predict(features)[0])
+    predicted_disease, ml_prompt_hint = predict_disease_with_confidence(features)
     detected_language = detect_user_language(symptoms_text)
 
     language_instruction = f"Strict Language Rule: The user explicitly selected {language_preference}. You MUST reply entirely in {language_preference}."
@@ -3762,6 +4100,9 @@ async def stream_gemini_analysis(
     )
 
     is_turn_2 = is_answering_clarifying_questions(symptoms_text, chat_history, is_answering_questions, skip_questions)
+    is_auto_red, auto_red_reason = (False, "") if is_social_chat else detect_auto_red_emergency(symptoms_text)
+    if is_auto_red:
+        is_turn_2 = True
 
     chat_thread_context = ""
     if chat_history:
@@ -3788,6 +4129,18 @@ async def stream_gemini_analysis(
          * If PATIENT HEALTH TRACKER RECOVERY CHECK-INS shows a symptom marked "Feeling Worse", EXPLICITLY acknowledge that worsening update right away (asking how their fever/symptom is now and advising clinic/doctor care if it continues worsening).
          * Otherwise, if the patient has a recent symptom recorded in history ({recent_sym_found}), briefly check in on their recovery.
          * Warmly ask how you can help them with their health or what symptoms they'd like help checking today.
+        """
+    elif is_auto_red:
+        conversational_diagnosis_rule = f"""
+    4. CONVERSATIONAL DIAGNOSIS RULE - IMMEDIATE AUTO-RED LIFE-THREATENING EMERGENCY ({auto_red_reason.upper()} — ZERO FOLLOW-UP QUESTIONS):
+       - LIFE-THREATENING EMERGENCY DETECTED: "{auto_red_reason}" from patient message ("{symptoms_text}").
+       - STRICT LIMIT: DO NOT ask ANY clarifying or follow-up questions! Every second counts.
+       - Set "clarifying_questions": [] (MUST BE COMPLETELY EMPTY ARRAY).
+       - Set "triage_tier": "RED" and "severity_score": 10 (or 9).
+       - BREVITY & URGENCY: In "reply" (2 to 4 calm, urgent, crystal-clear sentences in the patient's exact language), immediately instruct them to rush to the nearest Hospital Emergency Room (ER) or call emergency hotline 911 RIGHT NOW, and state 1–2 safe immediate life-saving first-aid actions while waiting for emergency help (e.g., do NOT leave the person alone, keep airway clear / side recovery position if unconscious or seizing, apply firm direct pressure if bleeding, sit upright if struggling to breathe, do NOT induce vomiting or give food/drinks if poisoned, choking, or drowsy).
+       - CRITICAL RED TIER MEDICATION RULE:
+         * In "recommendations.otc_medications": DO NOT recommend ANY Over-the-Counter (OTC) pills or home remedies — ONLY state an urgent Hospital Emergency Room (ER) / 911 referral.
+         * In "recommendations.foods_to_eat" / "foods_to_avoid" / "lifestyle_changes": give concise emergency safety instructions (e.g., avoid giving food or drinks to an unconscious/choking/seizing/poisoned patient; rush to nearest ER immediately).
         """
     elif is_turn_2:
         conversational_diagnosis_rule = """
@@ -3866,7 +4219,7 @@ async def stream_gemini_analysis(
     {history_text}
     {chat_thread_context}
     CURRENT MESSAGE FROM PATIENT: "{symptoms_text}"
-    LOCAL ML PREDICTION: {predicted_disease}
+    LOCAL ML PREDICTION: {ml_prompt_hint}
 
     CRITICAL INSTRUCTIONS:
     1. ALWAYS read the PATIENT HEALTH TRACKER RECOVERY CHECK-INS and PATIENT RECENT HISTORY LOGS first before responding.
