@@ -7029,7 +7029,7 @@ async def get_ai_diagnostic_errors(authorization: str = Header(None)):
         db_logs = cursor.fetchall() or []
         for r in db_logs:
             if r.get("created_at"):
-                r["created_at"] = r["created_at"].strftime("%Y-%m-%d %I:%M:%S %p")
+                r["created_at"] = to_pht(r["created_at"]).strftime("%Y-%m-%d %I:%M:%S %p")
     except Exception as ex:
         print(f"Error querying ai_error_logs: {ex}")
     finally:
