@@ -3703,7 +3703,7 @@ async def get_admin_activity(limit: int = 100, authorization: str = Header(None)
             if a.get("activity") == "ACCOUNT_DELETE_REQUESTED":
                 a["activity"] = "Account Deletion Requested"
             if a.get("created_at"):
-                a["created_at"] = a["created_at"].isoformat()
+                a["created_at"] = to_pht(a["created_at"]).isoformat()
             details_str = str(a.get("details") or "")
             a["is_encrypted"] = details_str.startswith("enc:")
         return {"status": "success", "activities": activities, "logs": activities}
@@ -3738,7 +3738,7 @@ async def decrypt_activity_log(request: DecryptActivityRequest, authorization: s
                 "activity": row["activity"],
                 "user_name": row["user_name"],
                 "user_email": row["user_email"],
-                "created_at": row["created_at"].isoformat() if row.get("created_at") else "",
+                "created_at": to_pht(row["created_at"]).isoformat() if row.get("created_at") else "",
                 "is_encrypted": False,
                 "data": {"details": details_str}
             }
@@ -3750,7 +3750,7 @@ async def decrypt_activity_log(request: DecryptActivityRequest, authorization: s
             "activity": row["activity"],
             "user_name": row["user_name"],
             "user_email": row["user_email"],
-            "created_at": row["created_at"].isoformat() if row.get("created_at") else "",
+            "created_at": to_pht(row["created_at"]).isoformat() if row.get("created_at") else "",
             "is_encrypted": True,
             "data": decrypted_obj
         }

@@ -154,8 +154,10 @@ function escapeActivityHtml(value) {
 
 function formatActivityDate(value) {
     if (!value) return '—';
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+    const rawValue = String(value).trim();
+    const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawValue);
+    const date = new Date(hasTimezone ? rawValue : `${rawValue.replace(' ', 'T')}Z`);
+    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('en-US', { timeZone: 'Asia/Manila' });
 }
 
 function maskEmail(email) {
