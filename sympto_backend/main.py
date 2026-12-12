@@ -30,6 +30,7 @@ from pydantic import BaseModel
 import mysql.connector
 from collections import Counter
 
+# [BACKEND -> AI & DB IMPORTS] Connects FastAPI routes in main.py to MySQL (database.py) and Random Forest + Gemini (ai_engine.py)
 from database import get_db_connection
 from ai_engine import (
     call_gemini_analysis, stream_gemini_analysis, get_gemini_keys_metadata,
@@ -113,8 +114,8 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 64
-APP_LATEST_VERSION_NAME = "1.3.33"
+APP_LATEST_VERSION_CODE = 65
+APP_LATEST_VERSION_NAME = "1.3.34"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
     "• 3-Layer Typo & Bisaya/Tagalog Dialect Normalizer: Handles vowel swaps (e.g. 'lisud ginhawa' / 'lisod ginhawa'), texting shortcuts, and spelling typos across all 14 Auto-RED emergencies AND everyday symptoms.\n"
@@ -4970,6 +4971,8 @@ def _fetch_user_prescriptions_context(user_id: int) -> str:
             conn_rx.close()
 
 
+# [TRACE-03: BACKEND RECEIVES SYMPTOM REQUEST] FastAPI receives the Flutter Chat Screen request here.
+# [FRONTEND -> BACKEND ENDPOINT] Receives HTTP POST JSON symptom request from Flutter chat_screen.dart
 @app.post("/api/check-symptoms")
 async def check_symptoms(request: SymptomRequest):
     # 1. Check Daily 20-Check Limit Per User (deducts on EVERY interaction including greetings)
@@ -5213,7 +5216,8 @@ async def check_symptoms(request: SymptomRequest):
         else:
             history_text = "No prior personal history logged by this patient."
 
-    # 4. AI Prediction and Analysis
+    # [TRACE-04: BACKEND FORWARDS DATA TO AI] Sends symptom, profile, and history data to the AI engine.
+    # 4. [BACKEND -> AI ENGINE CALL] Forwards symptoms, profile & history to ai_engine.py (Random Forest + Gemini)
     try:
         ai_data = await call_gemini_analysis(
             symptoms_text=request.symptoms_text,
@@ -5386,6 +5390,7 @@ async def check_symptoms(request: SymptomRequest):
         "percentage": int((new_remaining / daily_limit) * 100)
     }
         
+    # [BACKEND -> FRONTEND RESPONSE] Returns final AI triage, recommendations & usage JSON back to Flutter chat_screen.dart
     return ai_data
 
 # --- STREAMING SYMPTOM CHECKER ENDPOINT (SSE) ---

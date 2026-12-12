@@ -1453,7 +1453,17 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     // ── END OFFLINE INTERCEPT ────────────────────────────────────────────────
 
+    // ── AI CODE TRACE (for presentation / debugging) ─────────────────────────
+    // 1. User symptom text reaches this online-only block after the offline check.
+    // 2. `backendUrl` (lib/constants.dart) points the Flutter app to the Render FastAPI server.
+    // 3. This POST calls main.py -> @app.post("/api/check-symptoms").
+    // 4. main.py forwards symptoms, profile, and history to ai_engine.py -> call_gemini_analysis().
+    // 5. The returned JSON below becomes the AI reply, triage level, and recommendations on this chat screen.
+    // ── END AI CODE TRACE ────────────────────────────────────────────────────
     try {
+      // [TRACE-02: FRONTEND TO BACKEND CONNECTION] Sends the user's symptom data from Flutter to FastAPI.
+      // [FRONTEND -> BACKEND CONNECTION] Sends user symptoms JSON via HTTP POST to FastAPI (/api/check-symptoms)
+      // [TRACE-05: AI ENGINE HANDOFF] The HTTP POST below starts main.py -> ai_engine.py processing.
       final response = await http.post(
         Uri.parse('$backendUrl/api/check-symptoms'),
         headers: {'Content-Type': 'application/json'},
@@ -1475,6 +1485,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (_isCancelled || requestId != _activeRequestId) return;
 
       if (response.statusCode == 200) {
+        // [TRACE-06: AI RESPONSE DISPLAY] Reads the backend JSON so this screen can show the AI reply and recommendations.
+        // [BACKEND -> FRONTEND RESPONSE] Decodes JSON triage result (triage_tier, reply, recommendations) from FastAPI/AI
         final dynamic rawData = jsonDecode(response.body);
         final Map<String, dynamic> data = (rawData is Map<String, dynamic>)
             ? rawData
@@ -4562,7 +4574,18 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               Icon(icon, color: color, size: 18), 
               const SizedBox(width: 8), 
-              Text(title, style: TextStyle(fontWeight: FontWeight.w900, color: const Color(0xFF0A2540), fontSize: 13))
+               Expanded(
+                 child: Text(
+                   title,
+                   maxLines: 2,
+                   overflow: TextOverflow.ellipsis,
+                   style: const TextStyle(
+                     fontWeight: FontWeight.w900,
+                     color: Color(0xFF0A2540),
+                     fontSize: 13,
+                   ),
+                 ),
+               )
             ]
           ),
           const SizedBox(height: 8),
