@@ -3243,6 +3243,38 @@ def _apply_prescription_safety_guard(
     recs["otc_medications"] = filtered_otc
 
 
+_RESPIRATORY_RX_NAMES = re.compile(
+    r"\b(?:salbutamol|needair|amoxi[cs]i[l]{1,2}in|cefuroxime|zinnat|"
+    r"co[\s\-‑–]*amoxiclav|augmentin)\b", re.IGNORECASE
+)
+
+
+def _apply_respiratory_rx_note(data: dict, language: str) -> None:
+    # [RX-01] Keep prescription medicines out of the OTC card. Put the notice in the chat reply.
+    recs = data.get("recommendations")
+    if isinstance(recs, dict) and isinstance(recs.get("otc_medications"), list):
+        recs["otc_medications"] = [
+            item for item in recs["otc_medications"] if not _RESPIRATORY_RX_NAMES.search(str(item))
+        ]
+
+    reply = data.get("reply")
+    if data.get("triage_tier") == "RED" or data.get("is_auto_red_emergency") or not isinstance(reply, str):
+        return
+
+    names = ", ".join(dict.fromkeys(match.group().lower() for match in _RESPIRATORY_RX_NAMES.finditer(reply)))
+    if not names:
+        return
+    lang = (language or "").lower()
+    if "bisaya" in lang or "cebuano" in lang:
+        note = f"Sa Pilipinas, kinahanglan og reseta sa doktor para sa {names}."
+    elif "tagalog" in lang or "filipino" in lang or "taglish" in lang:
+        note = f"Sa Pilipinas, kailangan ng reseta ng doktor para sa {names}."
+    else:
+        note = f"In the Philippines, a doctor's prescription is required for {names}."
+    if note not in reply:
+        data["reply"] = f"{reply.rstrip()}\n\n{note}"
+
+
 async def call_gemini_analysis(
     symptoms_text: str, 
     profile: dict, 
@@ -3681,6 +3713,8 @@ async def call_gemini_analysis(
          * TREATMENT ADHERENCE & SIDE-EFFECT VIGILANCE: NEVER tell the patient to stop a doctor-prescribed medicine (such as antibiotics or maintenance drugs) without consulting their physician. Respect the doctor's dosage instructions and notes (e.g., completing a 7-day course or taking after meals). If the patient's current symptoms could be a medication side effect (e.g., rash, hives, stomach upset) or worsening of the diagnosed condition on file, explicitly mention it and advise contacting their prescribing physician/clinic.
          * DEPENDENT ISOLATION: If PATIENT DOCTOR PRESCRIPTIONS ON FILE states "Not applicable (Dependent consultation...)", NEVER apply the caregiver's personal prescriptions to the dependent!
     8. PHILIPPINE FDA-REGISTERED OTC PHARMACY FORMULARY & ANTI-REPETITION RULES:
+       - Prescription information for the reply only: If this consultation is specifically about asthma (hubak/hika), salbutamol may be mentioned as a prescription medicine. For an explicitly reported upper respiratory tract infection (URTI), explain that a clinician decides whether an antibiotic is indicated; amoxicillin, cefuroxime and co-amoxiclav are prescription-only examples. Viral colds do not benefit from antibiotics.
+       - For a direct question about one of those medicines, explain its prescription status. Do not suggest starting it, provide a dose, or put it in OTC recommendations. Do not introduce these names for cough, fever or a runny nose alone, unrelated history, or a negated condition. In an emergency prioritize the existing urgent referral.
        - Prioritize the verified Philippine FDA-registered OTC/Household Remedy options tailored to this patient below (never invent Rx antibiotics):
 {ph_fda_otc_block if ph_fda_otc_block else "         * Match specific Philippine FDA-registered OTC remedies (pills, syrups, topicals, sprays, gargles, eye drops, or DOH herbal Lagundi) to the exact symptom."}
        - STRICT HYDRITE / ORS RULE (NO REPETITION): Recommend Oral Rehydration Salts (Hydrite / Pedialyte) ONLY when the patient has actual fluid loss (diarrhea/LBM, vomiting, heat exhaustion, or true dehydration). NEVER default to Hydrite for ordinary dizziness/vertigo, simple kabuhi/acid reflux without vomiting, mild fever, or insomnia!
@@ -4113,6 +4147,8 @@ async def call_gemini_analysis(
         rep = re.sub(r'\bmagpatingog ka sa doktor\b', 'magpa-checkup ka sa doktor', rep, flags=re.IGNORECASE)
         rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
         data["reply"] = rep
+
+    _apply_respiratory_rx_note(data, detected_language if language_preference == "Auto Detect" else language_preference)
 
     # Extract token usage metadata from Gemini or Groq response
     prompt_tokens = 0
