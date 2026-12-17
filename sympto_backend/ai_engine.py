@@ -3357,12 +3357,27 @@ def _apply_respiratory_rx_note(data: dict, language: str, user_text: str = "") -
         key = re.sub(r"\s+", " ", match.group().lower()).strip()
         key = key.replace("‑", "-").replace("–", "-")
         found.append(name_aliases.get(key, key))
+    user_lower = _normalize_clinical_typos(user_text)
+    if not found and re.search(r"\b(gihubak|nag[- ]?hubak|hubak|asthma|hika|wheez\w*)\b", user_lower):
+        found.append("salbutamol (Needair)")
+    elif not found and re.search(
+        r"\b(upper\s+respiratory|ubo.*sip[- ]?on|sip[- ]?on.*ubo|ubo.*hilanat|hilanat.*ubo|"
+        r"sore\s+throat.*sip[- ]?on|sip[- ]?on.*sore\s+throat)\b",
+        user_lower,
+    ):
+        found.extend(["amoxicillin", "cefuroxime (Zinnat)", "co-amoxiclav (Augmentin)"])
     names = ", ".join(dict.fromkeys(found))
     if not names:
         return
     lang = (language or "").lower()
     if "bisaya" in lang or "cebuano" in lang:
-        note = f"Sa Pilipinas, kinahanglan og reseta sa doktor para sa {names}."
+        if "salbutamol" in names.lower():
+            note = f"Reference lang ang {names} para sa hubak. Kinahanglan og reseta ug assessment sa doktor."
+        else:
+            note = (
+                f"Reference lang ang {names}. Ang symptoms dili pa makapamatuod nga bacterial infection. "
+                "Kinahanglan nga doktor ang modesisyon kung kinahanglan ba ang antibiotic ug unsa ang angay nga reseta."
+            )
     elif "tagalog" in lang or "filipino" in lang or "taglish" in lang:
         note = f"Sa Pilipinas, kailangan ng reseta ng doktor para sa {names}."
     else:
