@@ -697,7 +697,7 @@ def _select_ph_fda_otc_prompt_block(
             groups.append({"sore_eyes"})
         if re.search(r"\b(buni|alipunga|ringworm|athlete'?s foot|fungal|tinea)\b", text):
             groups.append({"fungal_skin"})
-        if re.search(r"\b(constipat|tibi|hindi makadumi|lisod kalibang|hard stool)\b", text):
+        if re.search(r"\b(constipat|tibi|hindi makadumi|lisod(?:\s+\w+){0,2}\s+kalibang|makalibang|hard stool)\b", text):
             groups.append({"constipation"})
         if re.search(r"\b(vertigo|spinning|dizzy|dizziness|hilo|nahihilo|kalipong|lipong|nalipong|malipong|gikalipong|galipong|motion sickness)\b", text):
             groups.append({"vertigo"})
@@ -753,7 +753,7 @@ def _select_ph_fda_otc_prompt_block(
         "skelan", "dolfenal", "solmux", "ascof", "mucosolvan", "robitussin", "sinecod",
         "neozep", "bioflu", "decolgen", "sinutab", "symdex", "disudrin", "alnix", "virlix",
         "allerta", "claritin", "benadryl", "allerkid", "kremil", "gaviscon", "maalox",
-        "diatabs", "imodium", "hydrite", "pedialyte", "buscopan", "bonamine", "senokot",
+        "diatabs", "imodium", "hydrite", "pedialyte", "buscopan", "bonamine", "senokot", "dulcolax",
         "strepsils", "dequadin", "difflam", "bactidol", "daktarin", "betadine", "canesten",
         "calmoseptine", "caladryl", "salonpas", "voltaren", "eye mo", "tears naturale",
         "dolan", "restime", "nin jiom", "vicks", "plemex", "loviscol",
@@ -801,7 +801,7 @@ def _select_ph_fda_otc_prompt_block(
             if len(picked) >= 5:
                 break
             for it in bucket:
-                b_key = it["brand"].lower().split()[0]
+                b_key = it["brand"].lower()
                 if b_key in used_brands:
                     continue
                 if it["active_group"] in used_groups and len(picked) < 4:
@@ -814,14 +814,14 @@ def _select_ph_fda_otc_prompt_block(
         if not added_any:
             break
 
-    # Pass 2: Fill remaining slots round-robin if fewer than 4 picked (allowing same active_group if distinct brand)
-    while len(picked) < 4:
+    # Pass 2: Fill remaining slots round-robin so each matching dataset entry can be visible in the cards.
+    while len(picked) < 5:
         added_any = False
         for bucket in group_buckets:
-            if len(picked) >= 4:
+            if len(picked) >= 5:
                 break
             for it in bucket:
-                b_key = it["brand"].lower().split()[0]
+                b_key = it["brand"].lower()
                 if b_key in used_brands:
                     continue
                 picked.append(it)
@@ -846,6 +846,82 @@ def _select_ph_fda_otc_prompt_block(
             f"       - {it['brand']} ({gen_clean}{strength_part}){form_part} [FDA Reg: {it['reg']}] — {it['hint']}"
         )
     return "\n".join(lines)
+
+
+def _append_verified_otc_dataset_matches(
+    data: dict,
+    symptoms_text: str,
+    predicted_disease: str,
+    profile: Optional[dict],
+    history_text: str,
+) -> None:
+    """Put the selected CSV matches into the response cards so the dataset is visible in the app."""
+    if data.get("triage_tier") == "RED" or data.get("is_auto_red_emergency"):
+        return
+    recs = data.get("recommendations")
+    if not isinstance(recs, dict) or not isinstance(recs.get("otc_medications"), list):
+        return
+
+    prompt_block = _select_ph_fda_otc_prompt_block(
+        symptoms_text,
+        predicted_disease=predicted_disease,
+        profile=profile,
+        history_text=history_text,
+    )
+    existing = " ".join(str(item).lower() for item in recs["otc_medications"])
+    for line in prompt_block.splitlines():
+        line = line.strip()
+        if not line.startswith("-"):
+            continue
+        entry = line[1:].strip()
+        brand = entry.split(" (", 1)[0].strip()
+        if brand and brand.lower() not in existing:
+            recs["otc_medications"].append(f"{entry} [Verified dataset match]")
+            existing = f"{existing} {brand.lower()}"
+
+    # Keep the newly added catalog rows visible when another same-category brand fills the five-item limit.
+    added_row_patterns = {
+        "DR-XY35419": r"dry\s*eye|sore\s*eyes|red\s*eye|itchy\s*eye",
+        "DR-XY42393": r"constipat|makalibang|lisod.*kalibang|hard\s*stool|tibi",
+        "DR-XY34641": r"body\s*pain|headache|labad|sakit.*ulo|sakit.*lawas|fever|hilanat|menstrual|regla|tooth|ngipin|kalamnan",
+        "DR-XY41760": r"body\s*pain|headache|labad|sakit.*ulo|sakit.*lawas|fever|hilanat|menstrual|regla|tooth|ngipin|kalamnan",
+        "DR-XY35582": r"kabuhi|acid|heartburn|gerd|gastritis|hyperacid|sikmura|kabag",
+        "DR-XY46608": r"sore\s*throat|tutunlan|lalamunan|singaw|mouth\s*sore",
+        "DR-4619": r"allergy|allergic|rash|hives|itch|katol|kati|pantal|eczema",
+        "DR-XY48384": r"kabuhi|acid|heartburn|gerd|gastritis|sikmura|stomach\s*cramp|tiyan|hilab",
+        "DVR-7410": r"cold|colds|sipon|sip-on|sinisipon|runny\s*nose|stuffy|congestion|sinus|sneez|bahing",
+    }
+    if "(PEDIATRIC," in prompt_block:
+        target_age = "PEDIATRIC"
+    else:
+        age_text = str((profile or {}).get("age", "")).lower()
+        dependent = str((profile or {}).get("relationship", "")).lower()
+        is_pediatric = any(word in dependent for word in ("child", "baby", "infant", "toddler", "kid"))
+        is_pediatric = is_pediatric or "month" in age_text or "mo" in age_text
+        age_match = re.search(r"\b(\d+)\b", age_text)
+        if age_match:
+            is_pediatric = is_pediatric or int(age_match.group(1)) < 12
+        target_age = "PEDIATRIC" if is_pediatric else "ADULT"
+    normalized_text = _normalize_clinical_typos(symptoms_text)
+    for item in _PH_FDA_OTC_ITEMS:
+        pattern = added_row_patterns.get(item["reg"])
+        if not pattern or item["age_group"].upper() != target_age:
+            continue
+        if not re.search(pattern, normalized_text):
+            continue
+        if item["pregnancy_safe"] is False and re.search(r"pregnant|buntis|mabdos|breastfeeding|nagpapasuso", normalized_text):
+            continue
+        if item["hypertension_safe"] is False and re.search(r"hypertension|high blood|altapresyon|\bbp\b", normalized_text):
+            continue
+        if item["brand"].lower() in existing:
+            continue
+        generic = item["generic"][:52] + ("..." if len(item["generic"]) > 52 else "")
+        strength = item["strength"][:32] + ("..." if len(item["strength"]) > 32 else "")
+        strength_part = f" {strength}" if strength else ""
+        form_part = f" [{item['form'][:28]}]" if item["form"] else ""
+        entry = f"{item['brand']} ({generic}{strength_part}){form_part} [FDA Reg: {item['reg']}] — {item['hint']}"
+        recs["otc_medications"].append(f"{entry} [Verified dataset match]")
+        existing = f"{existing} {item['brand'].lower()}"
 
 def extract_symptom_features(text: str):
     raw_l = (text or "").lower()
@@ -4109,6 +4185,7 @@ async def call_gemini_analysis(
         if int(data.get("severity_score") or 0) < 5:
             data["severity_score"] = 6
         _ensure_clinical_recommendations(data, escalate_context, predicted_disease, profile)
+        _append_verified_otc_dataset_matches(data, escalate_context, predicted_disease, profile, history_text)
         _apply_prescription_safety_guard(data, prescriptions_block, profile)
     elif is_turn_2:
         # STEP 2: FINAL DIAGNOSIS & COMPLETE RECOMMENDATIONS
@@ -4119,6 +4196,7 @@ async def call_gemini_analysis(
         _enforce_accurate_clinical_triage(data, symptoms_text, full_symptom_context, profile)
         # 3. Ensure all recommendation cards are fully populated
         _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
+        _append_verified_otc_dataset_matches(data, full_symptom_context, predicted_disease, profile, history_text)
         _apply_prescription_safety_guard(data, prescriptions_block, profile)
     else:
         # STEP 1: INITIAL SYMPTOM INTAKE (with Triple-Locked Layer-3 AI Escape Hatch for unseen typo/slang 14 RED emergencies)
@@ -4137,6 +4215,7 @@ async def call_gemini_analysis(
             data["clarifying_questions"] = []
             data["is_intake_question"] = False
             _ensure_clinical_recommendations(data, full_symptom_context, predicted_disease, profile)
+            _append_verified_otc_dataset_matches(data, full_symptom_context, predicted_disease, profile, history_text)
             _apply_prescription_safety_guard(data, prescriptions_block, profile)
         else:
             # 1. Programmatic guarantee: No premature triage tier badge or severity score before answers are given!
