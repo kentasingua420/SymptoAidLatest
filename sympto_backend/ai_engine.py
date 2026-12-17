@@ -482,6 +482,9 @@ def _load_ph_fda_otc_dataset() -> list[dict]:
                 cats = [c.strip().lower() for c in (row.get("symptom_categories") or "").split("|") if c.strip()]
                 if not cats:
                     continue
+                classification = (row.get("classification") or "").strip().lower()
+                if "prescription" in classification or classification in {"rx", "prescription drug (rx)"}:
+                    continue
                 items.append({
                     "reg": (row.get("registration_number") or "").strip(),
                     "brand": (row.get("brand_name") or "").strip(),
@@ -3249,7 +3252,7 @@ _RESPIRATORY_RX_NAMES = re.compile(
 )
 
 
-def _apply_respiratory_rx_note(data: dict, language: str) -> None:
+def _apply_respiratory_rx_note(data: dict, language: str, user_text: str = "") -> None:
     # [RX-01] Keep prescription medicines out of the OTC card. Put the notice in the chat reply.
     recs = data.get("recommendations")
     if isinstance(recs, dict) and isinstance(recs.get("otc_medications"), list):
@@ -3261,7 +3264,24 @@ def _apply_respiratory_rx_note(data: dict, language: str) -> None:
     if data.get("triage_tier") == "RED" or data.get("is_auto_red_emergency") or not isinstance(reply, str):
         return
 
-    names = ", ".join(dict.fromkeys(match.group().lower() for match in _RESPIRATORY_RX_NAMES.finditer(reply)))
+    name_aliases = {
+        "salbutamol": "salbutamol",
+        "needair": "salbutamol (Needair)",
+        "amoxicillin": "amoxicillin",
+        "amoxiciilin": "amoxicillin",
+        "cefuroxime": "cefuroxime",
+        "zinnat": "cefuroxime (Zinnat)",
+        "co-amoxiclav": "co-amoxiclav",
+        "co amoxiclav": "co-amoxiclav",
+        "augmentin": "co-amoxiclav (Augmentin)",
+    }
+    source_text = f"{user_text} {reply}"
+    found = []
+    for match in _RESPIRATORY_RX_NAMES.finditer(source_text):
+        key = re.sub(r"\s+", " ", match.group().lower()).strip()
+        key = key.replace("‑", "-").replace("–", "-")
+        found.append(name_aliases.get(key, key))
+    names = ", ".join(dict.fromkeys(found))
     if not names:
         return
     lang = (language or "").lower()
@@ -4148,7 +4168,11 @@ async def call_gemini_analysis(
         rep = re.sub(r'\bipatingog sa doktor\b', 'ipakonsulta sa doktor', rep, flags=re.IGNORECASE)
         data["reply"] = rep
 
-    _apply_respiratory_rx_note(data, detected_language if language_preference == "Auto Detect" else language_preference)
+    _apply_respiratory_rx_note(
+        data,
+        detected_language if language_preference == "Auto Detect" else language_preference,
+        user_text=symptoms_text,
+    )
 
     # Extract token usage metadata from Gemini or Groq response
     prompt_tokens = 0
