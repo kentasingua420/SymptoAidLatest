@@ -1647,7 +1647,7 @@ class _HealthProgressScreenState extends State<HealthProgressScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Overlapping OTC medicines detected across your active symptoms: ${allOverlaps.join("; ")}. Do NOT take multiple medicines with the same active ingredient (such as Paracetamol) at the same time to prevent accidental overdose.',
+                  'Possible medicine overlap detected across your active symptoms. Check the labels and ask a doctor or pharmacist before taking medicines together.',
                   style: const TextStyle(
                     fontSize: 12,
                     color: Color(0xFF7F1D1D),

@@ -8,6 +8,6 @@ const String backendUrl = 'https://symptoaid.onrender.com';
 // Hotspot Testing (this computer's hotspot IPv4; comment out the active URL above and uncomment this line):
 //const String backendUrl = 'http://10.82.149.226:8000';
 
-// Current Client App Version (matches pubspec.yaml 1.3.34+65)
-const int currentAppVersionCode = 65;
-const String currentAppVersionName = '1.3.34';
+// Current Client App Version (matches pubspec.yaml 1.3.35+66)
+const int currentAppVersionCode = 66;
+const String currentAppVersionName = '1.3.35';

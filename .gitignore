@@ -32,6 +32,9 @@ sympto_aid/macos/Flutter/ephemeral/
 # Big binaries / builds
 *.apk
 !sympto_backend/downloads/SymptoAid.apk
+# Keep the larger 773-disease source and compiled model local; the active model uses dataset.csv and ml_model.joblib.
+sympto_backend/disease_symptom_773.csv
+sympto_backend/ml_model_773.joblib
 
 # Temp files
 *.tmp

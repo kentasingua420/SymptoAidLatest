@@ -114,12 +114,12 @@ async def ping():
 
 # --- APP VERSION & UPDATE ENDPOINT ---
 # Bump these values whenever you release a new APK.
-APP_LATEST_VERSION_CODE = 65
-APP_LATEST_VERSION_NAME = "1.3.34"
+APP_LATEST_VERSION_CODE = 66
+APP_LATEST_VERSION_NAME = "1.3.35"
 APP_FORCE_UPDATE = False
 APP_RELEASE_NOTES = (
-    "• 3-Layer Typo & Bisaya/Tagalog Dialect Normalizer: Handles vowel swaps (e.g. 'lisud ginhawa' / 'lisod ginhawa'), texting shortcuts, and spelling typos across all 14 Auto-RED emergencies AND everyday symptoms.\n"
-    "• Triple-Locked AI Emergency Escape Hatch: Immediately triggers RED ER/911 guidance with zero follow-up questions even on unseen emergency phrasing, while keeping normal follow-up questions 100% intact for regular symptoms."
+    "• Cleaner medication cards: hides registry reference labels while keeping dosage forms visible, and simplifies the multiple-symptom medication warning.\n"
+    "• Recovery reminders linked to a fully deleted chat are now canceled; reminders for other active chats remain."
 )
 
 @app.get("/api/app-version")

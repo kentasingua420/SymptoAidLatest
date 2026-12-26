@@ -908,6 +908,12 @@ class _ChatScreenState extends State<ChatScreen> {
         await prefs.remove('cached_history_$userId');
 
         final String keyPrefixToRemove = effectiveTarget == 'self' ? 'self__' : 'dep_';
+        final bool deletingBothChats = effectiveTarget == 'both';
+        final Set<String> symptomKeysToCancel = <String>{};
+
+        bool belongsToDeletedChat(String symptomKey) {
+          return deletingBothChats || symptomKey.startsWith(keyPrefixToRemove);
+        }
 
         // Filter symptom_tracker_states_$userId so only the targeted tab's tracker states are removed
         final rawStates = prefs.getString('symptom_tracker_states_$userId');
@@ -915,6 +921,12 @@ class _ChatScreenState extends State<ChatScreen> {
           try {
             final decoded = jsonDecode(rawStates);
             if (decoded is Map) {
+              for (final key in decoded.keys) {
+                final symptomKey = key.toString();
+                if (belongsToDeletedChat(symptomKey)) {
+                  symptomKeysToCancel.add(symptomKey);
+                }
+              }
               decoded.removeWhere((k, _) => k.toString().startsWith(keyPrefixToRemove));
               await prefs.setString('symptom_tracker_states_$userId', jsonEncode(decoded));
             }
@@ -931,6 +943,9 @@ class _ChatScreenState extends State<ChatScreen> {
               final remainingTimers = decoded.where((entry) {
                 if (entry is Map) {
                   final sk = entry['symptomKey']?.toString() ?? '';
+                  if (belongsToDeletedChat(sk)) {
+                    symptomKeysToCancel.add(sk);
+                  }
                   return !sk.startsWith(keyPrefixToRemove);
                 }
                 return true;
@@ -938,6 +953,12 @@ class _ChatScreenState extends State<ChatScreen> {
               await prefs.setString('${prefix}active_timers', jsonEncode(remainingTimers));
             }
           } catch (_) {}
+        }
+
+        // Cancel only recovery check-in notifications belonging to deleted symptoms.
+        // Other app notifications and reminders for the preserved chat stay active.
+        for (final symptomKey in symptomKeysToCancel) {
+          await NotificationService.cancelSymptomCheckInReminder(symptomKey);
         }
 
         if (effectiveTarget == 'self') {
@@ -4448,7 +4469,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     icon: message.triageTier.toUpperCase().contains('RED')
                         ? Icons.local_hospital_rounded
                         : Icons.medication_outlined,
-                    items: message.otcMeds,
+                    items: message.otcMeds
+                        .map(_cleanOtcDisplayText)
+                        .where((item) => item.isNotEmpty)
+                        .toList(),
                     color: message.triageTier.toUpperCase().contains('RED')
                         ? const Color(0xFFDC2626)
                         : Colors.blue.shade700,
@@ -4469,6 +4493,17 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // --- MODERN NESTED CARDS ---
+  String _cleanOtcDisplayText(String value) {
+    return value
+        .replaceAll(RegExp(r'\s*\[FDA[^\]]*\]', caseSensitive: false), '')
+        .replaceAll(
+          RegExp(r'\s*\[?\s*Verified dataset match\s*\]?', caseSensitive: false),
+          '',
+        )
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+  }
+
   Widget _buildNearbyCareActionButtons(ChatMessage message) {
     final bool isRed = message.triageTier.toUpperCase().contains('RED');
     if (isRed) {
@@ -4507,7 +4542,10 @@ class _ChatScreenState extends State<ChatScreen> {
               onPressed: () => NearbyCareSheet.show(
                 context,
                 initialCategory: 'pharmacy',
-                recommendedMeds: message.otcMeds,
+                recommendedMeds: message.otcMeds
+                    .map(_cleanOtcDisplayText)
+                    .where((item) => item.isNotEmpty)
+                    .toList(),
               ),
               icon: const Icon(Icons.local_pharmacy_rounded, size: 15),
               label: const Text(
@@ -4531,7 +4569,10 @@ class _ChatScreenState extends State<ChatScreen> {
               onPressed: () => NearbyCareSheet.show(
                 context,
                 initialCategory: 'barangay',
-                recommendedMeds: message.otcMeds,
+                recommendedMeds: message.otcMeds
+                    .map(_cleanOtcDisplayText)
+                    .where((item) => item.isNotEmpty)
+                    .toList(),
               ),
               icon: const Icon(Icons.account_balance_rounded, size: 15, color: Color(0xFF00875A)),
               label: const Text(
