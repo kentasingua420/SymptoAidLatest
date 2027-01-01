@@ -7,7 +7,7 @@ import asyncio
 import threading
 import uuid
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import httpx
 from dotenv import load_dotenv
@@ -3386,6 +3386,48 @@ def _apply_respiratory_rx_note(data: dict, language: str, user_text: str = "") -
         data["reply"] = f"{reply.rstrip()}\n\n{note}"
 
 
+def _current_date_question_reply(
+    message: str,
+    language_preference: str,
+    current_pht: datetime,
+) -> Optional[str]:
+    """Answer direct current-year/date questions from the backend clock, not model memory."""
+    text = re.sub(r"[^a-z0-9\s]", " ", str(message or "").lower())
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return None
+
+    asks_year = bool(
+        re.search(r"\bwhat(?: is| s)? (?:the )?(?:current )?year\b", text)
+        or re.search(r"\bwhat year (?:is it|are we in|is it now|is now|today)\b", text)
+        or re.search(r"\b(?:unsa|unsay) (?:na )?(?:year|tuig)(?: (?:karon|ron|karoon|today|now))?\b", text)
+        or re.search(r"\b(?:anong|ano na) (?:taon|year)(?: (?:ngayon|today|now))?\b", text)
+    )
+    asks_date = bool(
+        re.search(r"\bwhat(?: is| s)? (?:the )?(?:current )?date\b", text)
+        or re.search(r"\bwhat date (?:is it|is it today|today|now)\b", text)
+        or re.search(r"\b(?:unsa|unsay) (?:na )?(?:date|petsa)(?: (?:karon|ron|karoon|today|now))?\b", text)
+        or re.search(r"\b(?:anong|ano na) (?:petsa|date)(?: (?:ngayon|today|now))?\b", text)
+    )
+    if not asks_year and not asks_date:
+        return None
+
+    year = current_pht.strftime("%Y")
+    full_date = current_pht.strftime("%A, %B %d, %Y")
+    preference = str(language_preference or "").lower()
+    if "tagalog" in preference or "filipino" in preference or "anong " in text or "ngayon" in text:
+        if asks_date:
+            return f"Ang petsa ngayon sa Philippine Time ay {full_date}."
+        return f"{year} na ang kasalukuyang taon sa Philippine Time."
+    if "english" in preference or "what " in text or "today" in text or "now" in text:
+        if asks_date:
+            return f"The current date in Philippine Time is {full_date}."
+        return f"The current year in Philippine Time is {year}."
+    if asks_date:
+        return f"Karon kay {full_date} sa Philippine Time (PHT)."
+    return f"{year} na karon sa Philippine Time (PHT), bro."
+
+
 async def call_gemini_analysis(
     symptoms_text: str, 
     profile: dict, 
@@ -3402,6 +3444,27 @@ async def call_gemini_analysis(
 ) -> dict:
     p = profile or {}
     prof_name = p.get('full_name', '')
+
+    # Use an authoritative date from the backend so the model cannot guess a stale year.
+    pht_timezone = timezone(timedelta(hours=8), name="PHT")
+    current_pht = datetime.now(pht_timezone)
+    current_pht_text = current_pht.strftime("%A, %B %d, %Y %I:%M %p")
+    date_reply = _current_date_question_reply(symptoms_text, language_preference, current_pht)
+    if date_reply:
+        return {
+            "triage_tier": "MONITOR",
+            "severity_score": 0,
+            "reply": date_reply,
+            "clarifying_questions": [],
+            "behavioral_insight": "Answered using the current Philippine Time date.",
+            "recommendations": {
+                "otc_medications": [],
+                "foods_to_eat": [],
+                "foods_to_avoid": [],
+                "lifestyle_changes": [],
+            },
+            "is_social": True,
+        }
 
     # 0. Instant Social Fast-Path: Greetings, Gratitude, Closures (Zero Latency, Zero Rogue Cards, Zero Quota Consumption)
     is_dep = bool(p.get('is_dependent'))
@@ -3768,6 +3831,9 @@ async def call_gemini_analysis(
     prompt = f"""
     You are a continuous personal health assistant for a returning patient.
     {language_instruction}
+
+    AUTHORITATIVE CURRENT DATE AND TIME (PHILIPPINE TIME): {current_pht_text}
+    Use this exact current date/year for greetings or date questions. Never guess from model training knowledge or older chat history.
 
     PATIENT PROFILE: Name: {prof_display_name}, Gender: {prof_gender}, Civil Status: {prof_civil_status}, Religion: {prof_religion}, Location (PH): {prof_location}, Pregnancy/Maternal Status: {prof_pregnancy}, Age: {prof_age}, Height: {prof_height}, Weight: {prof_weight}, BMI: {prof_bmi}, Allergies: {prof_allergies}, Chronic Conditions: {prof_chronic}, Current Medications: {prof_meds}{dep_header}
 
